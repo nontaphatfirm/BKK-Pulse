@@ -1,7 +1,7 @@
 # 100-Camera Metadata Peer Audit Checklist (`CAMERA_AUDIT_CHECKLIST.md`)
 
 > **Instructions:** The 100 CCTV cameras in [`Dataset_Clean_V1/cctv_info_cleaned.csv`](../Dataset_Clean_V1/cctv_info_cleaned.csv) are partitioned into **6 corridor-aligned batches (16-17 cameras per team member)**. Camera pairs sharing a `pair_id` are grouped within the same member's batch for side-by-side verification.  
-> **Consolidated Status (`V2.1` Final Lock, 2026-11-19):** All 6 Peer QA PRs (`#2`, `#4`, `#6`, `#7`, `#8`, `#9`), `cam_id=225` visual sweep (**`100 / 100` `[x]`**), Batch 4 `CHG-B4-02` (`V2.0`), and Batch 6 `PR #12` / `CHG-B6-02` metadata refinement (`V2.1`: `30` camera details/road names/coords, `13` directions -> `"None"`, `0` images changed) are consolidated into `main`. **`100 / 100` cameras** audited (**`Inbound: 24` | `Outbound: 18` | `None: 58`**) with **`181` `manual_excluded` frames** (`60,029` valid images).
+> **Consolidated Status (`V2.1` Final Lock, 2026-11-19):** All 6 Peer QA PRs (`#2`, `#4`, `#6`, `#7`, `#8`, `#9`), `cam_id=225` visual sweep (**`100 / 100` `[x]`**), Batch 4 `CHG-B4-02` (`V2.0`), Batch 6 `PR #12` / `CHG-B6-02` metadata refinement (`V2.1`: `30` camera details/road names/coords, `13` directions -> `"None"`, `0` images changed), and Batch 4 `CHG-B4-14` (`cam_id=572` `direction` -> `"None"`) are consolidated. **`100 / 100` cameras** audited (**`Inbound: 23` | `Outbound: 18` | `None: 59`**) with **`181` `manual_excluded` frames** (`60,029` valid images).
 
 ## Peer QA Progress Summary
 
@@ -13,7 +13,7 @@
 | **4** | **สอง** (`@theme222`) | `17` | `17 / 17` | `12` cams (`26, 32, 36, 158, 251, 256, 500, 529, 572, 595, 1188, 1195`) | `100` (`32, 158, 500, 529, 595, 1076`) | Resolved `CHG-B4-02` (`V2.0`): kept `500` (`-78` corrupt -> `522` clean) & `1188` (`607/607`) |
 | **5** | **นิว** (`@Pranithi-New`) | `17` | `17 / 17` | `15` cams (`18, 70, 150, 230, 233, 301, 332, 363, 370, 371, 546, 915, 1063, 1361, 1368`) | `25` (`169`: 20, `332`: 5) | `370/371` low contrast & `546/1368` glare verified healthy |
 | **6** | **โม่** (`@moaqilo`) | `16` | `16 / 16` | `8` cams (`68, 414, 556, 576, 630, 1039, 1060, 1362`) | `32` (`68`: 1, `413`: 1, `630`: 25, `1039`: 5) | `1362` coords & `PR #12` / `CHG-B6-02` `V2.1` metadata polish |
-| **Total** | **All 6 Members** | **`100`** | **`100 / 100`** | **`56+`** (`100 / 100` audited) | **`181`** | **`Inbound: 24` · `Outbound: 18` · `None: 58` (`V2.1` Final Lock)** |
+| **Total** | **All 6 Members** | **`100`** | **`100 / 100`** | **`56+`** (`100 / 100` audited) | **`181`** | **`Inbound: 23` · `Outbound: 18` · `None: 59` (`V2.1` Final Lock)** |
 
 ---
 
@@ -117,7 +117,7 @@
 | [x] | `1078` | Footbridge in front of Wat Suwan on Charoen Nakhon Road | From Khlong San Intersection towards Charoen Nakhon Tai Intersection | สะพานลอยหน้าวัดสุวรรณ ถนนเจริญนคร | Khlong San | Thon Buri - Charoen Nakhon - Borommaratchachonnani | `FB_06_WatSuwan` | `Outbound` |
 | [x] | `1132` | Footbridge in front of Wat Suwan on Charoen Nakhon Road | From Charoen Nakhon Tai Intersection towards Khlong San Intersection | สะพานลอยหน้าวัดสุวรรณ ถนนเจริญนคร | Khlong San | Thon Buri - Charoen Nakhon - Borommaratchachonnani | `FB_06_WatSuwan` | `Inbound` |
 | [x] | `529` | Phutthamonthon Sai 2 - Borommaratchachonnani Interchange | Phutthamonthon Sai 2 / Borommaratchachonnani | จุดตัดถนนพุทธมณฑลสาย 2 | Thawi Watthana | Thon Buri - Charoen Nakhon - Borommaratchachonnani | `None` | `None` |
-| [x] | `572` | Borommaratchachonnani Elevated Highway (Taling Chan Ramp) | Taling Chan ascending ramp | ทางคู่ขนานลอยฟ้าบรมราชชนนี (ช่วงทางขึ้นตลิ่งชัน) | Taling Chan | Thon Buri - Charoen Nakhon - Borommaratchachonnani | `None` | `Inbound` |
+| [x] | `572` | Borommaratchachonnani Elevated Highway (Taling Chan Ramp) | Taling Chan ascending ramp | ทางคู่ขนานลอยฟ้าบรมราชชนนี (ช่วงทางขึ้นตลิ่งชัน) | Taling Chan | Thon Buri - Charoen Nakhon - Borommaratchachonnani | `None` | `None` |
 | [x] | `1188` | Kanchanaphisek Road (Chimphli Interchange) | Overlooking Kanchanaphisek Road (Motorway 9) towards Bang Chueak Nang Interchange (both directions) | ถนนกาญจนาภิเษก (ต่างระดับฉิมพลี) | Taling Chan | Thon Buri - Charoen Nakhon - Borommaratchachonnani | `None` | `None` |
 | [x] | `595` | Ban Khaek Intersection | At Ban Khaek Intersection | แยกบ้านแขก | Thon Buri | Thon Buri - Charoen Nakhon - Borommaratchachonnani | `None` | `None` |
 

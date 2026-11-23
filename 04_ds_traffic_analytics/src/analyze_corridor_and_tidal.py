@@ -225,8 +225,10 @@ def compute_corridor_order(meta_df: pd.DataFrame) -> pd.DataFrame:
             )
             cbd_dists = np.linalg.norm(xy_all, axis=1)
 
-            if corridor in MANUAL_CORRIDOR_OVERRIDES:
-                override_ids = MANUAL_CORRIDOR_OVERRIDES[corridor]
+            override_ids = MANUAL_CORRIDOR_OVERRIDES.get(display_corridor) or MANUAL_CORRIDOR_OVERRIDES.get(
+                str(corridor)
+            )
+            if override_ids is not None:
                 id_to_idx = {int(cid): idx for idx, cid in enumerate(incl_df["cam_id"])}
                 ordered_indices = [id_to_idx[cid] for cid in override_ids if cid in id_to_idx]
                 remaining = [i for i in range(len(incl_df)) if i not in set(ordered_indices)]
@@ -569,8 +571,9 @@ def run(sample: bool = False) -> Path:
         f"{heatmap_df['corridor'].nunique()} corridors) -> {heatmap_out_path.relative_to(PROJECT_ROOT)}"
     )
 
-    n_in = int(meta_df[meta_df["direction"] == "Inbound"]["cam_id"].nunique())
-    n_out = int(meta_df[meta_df["direction"] == "Outbound"]["cam_id"].nunique())
+    active_meta = meta_df[meta_df["cam_id"].isin(metrics_df["cam_id"].unique())]
+    n_in = int(active_meta[active_meta["direction"] == "Inbound"]["cam_id"].nunique())
+    n_out = int(active_meta[active_meta["direction"] == "Outbound"]["cam_id"].nunique())
     print(
         f"[Module 2.2] Saved macro directional flow ({len(macro_df)} hourly buckets; {n_in} Inbound vs {n_out} Outbound) "
         f"-> {macro_out_path.relative_to(PROJECT_ROOT)}"

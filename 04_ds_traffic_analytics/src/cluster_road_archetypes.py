@@ -232,6 +232,11 @@ def run(sample: bool = False) -> Path:
     metrics_path = SAMPLE_METRICS_PATH if sample else FULL_METRICS_PATH
     out_path = SAMPLE_OUT_PATH if sample else FULL_OUT_PATH
 
+    if not metrics_path.exists():
+        raise FileNotFoundError(
+            f"Missing {metrics_path}. Run Module 2.1 (compute_congestion_index.py) first."
+        )
+
     veh_df = pd.read_parquet(veh_path)
     metrics_df = pd.read_parquet(metrics_path)
 

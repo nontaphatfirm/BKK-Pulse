@@ -1,10 +1,15 @@
 """
-Step 1 of Module 2.3: Fast Parallel Road-ROI Optical Feature Extraction.
+Optional / Standalone CV Utility: Parallel Road-ROI Optical Feature Extraction.
+
+Not invoked by `run_traffic_analytics.py` (production Module 2.3 consumes 100%
+human-verified time-range labels from `rain_label_tool/range_labels.json` plus
+`image_quality_manifest.parquet`). Retained as a reusable CPU-parallel OpenCV
+feature extractor for CV rain/wet-road benchmarking experiments in `workspace/rain/`.
 
 Reads all valid CCTV frames in `Dataset_Clean_V1/cctv_images/` in parallel across CPU cores,
 masks each frame strictly to its reviewed Road ROI (`data/camera_rois.json`), compares
 against day/night median background plates (`data/median_backgrounds/`), and computes
-per-camera day/night baseline-normalized optical cues for rain & wet-road detection.
+per-camera day/night baseline-normalized optical cues.
 
 Exports:
   -> `04_ds_traffic_analytics/workspace/rain/road_optical_features.parquet`

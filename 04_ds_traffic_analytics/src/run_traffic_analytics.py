@@ -1,9 +1,10 @@
 """
 Task 04 Orchestrator (`run_traffic_analytics.py`).
 
-Invoked by `python run_pipeline.py --stage 04` (supports `--sample`).
-Runs Modules 2.1 -> 2.3 -> 2.2 -> 2.4 in dependency order, skipping any
-unimplemented modules cleanly with a status message.
+Invoked by `python run_pipeline.py --stage 04` (supports `--sample` and `--only`).
+Runs Modules 2.1 -> 2.3 -> 2.2 -> 2.4 in dependency order so Module 2.3 completes
+`data/analytics_traffic_metrics.parquet` with weather flags/severity right after
+Module 2.1 computes `congestion_index`.
 """
 
 from __future__ import annotations

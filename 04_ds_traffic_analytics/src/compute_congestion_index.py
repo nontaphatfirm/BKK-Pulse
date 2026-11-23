@@ -8,6 +8,8 @@ Computes frame-level:
   - congestion_index (0-100, per-camera P95 normalized)
 
 Exports to `data/analytics_traffic_metrics.parquet` (or `_sample.parquet` in `--sample` mode).
+Note: Module 2.3 (`analyze_rain_recovery.py`) subsequently attaches `visual_rain_flag`,
+`wet_road_flag`, and `rain_severity_score` to the same Parquet table.
 """
 
 from __future__ import annotations
