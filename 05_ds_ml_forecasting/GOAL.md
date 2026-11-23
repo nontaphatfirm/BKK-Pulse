@@ -9,7 +9,7 @@
 > - `data/vehicle_counts.parquet` *(`Ready` — Full Table 3 from Task 03, `60,029` rows; `data/vehicle_counts_sample.parquet` `2,929` rows also available)*  
 > - `data/external_weather_poi.parquet` *(`Ready` — Full Table 4 from Tasks 01 & 02, `16,800` rows)*  
 > - `data/traffy_camera_counts.parquet` *(`Ready` — optional 6-month structural Traffy indicator)*  
-> - `data/analytics_traffic_metrics.parquet` *(`Pending Task 04` — target `congestion_index` & CV visual weather cues)*  
+> - `data/analytics_traffic_metrics.parquet` *(`Ready on feat/04-ds-traffic-analytics` — target `congestion_index` & CV visual weather cues; also supports standalone fallback)*  
 > **Primary Output Artifacts:**  
 > 1. `data/ml_forecast_predictions.parquet` *(test-set predictions comparing `y_true`, `y_pred_lgbm`, `y_pred_naive`, `delta_30m_pred`, and `traffic_alert_level`)*  
 > 2. `data/ml_model_metrics.json` *(MAE, RMSE, and R2 evaluation metrics overall and during rush-hour/rain transitions)*  
@@ -96,6 +96,24 @@ Never use random row shuffling (`shuffle=True`) on time-series data. Partition c
 ## 4. Definition of Done Checklist
 
 - [x] Complete assigned camera verifications in [`CAMERA_AUDIT_CHECKLIST.md`](../00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) (Batch 3: **เฟิร์ม**, Batch 4: **สอง**, Batch 5: **นิว**).
-- [ ] Implement gap-safe lag feature engineering and verify zero cross-day or cross-outage leakage on `data/vehicle_counts.parquet` (using `data/vehicle_counts_sample.parquet` for fast unit checks if needed).
-- [ ] Train LightGBM Regressor on the full dataset, benchmark against Naive Persistence, and save `models/lgbm_congestion_forecaster.txt`.
-- [ ] Export `data/ml_forecast_predictions.parquet`, `data/ml_model_metrics.json`, and `data/ml_shap_importance.parquet`.
+- [x] Implement gap-safe lag feature engineering (`wall-clock merge_asof`, within-day time rolling windows, `-24h`/`-23h30m` same-time-yesterday lags, leave-self-out spatial graph features) and verify zero cross-day or cross-outage leakage on `57,151` valid rows (plus `--sample` 5-camera pilot check).
+- [x] Train & tune LightGBM Regressor (plus CatBoost & XGBoost comparisons) via 5-Fold Leave-One-Day-Out CV (`2026-08-25..29`) with leak-free out-of-day historical profiles, benchmark against Naive Persistence on held-out Test (`2026-08-30..31`), and save `models/lgbm_congestion_forecaster.txt` & `models/lgbm_feature_schema.json`.
+- [x] Export `data/ml_forecast_predictions.parquet`, `data/ml_model_metrics.json`, and `data/ml_shap_importance.parquet` (exact TreeSHAP).
+
+---
+
+## 5. Verified Production Benchmark Summary (`V2.1`, Held-Out Test `2026-08-30..31`, `n=16,926`)
+
+| Model | MAE | RMSE | R² | Bias | MAE Gain vs Naive |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Naive Persistence (`y(t0)`)** | `20.284` | `27.507` | `+0.0674` | `-0.792` | `0.0%` |
+| **Historical Average (`cam x bin10`)** | `19.994` | `24.520` | `+0.2589` | `+3.828` | `+1.4%` |
+| **Ridge Spatio-Temporal (`L2`)** | `17.674` | `22.046` | `+0.4009` | `+5.113` | `+12.9%` |
+| **LightGBM Spec Default (`36` features)** | `17.336` | `21.519` | `+0.4292` | `+3.328` | `+14.5%` |
+| **LightGBM Tuned (`146` features, What-If Booster)** | **`16.639`** | **`20.962`** | **`+0.4584`** | `+1.937` | **`+18.0%`** |
+| **CatBoost Tuned (`146` features)** | `16.725` | `21.048` | `+0.4539` | `+1.948` | `+17.6%` |
+| **XGBoost Tuned (`146` features)** | **`16.632`** | **`20.934`** | **`+0.4598`** | `+1.889` | **`+18.0%`** |
+| **CV-Weighted GBDT Ensemble** | `16.640` | `20.950` | `+0.4591` | `+1.936` | `+18.0%` |
+
+- **30-Min Denoised Road State Diagnostic:** Evaluating `lgbm_tuned` against centered 30-min underlying traffic state (`mean(t+20m, t+30m, t+40m)`) yields **`R² = +0.6214`**, **`RMSE = 14.945`**, **`MAE = 11.810`** (`+32.2%` MAE reduction over Naive), showing most residual raw-frame variance stems from single-snapshot traffic-signal phase jitter (`Std(ci - smooth3) = 15.18`).
+- **Proactive `>=75` Gridlock Warning:** `lgbm_tuned` achieves **`ROC-AUC = 0.8325`**, **`Precision = 0.7212`** (vs Naive `0.4905` precision / `0.7656` ROC-AUC).

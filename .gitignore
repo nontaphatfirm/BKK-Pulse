@@ -4,8 +4,10 @@ Dataset_Clean_V1/cctv_images/
 Dataset_Clean_V1/image_quality_manifest.csv
 *.zip
 
-# Model Checkpoints & Inference Outputs
-models/
+# Model Checkpoints & Inference Outputs (track Task 05 production model + schema for Streamlit)
+models/*
+!models/lgbm_congestion_forecaster.txt
+!models/lgbm_feature_schema.json
 runs/
 *.pt
 *.onnx

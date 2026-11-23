@@ -1,0 +1,881 @@
+"""Task 05 Step 2: Temporal CV, Ablations, Optuna HPO & Multi-Model Evaluation.
+
+Trains, tunes, and evaluates 30-minute ahead traffic congestion forecasters under
+strict chronological partitioning:
+- Train / CV Days (Days 1-5): 2026-08-25 .. 2026-08-29
+- Held-Out Test Set (Days 6-7): 2026-08-30 (Sunday) & 2026-08-31 (Monday)
+
+Exports canonical downstream deliverables:
+- models/lgbm_congestion_forecaster.txt (for Task 06 Tab 3 What-If Simulator)
+- models/lgbm_feature_schema.json
+- data/ml_forecast_predictions.parquet
+- data/ml_model_metrics.json
+- 05_ds_ml_forecasting/workspace/ml_test_features.parquet (for SHAP script)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from pathlib import Path
+from typing import Any, Sequence
+
+from catboost import CatBoostRegressor
+import lightgbm as lgb
+import numpy as np
+import optuna
+import pandas as pd
+from scipy.optimize import minimize
+from sklearn.compose import ColumnTransformer
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import Ridge
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+import xgboost as xgb
+
+from feature_utils import (
+    AR_KINEMATICS_FEATURES,
+    CATEGORICAL_FEATURES,
+    FULL_FEATURES,
+    HISTORICAL_ANOMALY_FEATURES,
+    PROJECT_ROOT,
+    SAMPLE_WORKSPACE_DIR,
+    SPATIAL_GRAPH_FEATURES,
+    SPEC_BASELINE_FEATURES,
+    TEST_START_DATE,
+    TRAIN_END_DATE,
+    WORKSPACE_DIR,
+    add_leakfree_historical_profiles,
+    align_categoricals,
+    classify_traffic_alert,
+    compute_alert_metrics,
+    compute_regression_metrics,
+)
+
+optuna.logging.set_verbosity(optuna.logging.WARNING)
+
+
+def _prepare_X(
+    df: pd.DataFrame,
+    feature_cols: Sequence[str],
+    categories_map: dict[str, list[str]],
+) -> pd.DataFrame:
+    """Select features and align categorical levels deterministically."""
+    X = df[list(feature_cols)].copy()
+    present_cats = [c for c in CATEGORICAL_FEATURES if c in X.columns]
+    X = align_categoricals(X, categories_map, present_cats)
+    for c in X.columns:
+        if c not in present_cats:
+            X[c] = X[c].astype("float32")
+    return X
+
+
+def _build_lodo_folds(
+    train_raw: pd.DataFrame,
+) -> list[tuple[str, pd.DataFrame, pd.DataFrame]]:
+    """Build 5 Leave-One-Day-Out CV folds with strictly out-of-day historical profiles."""
+    days = sorted(train_raw["date_str"].unique())
+    folds: list[tuple[str, pd.DataFrame, pd.DataFrame]] = []
+    for val_day in days:
+        tr_sub = train_raw[train_raw["date_str"] != val_day].copy()
+        va_sub = train_raw[train_raw["date_str"] == val_day].copy()
+        tr_prof, va_prof = add_leakfree_historical_profiles(tr_sub, va_sub, lodo_for_train=True)
+        folds.append((val_day, tr_prof, va_prof))
+    return folds
+
+
+def _build_expanding_folds(
+    train_raw: pd.DataFrame,
+) -> list[tuple[str, pd.DataFrame, pd.DataFrame]]:
+    """Build causal expanding-origin temporal folds inside Days 1-5."""
+    days = sorted(train_raw["date_str"].unique())
+    folds: list[tuple[str, pd.DataFrame, pd.DataFrame]] = []
+    if len(days) < 3:
+        return folds
+    for k in range(2, len(days)):
+        val_day = days[k]
+        tr_days = set(days[:k])
+        tr_sub = train_raw[train_raw["date_str"].isin(tr_days)].copy()
+        va_sub = train_raw[train_raw["date_str"] == val_day].copy()
+        tr_prof, va_prof = add_leakfree_historical_profiles(tr_sub, va_sub, lodo_for_train=True)
+        folds.append((val_day, tr_prof, va_prof))
+    return folds
+
+
+def _eval_lgbm_cv(
+    folds: Sequence[tuple[str, pd.DataFrame, pd.DataFrame]],
+    feature_cols: Sequence[str],
+    categories_map: dict[str, list[str]],
+    params: dict[str, Any],
+    denoise_alpha: float = 1.0,
+    residual_col: str | None = None,
+    max_rounds: int = 2000,
+    stopping_rounds: int = 50,
+) -> dict[str, Any]:
+    """Evaluate LightGBM across cached CV folds against raw untouched y_target_t_plus_30m."""
+    oof_preds: list[np.ndarray] = []
+    oof_trues: list[np.ndarray] = []
+    best_iters: list[int] = []
+    fold_rmses: list[float] = []
+
+    for _, tr_df, va_df in folds:
+        X_tr = _prepare_X(tr_df, feature_cols, categories_map)
+        X_va = _prepare_X(va_df, feature_cols, categories_map)
+
+        y_tr_raw = tr_df["y_target_t_plus_30m"].values.astype(float)
+        y_va_raw = va_df["y_target_t_plus_30m"].values.astype(float)
+
+        if residual_col is not None:
+            base_tr = tr_df[residual_col].fillna(0.0).values.astype(float)
+            base_va = va_df[residual_col].fillna(0.0).values.astype(float)
+            y_tr = y_tr_raw - base_tr
+            y_va_obj = y_va_raw - base_va
+        else:
+            if denoise_alpha < 1.0:
+                y_state = np.where(
+                    tr_df["y_target_state_30m"].notna(),
+                    tr_df["y_target_state_30m"].values.astype(float),
+                    y_tr_raw,
+                )
+                y_tr = denoise_alpha * y_tr_raw + (1.0 - denoise_alpha) * y_state
+            else:
+                y_tr = y_tr_raw
+            y_va_obj = y_va_raw
+
+        model = lgb.LGBMRegressor(
+            n_estimators=max_rounds,
+            n_jobs=-1,
+            random_state=42,
+            verbose=-1,
+            **params,
+        )
+        model.fit(
+            X_tr,
+            y_tr,
+            eval_set=[(X_va, y_va_obj)],
+            eval_metric="rmse",
+            callbacks=[lgb.early_stopping(stopping_rounds, verbose=False)],
+        )
+        raw_pred = model.predict(X_va)
+        if residual_col is not None:
+            raw_pred = raw_pred + base_va
+        pred = np.clip(raw_pred, 0.0, 100.0)
+        oof_preds.append(pred)
+        oof_trues.append(y_va_raw)
+        best_iters.append(int(model.best_iteration_ or max_rounds))
+        fold_rmses.append(float(np.sqrt(np.mean((pred - y_va_raw) ** 2))))
+
+    all_p = np.concatenate(oof_preds)
+    all_t = np.concatenate(oof_trues)
+    metrics = compute_regression_metrics(all_t, all_p)
+    metrics["mean_best_iter"] = int(round(float(np.mean(best_iters))))
+    metrics["fold_rmses"] = [round(x, 4) for x in fold_rmses]
+    metrics["oof_preds"] = all_p
+    metrics["oof_trues"] = all_t
+    return metrics
+
+
+def _train_ridge_baseline(
+    train_df: pd.DataFrame,
+    test_df: pd.DataFrame,
+    feature_cols: Sequence[str],
+) -> np.ndarray:
+    """Fit regularized Ridge regression baseline with median imputation + one-hot categoricals."""
+    num_cols = [c for c in feature_cols if c not in CATEGORICAL_FEATURES]
+    cat_cols = [c for c in CATEGORICAL_FEATURES if c in feature_cols]
+    pre = ColumnTransformer(
+        transformers=[
+            ("num", Pipeline([("imp", SimpleImputer(strategy="median")), ("sc", StandardScaler())]), num_cols),
+            ("cat", OneHotEncoder(handle_unknown="ignore"), cat_cols),
+        ]
+    )
+    pipe = Pipeline([("pre", pre), ("ridge", Ridge(alpha=50.0))])
+    X_tr = train_df[list(feature_cols)].copy()
+    X_te = test_df[list(feature_cols)].copy()
+    for c in cat_cols:
+        X_tr[c] = X_tr[c].astype(str)
+        X_te[c] = X_te[c].astype(str)
+    pipe.fit(X_tr, train_df["y_target_t_plus_30m"].values)
+    return np.clip(pipe.predict(X_te), 0.0, 100.0)
+
+
+def _catboost_prepare(X: pd.DataFrame, cat_cols: Sequence[str]) -> tuple[pd.DataFrame, list[int]]:
+    Xc = X.copy()
+    cat_idx: list[int] = []
+    for i, col in enumerate(Xc.columns):
+        if col in cat_cols:
+            Xc[col] = Xc[col].astype(str)
+            cat_idx.append(i)
+    return Xc, cat_idx
+
+
+def _compute_regime_slices(pred_df: pd.DataFrame, pred_col: str, naive_col: str = "y_pred_naive") -> dict[str, dict[str, Any]]:
+    """Compute metrics across all required BKK-Pulse evaluation regimes."""
+    slices: dict[str, pd.Series] = {
+        "overall": pd.Series(True, index=pred_df.index),
+        "2026-08-30_sunday": pred_df["date"] == "2026-08-30",
+        "2026-08-31_monday": pred_df["date"] == "2026-08-31",
+        "rush_hour_ramp_up": pred_df["is_rush_hour_ramp"].astype(bool),
+        "active_rain_or_wet_road": pred_df["visual_rain_flag"].astype(bool) | pred_df["wet_road_flag"].astype(bool),
+        "active_visual_rain": pred_df["visual_rain_flag"].astype(bool),
+        "api_rain_gt_0": pred_df["rain_mm"].fillna(0.0) > 0.0,
+        "high_congestion_actual": pred_df["y_true"] >= 60.0,
+    }
+    out: dict[str, dict[str, Any]] = {}
+    for sname, mask in slices.items():
+        sub = pred_df[mask]
+        if len(sub) < 5:
+            continue
+        out[sname] = compute_regression_metrics(
+            sub["y_true"].values,
+            sub[pred_col].values,
+            sub[naive_col].values,
+        )
+    return out
+
+
+def train_and_evaluate(sample: bool = False, n_trials_lgbm: int = 40, n_trials_xgb: int = 18, n_trials_cat: int = 8) -> None:
+    """Execute full ML experimentation, HPO, final fit, and artifact exports."""
+    t_start = time.perf_counter()
+    in_path = (
+        SAMPLE_WORKSPACE_DIR / "ml_lag_dataset_sample.parquet"
+        if sample
+        else WORKSPACE_DIR / "ml_lag_dataset.parquet"
+    )
+    if not in_path.exists():
+        raise FileNotFoundError(f"Missing {in_path}. Run build_lag_dataset.py first.")
+
+    full_df = pd.read_parquet(in_path)
+    print(f"[Train ML] Loaded {len(full_df):,} rows from {in_path.relative_to(PROJECT_ROOT)}")
+
+    train_raw = full_df[full_df["date_str"] <= TRAIN_END_DATE].copy().reset_index(drop=True)
+    test_raw = full_df[full_df["date_str"] >= TEST_START_DATE].copy().reset_index(drop=True)
+    assert len(train_raw) > 0 and len(test_raw) > 0, "Train or Test split is empty!"
+
+    # Fixed categorical vocabularies across train & test
+    categories_map: dict[str, list[str]] = {}
+    for col in CATEGORICAL_FEATURES:
+        cats = sorted(full_df[col].astype("string").fillna("None").astype(str).unique().tolist())
+        if "None" not in cats:
+            cats.append("None")
+        categories_map[col] = cats
+
+    # Build strict CV folds and final Train/Test with leak-free out-of-day profiles
+    lodo_folds = _build_lodo_folds(train_raw)
+    exp_folds = _build_expanding_folds(train_raw)
+    train_df, test_df = add_leakfree_historical_profiles(train_raw, test_raw, lodo_for_train=True)
+
+    feature_cols = [c for c in FULL_FEATURES if c in train_df.columns]
+    spec_cols = [c for c in SPEC_BASELINE_FEATURES if c in train_df.columns]
+    stage_b_cols = [c for c in (SPEC_BASELINE_FEATURES + AR_KINEMATICS_FEATURES) if c in train_df.columns]
+    stage_c_cols = [c for c in (SPEC_BASELINE_FEATURES + AR_KINEMATICS_FEATURES + SPATIAL_GRAPH_FEATURES) if c in train_df.columns]
+
+    # ------------------------------------------------------------------
+    # 1. Structured Feature Ablation & Target Formulation Experiments (CV)
+    # ------------------------------------------------------------------
+    base_cv_params = {
+        "objective": "regression",
+        "learning_rate": 0.04,
+        "num_leaves": 31,
+        "max_depth": 6,
+        "min_child_samples": 60,
+        "subsample": 0.8,
+        "subsample_freq": 1,
+        "colsample_bytree": 0.7,
+        "reg_alpha": 1.0,
+        "reg_lambda": 5.0,
+    }
+
+    if sample:
+        n_trials_lgbm = 2
+        n_trials_xgb = 2
+        n_trials_cat = 2
+
+    ablation_results: dict[str, dict[str, Any]] = {}
+    for label, cols in [
+        ("ablation_a_spec_baseline", spec_cols),
+        ("ablation_b_ar_kinematics", stage_b_cols),
+        ("ablation_c_spatial_graph", stage_c_cols),
+        ("ablation_d_full_hist_anomaly", feature_cols),
+    ]:
+        m = _eval_lgbm_cv(lodo_folds, cols, categories_map, base_cv_params)
+        ablation_results[label] = {k: v for k, v in m.items() if k not in ("oof_preds", "oof_trues")}
+        print(f"  [Ablation] {label:30s} -> CV MAE={m['mae']:.4f}, RMSE={m['rmse']:.4f}, R2={m['r2']:.4f}")
+
+    # Test target formulations on Full Feature Set (all evaluated against RAW y_true!)
+    target_experiments: dict[str, dict[str, Any]] = {}
+    alphas = [1.0] if sample else [1.0, 0.7, 0.5, 0.3, 0.0]
+    best_alpha = 1.0
+    best_direct_rmse = float("inf")
+
+    for alpha in alphas:
+        lbl = f"direct_l2_alpha_{alpha:.1f}"
+        m = _eval_lgbm_cv(lodo_folds, feature_cols, categories_map, base_cv_params, denoise_alpha=alpha)
+        target_experiments[lbl] = {k: v for k, v in m.items() if k not in ("oof_preds", "oof_trues")}
+        print(f"  [Target]   {lbl:30s} -> CV MAE={m['mae']:.4f}, RMSE={m['rmse']:.4f}, R2={m['r2']:.4f}")
+        if m["rmse"] < best_direct_rmse:
+            best_direct_rmse = m["rmse"]
+            best_alpha = alpha
+
+    if not sample:
+        huber_params = {**base_cv_params, "objective": "huber", "alpha": 18.0}
+        m_hub = _eval_lgbm_cv(lodo_folds, feature_cols, categories_map, huber_params, denoise_alpha=best_alpha)
+        target_experiments["direct_huber"] = {k: v for k, v in m_hub.items() if k not in ("oof_preds", "oof_trues")}
+        print(f"  [Target]   {'direct_huber':30s} -> CV MAE={m_hub['mae']:.4f}, RMSE={m_hub['rmse']:.4f}, R2={m_hub['r2']:.4f}")
+
+        m_res = _eval_lgbm_cv(
+            lodo_folds, feature_cols, categories_map, base_cv_params, residual_col="projected_state_t30"
+        )
+        target_experiments["residual_vs_projected_state"] = {k: v for k, v in m_res.items() if k not in ("oof_preds", "oof_trues")}
+        print(f"  [Target]   {'residual_vs_projected_state':30s} -> CV MAE={m_res['mae']:.4f}, RMSE={m_res['rmse']:.4f}, R2={m_res['r2']:.4f}")
+
+    print(f"[Train ML] Selected best direct denoise_alpha={best_alpha} (CV RMSE={best_direct_rmse:.4f})")
+
+    # ------------------------------------------------------------------
+    # 2. Optuna Hyperparameter Tuning on 5-Fold LODO CV (Zero Test Leak)
+    # Pre-build aligned X matrices once per fold so Optuna trials incur zero DataFrame overhead
+    cached_lgb_folds = [
+        (
+            day,
+            _prepare_X(tr_df, feature_cols, categories_map),
+            _prepare_X(va_df, feature_cols, categories_map),
+            tr_df["y_target_t_plus_30m"].values.astype(float),
+            np.where(
+                tr_df["y_target_state_30m"].notna(),
+                tr_df["y_target_state_30m"].values.astype(float),
+                tr_df["y_target_t_plus_30m"].values.astype(float),
+            ),
+            va_df["y_target_t_plus_30m"].values.astype(float),
+        )
+        for day, tr_df, va_df in lodo_folds
+    ]
+
+    def _eval_cached_lgbm(params: dict[str, Any], max_rounds: int = 2000, stopping_rounds: int = 50) -> dict[str, Any]:
+        oof_p, oof_t, iters = [], [], []
+        for _, X_tr, X_va, y_tr_raw, y_tr_st, y_va in cached_lgb_folds:
+            y_tr = best_alpha * y_tr_raw + (1.0 - best_alpha) * y_tr_st
+            m = lgb.LGBMRegressor(
+                n_estimators=max_rounds,
+                n_jobs=-1,
+                random_state=42,
+                verbose=-1,
+                **params,
+            )
+            m.fit(
+                X_tr,
+                y_tr,
+                eval_set=[(X_va, y_va)],
+                eval_metric="rmse",
+                callbacks=[lgb.early_stopping(stopping_rounds, verbose=False)],
+            )
+            oof_p.append(np.clip(m.predict(X_va), 0.0, 100.0))
+            oof_t.append(y_va)
+            iters.append(int(m.best_iteration_ or max_rounds))
+        all_p, all_t = np.concatenate(oof_p), np.concatenate(oof_t)
+        res = compute_regression_metrics(all_t, all_p)
+        res["mean_best_iter"] = int(round(float(np.mean(iters))))
+        res["oof_preds"] = all_p
+        res["oof_trues"] = all_t
+        return res
+
+    # ------------------------------------------------------------------
+    print(f"\n[HPO] Running LightGBM Optuna ({n_trials_lgbm} trials)...")
+    def _lgb_objective(trial: optuna.Trial) -> float:
+        params = {
+            "objective": "regression",
+            "learning_rate": trial.suggest_float("learning_rate", 0.015, 0.075, log=True),
+            "num_leaves": trial.suggest_int("num_leaves", 15, 79),
+            "max_depth": trial.suggest_int("max_depth", 4, 9),
+            "min_child_samples": trial.suggest_int("min_child_samples", 30, 180),
+            "subsample": trial.suggest_float("subsample", 0.65, 0.95),
+            "subsample_freq": 1,
+            "colsample_bytree": trial.suggest_float("colsample_bytree", 0.45, 0.90),
+            "reg_alpha": trial.suggest_float("reg_alpha", 1e-2, 25.0, log=True),
+            "reg_lambda": trial.suggest_float("reg_lambda", 1e-1, 50.0, log=True),
+            "min_split_gain": trial.suggest_float("min_split_gain", 0.0, 0.4),
+            "cat_smooth": trial.suggest_float("cat_smooth", 10.0, 90.0),
+            "cat_l2": trial.suggest_float("cat_l2", 5.0, 40.0),
+        }
+        m = _eval_cached_lgbm(
+            params,
+            max_rounds=400 if sample else 2000,
+            stopping_rounds=40 if sample else 50,
+        )
+        trial.set_user_attr("best_iter", m["mean_best_iter"])
+        trial.set_user_attr("cv_mae", m["mae"])
+        trial.set_user_attr("cv_r2", m["r2"])
+        return m["rmse"]
+
+    study_lgb = optuna.create_study(direction="minimize", sampler=optuna.samplers.TPESampler(seed=42))
+    study_lgb.optimize(_lgb_objective, n_trials=n_trials_lgbm)
+    best_lgb_params = {
+        **study_lgb.best_params,
+        "objective": "regression",
+        "subsample_freq": 1,
+    }
+    best_lgb_iter = int(study_lgb.best_trial.user_attrs["best_iter"])
+    print(
+        f"[HPO] Best LightGBM CV RMSE={study_lgb.best_value:.4f} | "
+        f"MAE={study_lgb.best_trial.user_attrs['cv_mae']:.4f} | "
+        f"R2={study_lgb.best_trial.user_attrs['cv_r2']:.4f} | iter={best_lgb_iter}"
+    )
+
+    lgb_cv_final = _eval_cached_lgbm(best_lgb_params)
+    lgb_exp_cv = (
+        _eval_lgbm_cv(exp_folds, feature_cols, categories_map, best_lgb_params, denoise_alpha=best_alpha)
+        if exp_folds
+        else {}
+    )
+    if lgb_exp_cv:
+        print(f"[CV]  LightGBM 3-Fold Expanding Temporal CV -> MAE={lgb_exp_cv['mae']:.4f}, RMSE={lgb_exp_cv['rmse']:.4f}, R2={lgb_exp_cv['r2']:.4f}")
+
+    # Tune XGBoost on exact same 5-Fold LODO CV
+    print(f"\n[HPO] Running XGBoost Optuna ({n_trials_xgb} trials)...")
+    def _eval_xgb_cv(params: dict[str, Any]) -> dict[str, Any]:
+        oof_p, oof_t, iters = [], [], []
+        for _, X_tr, X_va, y_tr_raw, y_tr_st, y_va in cached_lgb_folds:
+            y_tr = best_alpha * y_tr_raw + (1.0 - best_alpha) * y_tr_st
+            m = xgb.XGBRegressor(
+                n_estimators=400 if sample else 2000,
+                tree_method="hist",
+                enable_categorical=True,
+                early_stopping_rounds=40,
+                eval_metric="rmse",
+                n_jobs=-1,
+                random_state=42,
+                **params,
+            )
+            m.fit(X_tr, y_tr, eval_set=[(X_va, y_va)], verbose=False)
+            pred = np.clip(m.predict(X_va), 0.0, 100.0)
+            oof_p.append(pred)
+            oof_t.append(y_va)
+            iters.append(int(m.best_iteration + 1 if m.best_iteration is not None else 400))
+        all_p, all_t = np.concatenate(oof_p), np.concatenate(oof_t)
+        res = compute_regression_metrics(all_t, all_p)
+        res["mean_best_iter"] = int(round(float(np.mean(iters))))
+        res["oof_preds"] = all_p
+        return res
+
+    def _xgb_objective(trial: optuna.Trial) -> float:
+        p = {
+            "learning_rate": trial.suggest_float("learning_rate", 0.015, 0.075, log=True),
+            "max_depth": trial.suggest_int("max_depth", 4, 8),
+            "min_child_weight": trial.suggest_float("min_child_weight", 20.0, 180.0, log=True),
+            "subsample": trial.suggest_float("subsample", 0.65, 0.95),
+            "colsample_bytree": trial.suggest_float("colsample_bytree", 0.45, 0.90),
+            "reg_alpha": trial.suggest_float("reg_alpha", 1e-2, 25.0, log=True),
+            "reg_lambda": trial.suggest_float("reg_lambda", 1.0, 50.0, log=True),
+            "max_cat_to_onehot": 8,
+        }
+        res = _eval_xgb_cv(p)
+        trial.set_user_attr("best_iter", res["mean_best_iter"])
+        return res["rmse"]
+
+    study_xgb = optuna.create_study(direction="minimize", sampler=optuna.samplers.TPESampler(seed=42))
+    study_xgb.optimize(_xgb_objective, n_trials=n_trials_xgb)
+    best_xgb_params = {**study_xgb.best_params, "max_cat_to_onehot": 8}
+    best_xgb_iter = int(study_xgb.best_trial.user_attrs["best_iter"])
+    xgb_cv_final = _eval_xgb_cv(best_xgb_params)
+    print(f"[HPO] Best XGBoost  CV RMSE={xgb_cv_final['rmse']:.4f} | MAE={xgb_cv_final['mae']:.4f} | R2={xgb_cv_final['r2']:.4f} | iter={best_xgb_iter}")
+
+    # Tune CatBoost on exact same 5-Fold LODO CV (pre-cache string categorical matrices)
+    cached_cat_folds = []
+    cat_idx: list[int] = []
+    for day, X_tr, X_va, y_tr_raw, y_tr_st, y_va in cached_lgb_folds:
+        X_tr_c, cat_idx = _catboost_prepare(X_tr, CATEGORICAL_FEATURES)
+        X_va_c, _ = _catboost_prepare(X_va, CATEGORICAL_FEATURES)
+        cached_cat_folds.append((day, X_tr_c, X_va_c, y_tr_raw, y_tr_st, y_va))
+
+    print(f"\n[HPO] Running CatBoost Optuna ({n_trials_cat} trials)...")
+    def _eval_cat_cv(params: dict[str, Any]) -> dict[str, Any]:
+        oof_p, oof_t, iters = [], [], []
+        for _, X_tr_c, X_va_c, y_tr_raw, y_tr_st, y_va in cached_cat_folds:
+            y_tr = best_alpha * y_tr_raw + (1.0 - best_alpha) * y_tr_st
+            m = CatBoostRegressor(
+                iterations=350 if sample else 1600,
+                loss_function="RMSE",
+                eval_metric="RMSE",
+                random_seed=42,
+                thread_count=-1,
+                verbose=False,
+                cat_features=cat_idx,
+                **params,
+            )
+            m.fit(X_tr_c, y_tr, eval_set=(X_va_c, y_va), early_stopping_rounds=50, verbose=False)
+            pred = np.clip(m.predict(X_va_c), 0.0, 100.0)
+            oof_p.append(pred)
+            oof_t.append(y_va)
+            iters.append(int(m.get_best_iteration() or 350))
+        all_p, all_t = np.concatenate(oof_p), np.concatenate(oof_t)
+        res = compute_regression_metrics(all_t, all_p)
+        res["mean_best_iter"] = int(round(float(np.mean(iters))))
+        res["oof_preds"] = all_p
+        return res
+
+    def _cat_objective(trial: optuna.Trial) -> float:
+        p = {
+            "depth": trial.suggest_int("depth", 5, 8),
+            "learning_rate": trial.suggest_float("learning_rate", 0.02, 0.08, log=True),
+            "l2_leaf_reg": trial.suggest_float("l2_leaf_reg", 2.0, 30.0, log=True),
+            "random_strength": trial.suggest_float("random_strength", 0.5, 5.0),
+            "subsample": trial.suggest_float("subsample", 0.65, 0.95),
+        }
+        res = _eval_cat_cv(p)
+        trial.set_user_attr("best_iter", res["mean_best_iter"])
+        return res["rmse"]
+
+    study_cat = optuna.create_study(direction="minimize", sampler=optuna.samplers.TPESampler(seed=42))
+    study_cat.optimize(_cat_objective, n_trials=n_trials_cat)
+    best_cat_params = study_cat.best_params
+    best_cat_iter = int(study_cat.best_trial.user_attrs["best_iter"])
+    cat_cv_final = _eval_cat_cv(best_cat_params)
+    print(f"[HPO] Best CatBoost CV RMSE={cat_cv_final['rmse']:.4f} | MAE={cat_cv_final['mae']:.4f} | R2={cat_cv_final['r2']:.4f} | iter={best_cat_iter}")
+
+    # Optimize convex ensemble weights STRICTLY on OOF CV predictions
+    oof_mat = np.column_stack(
+        [lgb_cv_final["oof_preds"], cat_cv_final["oof_preds"], xgb_cv_final["oof_preds"]]
+    )
+    oof_target = lgb_cv_final["oof_trues"]
+    opt_res = minimize(
+        lambda w: float(np.mean((oof_mat @ w - oof_target) ** 2)),
+        x0=np.array([1 / 3, 1 / 3, 1 / 3]),
+        bounds=[(0.0, 1.0)] * 3,
+        constraints={"type": "eq", "fun": lambda w: float(np.sum(w) - 1.0)},
+        method="SLSQP",
+    )
+    ens_weights = np.clip(opt_res.x, 0.0, 1.0)
+    ens_weights = ens_weights / np.sum(ens_weights)
+    oof_ens = np.clip(oof_mat @ ens_weights, 0.0, 100.0)
+    ens_cv_metrics = compute_regression_metrics(oof_target, oof_ens)
+    print(
+        f"[HPO] OOF Ensemble weights (LGBM={ens_weights[0]:.3f}, Cat={ens_weights[1]:.3f}, XGB={ens_weights[2]:.3f}) "
+        f"-> CV RMSE={ens_cv_metrics['rmse']:.4f} | MAE={ens_cv_metrics['mae']:.4f} | R2={ens_cv_metrics['r2']:.4f}"
+    )
+
+    # ------------------------------------------------------------------
+    # 3. Final Refit on Full Train (Aug 25-29) & Evaluate on Held-Out Test
+    # ------------------------------------------------------------------
+    X_train_full = _prepare_X(train_df, feature_cols, categories_map)
+    X_test_full = _prepare_X(test_df, feature_cols, categories_map)
+    y_train_raw = train_df["y_target_t_plus_30m"].values.astype(float)
+    y_train_state = np.where(
+        train_df["y_target_state_30m"].notna(),
+        train_df["y_target_state_30m"].values.astype(float),
+        y_train_raw,
+    )
+    y_train_fit = best_alpha * y_train_raw + (1.0 - best_alpha) * y_train_state
+    y_test_raw = test_df["y_target_t_plus_30m"].values.astype(float)
+    y_naive = test_df["congestion_t0"].values.astype(float)
+    y_ha = test_df["hist_cam_bin_t30"].values.astype(float)
+
+    # Ridge baseline on Full Feature Set
+    y_pred_ridge = _train_ridge_baseline(train_df, test_df, feature_cols)
+
+    # Default Spec LightGBM baseline (baseline features & default hyperparameters)
+    X_tr_spec = _prepare_X(train_df, spec_cols, categories_map)
+    X_te_spec = _prepare_X(test_df, spec_cols, categories_map)
+    spec_cv_m = _eval_lgbm_cv(lodo_folds, spec_cols, categories_map, base_cv_params)
+    lgb_def_model = lgb.LGBMRegressor(
+        n_estimators=max(50, int(round(spec_cv_m["mean_best_iter"] * 1.10))),
+        n_jobs=-1,
+        random_state=42,
+        verbose=-1,
+        **base_cv_params,
+    )
+    lgb_def_model.fit(X_tr_spec, y_train_raw)
+    y_pred_lgb_default = np.clip(lgb_def_model.predict(X_te_spec), 0.0, 100.0)
+
+    # Tuned LightGBM Final Refit (note: Booster predicts raw congestion 0-100 directly)
+    final_lgb_iters = max(60, int(round(best_lgb_iter * 1.10)))
+    lgb_final_model = lgb.LGBMRegressor(
+        n_estimators=final_lgb_iters,
+        n_jobs=-1,
+        random_state=42,
+        verbose=-1,
+        **best_lgb_params,
+    )
+    lgb_final_model.fit(X_train_full, y_train_fit)
+    y_pred_lgbm = np.clip(lgb_final_model.predict(X_test_full), 0.0, 100.0)
+
+    # Tuned XGBoost Final Refit
+    final_xgb_iters = max(60, int(round(best_xgb_iter * 1.10)))
+    xgb_final_model = xgb.XGBRegressor(
+        n_estimators=final_xgb_iters,
+        tree_method="hist",
+        enable_categorical=True,
+        n_jobs=-1,
+        random_state=42,
+        **best_xgb_params,
+    )
+    xgb_final_model.fit(X_train_full, y_train_fit, verbose=False)
+    y_pred_xgb = np.clip(xgb_final_model.predict(X_test_full), 0.0, 100.0)
+
+    # Tuned CatBoost Final Refit
+    final_cat_iters = max(60, int(round(best_cat_iter * 1.10)))
+    X_tr_cat, cat_idx = _catboost_prepare(X_train_full, CATEGORICAL_FEATURES)
+    X_te_cat, _ = _catboost_prepare(X_test_full, CATEGORICAL_FEATURES)
+    cat_final_model = CatBoostRegressor(
+        iterations=final_cat_iters,
+        loss_function="RMSE",
+        random_seed=42,
+        thread_count=-1,
+        verbose=False,
+        cat_features=cat_idx,
+        **best_cat_params,
+    )
+    cat_final_model.fit(X_tr_cat, y_train_fit, verbose=False)
+    y_pred_cat = np.clip(cat_final_model.predict(X_te_cat), 0.0, 100.0)
+
+    # CV-Weighted Multi-GBDT Ensemble
+    y_pred_ens = np.clip(
+        ens_weights[0] * y_pred_lgbm + ens_weights[1] * y_pred_cat + ens_weights[2] * y_pred_xgb,
+        0.0,
+        100.0,
+    )
+
+    # ------------------------------------------------------------------
+    # 4. Build Predictions DataFrame & Comprehensive Evaluation Scorecard
+    # ------------------------------------------------------------------
+    is_rush_ramp = (
+        test_df["is_morning_rush_target"].astype(bool)
+        | test_df["is_evening_rush_target"].astype(bool)
+    )
+    pred_df = pd.DataFrame(
+        {
+            "cam_id": test_df["cam_id"].astype("int64"),
+            "timestamp": pd.to_datetime(test_df["timestamp"]).astype("datetime64[us]"),
+            "target_timestamp": pd.to_datetime(test_df["target_timestamp"]).astype("datetime64[us]"),
+            "congestion_t0": test_df["congestion_t0"].astype("float64"),
+            "y_true": y_test_raw.astype("float64"),
+            "y_true_state_30m": test_df["y_target_state_30m"].astype("float64"),
+            "y_pred_lgbm": y_pred_lgbm.astype("float64"),
+            "y_pred_catboost": y_pred_cat.astype("float64"),
+            "y_pred_xgboost": y_pred_xgb.astype("float64"),
+            "y_pred_ensemble": y_pred_ens.astype("float64"),
+            "y_pred_naive": y_naive.astype("float64"),
+            "y_pred_ha": y_ha.astype("float64"),
+            "delta_30m_pred": (y_pred_lgbm - y_naive).astype("float64"),
+            "delta_30m_actual": (y_test_raw - y_naive).astype("float64"),
+            "abs_error_lgbm": np.abs(y_pred_lgbm - y_test_raw).astype("float64"),
+            "abs_error_naive": np.abs(y_naive - y_test_raw).astype("float64"),
+            "traffic_alert_level": classify_traffic_alert(y_pred_lgbm),
+            "date": test_df["date_str"].astype("string"),
+            "hour": test_df["hour"].astype("int64"),
+            "is_weekend": test_df["is_weekend"].astype(bool),
+            "visual_rain_flag": test_df["visual_rain_flag"].astype(bool),
+            "wet_road_flag": test_df["wet_road_flag"].astype(bool),
+            "rain_severity_score": test_df["rain_severity_score"].fillna(0.0).astype("float64"),
+            "rain_mm": test_df["rain_mm"].fillna(0.0).astype("float64"),
+            "is_rush_hour_ramp": is_rush_ramp.astype(bool),
+            "location_en": test_df["location_en"].astype("string"),
+            "corridor": test_df["corridor"].astype("string"),
+            "district": test_df["district"].astype("string"),
+        }
+    ).sort_values(["cam_id", "timestamp"]).reset_index(drop=True)
+
+    # Scorecard Leaderboard across models
+    test_leaderboard = {
+        "naive_persistence": compute_regression_metrics(y_test_raw, y_naive, y_naive),
+        "historical_average": compute_regression_metrics(y_test_raw, y_ha, y_naive),
+        "ridge_spatiotemporal": compute_regression_metrics(y_test_raw, y_pred_ridge, y_naive),
+        "lgbm_spec_default": compute_regression_metrics(y_test_raw, y_pred_lgb_default, y_naive),
+        "lgbm_tuned": compute_regression_metrics(y_test_raw, y_pred_lgbm, y_naive),
+        "catboost_tuned": compute_regression_metrics(y_test_raw, y_pred_cat, y_naive),
+        "xgboost_tuned": compute_regression_metrics(y_test_raw, y_pred_xgb, y_naive),
+        "ensemble_weighted": compute_regression_metrics(y_test_raw, y_pred_ens, y_naive),
+    }
+
+    print("\n" + "=" * 78)
+    print("HELD-OUT TEST LEADERBOARD (2026-08-30 Sunday + 2026-08-31 Monday)")
+    print("=" * 78)
+    for mname, mvals in test_leaderboard.items():
+        print(
+            f"  {mname:22s} | MAE={mvals['mae']:6.3f} | RMSE={mvals['rmse']:6.3f} | "
+            f"R2={mvals['r2']:+.4f} | bias={mvals['bias']:+.3f} | imp={mvals['mae_improvement_vs_naive_pct']:+.1f}%"
+        )
+
+    # Secondary denoised 30m state evaluation (noise-floor context)
+    valid_st = pred_df["y_true_state_30m"].notna()
+    state_diag = {
+        "naive_vs_30m_state": compute_regression_metrics(
+            pred_df.loc[valid_st, "y_true_state_30m"].values,
+            pred_df.loc[valid_st, "y_pred_naive"].values,
+            pred_df.loc[valid_st, "y_pred_naive"].values,
+        ),
+        "lgbm_vs_30m_state": compute_regression_metrics(
+            pred_df.loc[valid_st, "y_true_state_30m"].values,
+            pred_df.loc[valid_st, "y_pred_lgbm"].values,
+            pred_df.loc[valid_st, "y_pred_naive"].values,
+        ),
+        "ensemble_vs_30m_state": compute_regression_metrics(
+            pred_df.loc[valid_st, "y_true_state_30m"].values,
+            pred_df.loc[valid_st, "y_pred_ensemble"].values,
+            pred_df.loc[valid_st, "y_pred_naive"].values,
+        ),
+    }
+    print(
+        f"\n[Diagnostic: Denoised 30m Underlying State] LGBM MAE={state_diag['lgbm_vs_30m_state']['mae']:.3f}, "
+        f"RMSE={state_diag['lgbm_vs_30m_state']['rmse']:.3f}, R2={state_diag['lgbm_vs_30m_state']['r2']:+.4f}"
+    )
+
+    # ------------------------------------------------------------------
+    # 5. Serialize Booster, Schema, Test Features, Predictions & Metrics JSON
+    # ------------------------------------------------------------------
+    if sample:
+        SAMPLE_WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
+        model_path = SAMPLE_WORKSPACE_DIR / "lgbm_congestion_forecaster.txt"
+        schema_path = SAMPLE_WORKSPACE_DIR / "lgbm_feature_schema.json"
+        pred_path = SAMPLE_WORKSPACE_DIR / "ml_forecast_predictions.parquet"
+        metrics_path = SAMPLE_WORKSPACE_DIR / "ml_model_metrics.json"
+        test_feat_path = SAMPLE_WORKSPACE_DIR / "ml_test_features.parquet"
+    else:
+        model_path = PROJECT_ROOT / "models" / "lgbm_congestion_forecaster.txt"
+        schema_path = PROJECT_ROOT / "models" / "lgbm_feature_schema.json"
+        pred_path = PROJECT_ROOT / "data" / "ml_forecast_predictions.parquet"
+        metrics_path = PROJECT_ROOT / "data" / "ml_model_metrics.json"
+        test_feat_path = WORKSPACE_DIR / "ml_test_features.parquet"
+        model_path.parent.mkdir(parents=True, exist_ok=True)
+        pred_path.parent.mkdir(parents=True, exist_ok=True)
+
+    lgb_final_model.booster_.save_model(str(model_path))
+
+    # Store numeric medians + per-camera historical defaults for live Tab 3 What-If
+    numeric_medians = {
+        c: round(float(X_train_full[c].median()), 4)
+        for c in feature_cols
+        if c not in CATEGORICAL_FEATURES
+    }
+    cam_profiles = (
+        train_df.groupby("cam_id", as_index=False)
+        .agg(
+            cam_id_cat=("cam_id_cat", "first"),
+            corridor=("corridor", "first"),
+            district=("district", "first"),
+            direction=("direction", "first"),
+            pair_type=("pair_type", "first"),
+            lat=("lat", "first"),
+            lon=("lon", "first"),
+            dist_cbd_km=("dist_cbd_km", "first"),
+            hist_cam_mean=("hist_cam_mean", "first"),
+            hist_cam_std=("hist_cam_std", "first"),
+            hist_cam_q75=("hist_cam_q75", "first"),
+            nearby_transit_count=("nearby_transit_count", "first"),
+            nearby_school_count=("nearby_school_count", "first"),
+            nearby_mall_count=("nearby_mall_count", "first"),
+            nearby_hospital_count=("nearby_hospital_count", "first"),
+            poi_total_count=("poi_total_count", "first"),
+            traffy_flood_6m=("traffy_flood_6m", "first"),
+            traffy_traffic_6m=("traffy_traffic_6m", "first"),
+            traffy_complaint_6m=("traffy_complaint_6m", "first"),
+        )
+    )
+    schema_payload = {
+        "model_file": str(model_path.relative_to(PROJECT_ROOT)).replace("\\", "/"),
+        "target_name": "y_target_t_plus_30m",
+        "prediction_bounds": [0.0, 100.0],
+        "denoise_alpha_used": best_alpha,
+        "feature_columns": feature_cols,
+        "categorical_features": [c for c in CATEGORICAL_FEATURES if c in feature_cols],
+        "categories": {c: categories_map[c] for c in CATEGORICAL_FEATURES if c in feature_cols},
+        "numeric_medians": numeric_medians,
+        "what_if_adjustable_features": [
+            "congestion_t0",
+            "rain_mm",
+            "rain_severity_score",
+            "visual_rain_flag",
+            "wet_road_flag",
+            "contrast_std",
+            "brightness_mean",
+            "hour",
+        ],
+        "per_camera_static_context": cam_profiles.to_dict(orient="records"),
+    }
+    schema_path.write_text(json.dumps(schema_payload, indent=2), encoding="utf-8")
+
+    # Save aligned test features for compute_shap_explanations.py
+    test_feat_export = X_test_full.copy()
+    test_feat_export["cam_id"] = test_df["cam_id"].astype("int64")
+    test_feat_export["timestamp"] = pd.to_datetime(test_df["timestamp"]).astype("datetime64[us]")
+    test_feat_export.to_parquet(test_feat_path, index=False)
+
+    # Save predictions parquet
+    assert pred_df.duplicated(subset=["cam_id", "timestamp"]).sum() == 0, "Duplicate PK in predictions!"
+    pred_df.to_parquet(pred_path, index=False)
+
+    # Build metrics scorecard JSON
+    metrics_payload = {
+        "task": "05_ds_ml_forecasting",
+        "sample_mode": sample,
+        "dataset_summary": {
+            "total_valid_rows": int(len(full_df)),
+            "train_rows": int(len(train_df)),
+            "test_rows": int(len(test_df)),
+            "n_cameras": int(full_df["cam_id"].nunique()),
+            "n_features": int(len(feature_cols)),
+            "train_date_range": f"{train_df['date_str'].min()}..{train_df['date_str'].max()}",
+            "test_date_range": f"{test_df['date_str'].min()}..{test_df['date_str'].max()}",
+            "denoise_alpha_selected": best_alpha,
+        },
+        "test_leaderboard": test_leaderboard,
+        "regime_slices": {
+            "lgbm_tuned": _compute_regime_slices(pred_df, "y_pred_lgbm"),
+            "ensemble_weighted": _compute_regime_slices(pred_df, "y_pred_ensemble"),
+            "naive_persistence": _compute_regime_slices(pred_df, "y_pred_naive"),
+        },
+        "early_warning_classification": {
+            "lgbm_tuned": compute_alert_metrics(y_test_raw, y_pred_lgbm),
+            "ensemble_weighted": compute_alert_metrics(y_test_raw, y_pred_ens),
+            "naive_persistence": compute_alert_metrics(y_test_raw, y_naive),
+        },
+        "denoised_30m_state_evaluation": state_diag,
+        "cross_validation": {
+            "lodo_5fold": {
+                "lgbm_tuned": {k: v for k, v in lgb_cv_final.items() if k not in ("oof_preds", "oof_trues")},
+                "catboost_tuned": {k: v for k, v in cat_cv_final.items() if k not in ("oof_preds", "oof_trues")},
+                "xgboost_tuned": {k: v for k, v in xgb_cv_final.items() if k not in ("oof_preds", "oof_trues")},
+                "ensemble_weighted": ens_cv_metrics,
+                "ensemble_weights": {
+                    "lgbm": round(float(ens_weights[0]), 4),
+                    "catboost": round(float(ens_weights[1]), 4),
+                    "xgboost": round(float(ens_weights[2]), 4),
+                },
+            },
+            "expanding_origin_3fold_lgbm": (
+                {k: v for k, v in lgb_exp_cv.items() if k not in ("oof_preds", "oof_trues")}
+                if lgb_exp_cv
+                else {}
+            ),
+        },
+        "ablation_study_lodo_cv": ablation_results,
+        "target_formulation_experiments_lodo_cv": target_experiments,
+        "best_hyperparameters": {
+            "lightgbm": {**best_lgb_params, "n_estimators_final": final_lgb_iters},
+            "xgboost": {**best_xgb_params, "n_estimators_final": final_xgb_iters},
+            "catboost": {**best_cat_params, "iterations_final": final_cat_iters},
+        },
+        "elapsed_seconds": round(time.perf_counter() - t_start, 2),
+    }
+    metrics_path.write_text(json.dumps(metrics_payload, indent=2), encoding="utf-8")
+
+    print(f"\n[Train ML] Saved model   -> {model_path.relative_to(PROJECT_ROOT)} ({model_path.stat().st_size/1024:.1f} KB)")
+    print(f"[Train ML] Saved schema  -> {schema_path.relative_to(PROJECT_ROOT)}")
+    print(f"[Train ML] Saved preds   -> {pred_path.relative_to(PROJECT_ROOT)} ({len(pred_df):,} rows)")
+    print(f"[Train ML] Saved metrics -> {metrics_path.relative_to(PROJECT_ROOT)} in {metrics_payload['elapsed_seconds']}s")
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Task 05: Train & Evaluate Short-Term Traffic Forecasters.")
+    parser.add_argument("--sample", action="store_true", help="Run smoke training on 5-camera pilot dataset.")
+    parser.add_argument("--n-trials", type=int, default=40, help="Number of Optuna trials for LightGBM.")
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = parse_args(argv)
+    train_and_evaluate(sample=args.sample, n_trials_lgbm=args.n_trials)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
