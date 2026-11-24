@@ -253,6 +253,25 @@ def _compute_spatial_graph_features(df: pd.DataFrame, meta_df: pd.DataFrame) -> 
     city_sum_r60 = ci_roll60_mat.sum(axis=1)[r_idx] - np.nan_to_num(out["congestion_roll_mean_60m"].values, nan=0.0)
     out["city_congestion_roll60m"] = np.where(city_cnt_ci > 0, city_sum_r60 / np.maximum(city_cnt_ci, 1.0), np.nan)
 
+    # Causal city-wide trailing EWM(60m) along sorted 10-min bins within each date
+    out["_date_str_tmp"] = out["date"].astype(str)
+    slot_city = (
+        out.groupby(["_date_str_tmp", "bin10"], as_index=False)["city_congestion_t0"]
+        .mean()
+        .sort_values(["_date_str_tmp", "bin10"])
+    )
+    slot_city["city_ewm_60m"] = slot_city.groupby("_date_str_tmp")["city_congestion_t0"].transform(
+        lambda s: s.ewm(span=6, min_periods=1).mean()
+    )
+    out["city_ewm_60m"] = (
+        out[["_date_str_tmp", "bin10"]]
+        .merge(slot_city[["_date_str_tmp", "bin10", "city_ewm_60m"]], on=["_date_str_tmp", "bin10"], how="left")[
+            "city_ewm_60m"
+        ]
+        .to_numpy(dtype="float64")
+    )
+    out = out.drop(columns=["_date_str_tmp"])
+
     city_sum_v30 = vel30_mat.sum(axis=1)[r_idx] - np.nan_to_num(out["_tmp_vel30"].values, nan=0.0)
     city_cnt_v30 = vel30_mask.sum(axis=1)[r_idx] - out["_tmp_vel30"].notna().astype("float64").values
     out["city_velocity_30m"] = np.where(city_cnt_v30 > 0, city_sum_v30 / np.maximum(city_cnt_v30, 1.0), np.nan)

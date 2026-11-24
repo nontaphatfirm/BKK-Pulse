@@ -29,6 +29,30 @@ TEST_START_DATE = "2026-08-30"
 CBD_LAT = 13.7462
 CBD_LON = 100.5347
 
+# Regional reanalysis variables that overfit 5-day calendar dates without spatial variance
+SPURIOUS_REGIONAL_FEATURES: tuple[str, ...] = (
+    "wind_speed_kmh",
+    "temp_c",
+    "humidity_pct",
+    "pm25",
+    "no2",
+    "co",
+)
+
+# Features preserved during CV pruning so Streamlit Tab 3 What-If sliders remain active
+WHAT_IF_REQUIRED_FEATURES: tuple[str, ...] = (
+    "congestion_t0",
+    "congestion_state_t0",
+    "rain_mm",
+    "rain_severity_score",
+    "visual_rain_flag",
+    "wet_road_flag",
+    "contrast_std",
+    "brightness_mean",
+    "glare_ratio",
+    "hour",
+)
+
 CATEGORICAL_FEATURES: tuple[str, ...] = (
     "cam_id_cat",
     "corridor",
@@ -170,6 +194,7 @@ SPATIAL_GRAPH_FEATURES: tuple[str, ...] = (
     "city_congestion_t0",
     "city_congestion_roll30m",
     "city_congestion_roll60m",
+    "city_ewm_60m",
     "city_velocity_30m",
     "city_rain_rate_t0",
     "city_wet_rate_t0",
@@ -196,10 +221,14 @@ HISTORICAL_ANOMALY_FEATURES: tuple[str, ...] = (
     "hist_city_expected_delta_30m",
     "city_anomaly_t0",
     "city_anomaly_roll60m",
+    "city_anomaly_ewm60m",
     "cam_anomaly_t0",
     "cam_anomaly_roll60m",
+    "cam_ewm60_anomaly",
+    "cam_day_so_far_anomaly",
     "nbr_anomaly_roll60m",
     "projected_state_t30",
+    "projected_state_t30_ewm",
 )
 
 FULL_FEATURES: tuple[str, ...] = (
@@ -314,6 +343,7 @@ FEATURE_GROUP_MAP: dict[str, str] = {
             "city_congestion_t0",
             "city_congestion_roll30m",
             "city_congestion_roll60m",
+            "city_ewm_60m",
             "city_velocity_30m",
             "cam_minus_nbr5km_roll60m",
             "cam_minus_city_roll60m",
@@ -578,13 +608,23 @@ def _apply_profiles(target_df: pd.DataFrame, prof: dict[str, Any]) -> pd.DataFra
 
     out["city_anomaly_t0"] = out["city_congestion_t0"] - out["hist_city_bin_t0"]
     out["city_anomaly_roll60m"] = out["city_congestion_roll60m"] - out["hist_city_bin_t0"]
+    out["city_anomaly_ewm60m"] = out["city_ewm_60m"] - out["hist_city_bin_t0"]
     out["cam_anomaly_t0"] = out["congestion_t0"] - out["hist_cam_bin_t0"]
     out["cam_anomaly_roll60m"] = out["congestion_roll_mean_60m"] - out["hist_cam_bin_t0"]
+    out["cam_ewm60_anomaly"] = out["congestion_ewm_60m"] - out["hist_cam_bin_t0"]
+    out["cam_day_so_far_anomaly"] = out["congestion_day_expanding_mean"] - out["hist_cam_mean"]
     out["nbr_anomaly_roll60m"] = out["nbr_idw_congestion_5km_roll60m"] - out["hist_city_bin_t0"]
     out["projected_state_t30"] = np.clip(
         out["hist_cam_bin_t30"]
         + 0.50 * out["cam_anomaly_roll60m"].fillna(0.0)
         + 0.50 * out["city_anomaly_roll60m"].fillna(0.0),
+        0.0,
+        100.0,
+    )
+    out["projected_state_t30_ewm"] = np.clip(
+        out["hist_cam_bin_t30"]
+        + 0.60 * out["cam_ewm60_anomaly"].fillna(0.0)
+        + 0.40 * out["city_anomaly_ewm60m"].fillna(0.0),
         0.0,
         100.0,
     )
