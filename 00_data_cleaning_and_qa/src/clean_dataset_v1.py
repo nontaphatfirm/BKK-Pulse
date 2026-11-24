@@ -1049,7 +1049,7 @@ CAMERA_CURATION: dict[int, dict[str, Any]] = {
         "corridor": "Thon Buri - Charoen Nakhon - Borommaratchachonnani",
         "pair_id": None,
         "pair_type": None,
-        "direction": "Inbound",
+        "direction": "None",
     },
     576: {
         "location_th": "แยกบางลำพู",

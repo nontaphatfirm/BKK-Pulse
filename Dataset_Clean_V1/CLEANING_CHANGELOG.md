@@ -80,6 +80,7 @@ Whenever you verify a batch, flag broken/corrupted frames to exclude, or edit an
 | `CHG-B6-02` | `2026-11-19` | `V2.1` | โม่ / ชวิน ศิลมั่น (`@moaqilo`) | `30` cams (`32, 36, 68, 88, 118, 119, 120, 124, 135, 158, 250, 251, 256, 301, 411, 412, 413, 414, 500, 546, 595, 599, 603, 604, 630, 1039, 1071, 1195, 1362, 1408`) | `location_detail` described a single flow on cams that see a whole junction / both carriageways; wrong `direction` on two-way views; `119` & `630` labelled with the wrong approach road; `411–414` coords offset | `CAMERA_CURATION`: rewrote `location_detail_th/en` on `26` cams; `direction` -> `None` on `118, 119, 124, 135, 158, 250, 251, 603, 630, 1071, 1195, 1362, 1408`; `119` location -> แยกรัชดา-สุทธิสาร (ด้านถนนสุทธิสารวินิจฉัย); `630` location -> แยกเกษะโกมล (ด้านถนนพระราม 5); `(lat, lon)`: `411/412` -> `13.7619642, 100.4934256`, `413` -> `13.754495, 100.4985768`, `414` -> `13.7402672, 100.4977062` | `30` cams metadata updated (`13` direction, `2` location name, `4` coords); `0` images changed | Yes (`clean_dataset_v1.py`) |
 | `CHG-V2-01` | `2026-11-17` | `V2.0` | Maintainer (`Batch 1 Finalize`) | `cam_id=225` (`607` valid frames) | `cam_id=225` metadata verified in `CHG-B1-01`, visual frame sweep left unchecked (`99/100`) | Ran full pixel & visual extremity scan across all `607` valid frames (`0` corruptions; rain/mist on `29_1511`, `29_1521`, `30_1641` kept for Task 04) + ticked `[x]` | Checklist completed: `99/100 -> 100/100` (`[x]`); `0` frames dropped | Yes (`CAMERA_AUDIT_CHECKLIST.md`) |
 | `CHG-V2-02` | `2026-11-17` | `V2.0` | Maintainer (`CHG-B4-02 Resolution`) | `cam_id=500`, `cam_id=1188` | `1188` night glare (`128` night frames) vs. `500` H.264 macroblock/YUV corruptions (`>10%`, incl. remaining `7` warnings); whole-camera drops would break `100`-cam contract | Validated `RobustTrafficDetector` on `1188` (`8` cars night, `5` cars wet storm) -> kept `607/607`; audited all `600` frames of `500` & excluded `78` (`13.0%`) severe corruptions in `MANUAL_EXCLUDED_IMAGES` | `cam_id=1188`: `607` kept; `cam_id=500`: `600 -> 522` valid (`-78`); total valid `60,107 -> 60,029`; `quality_warning`: `7 -> 0` | Yes (`clean_dataset_v1.py`) |
+| `CHG-B4-14` | `2026-11-23` | `V2.1+` | สอง (`@theme222`) | `cam_id=572` (Batch 4) | Re-evaluated directional assignment on Borommaratchachonnani Elevated Highway (Taling Chan Ramp) during Task 04 analytics audit | Updated `CAMERA_CURATION[572]["direction"]` from `"Inbound"` to `"None"` | `cam_id=572` `direction`: `Inbound -> None` (`Inbound: 24 -> 23`, `None: 58 -> 59`; `0` images changed) | Yes (`clean_dataset_v1.py`) |
 
 ---
 
@@ -324,6 +325,20 @@ Whenever you verify a batch, flag broken/corrupted frames to exclude, or edit an
 - **Images Unchanged (`0` frames added/removed):** `total_raw_images = 61,319`, `total_valid_images = 60,029` (`97.90%` / `97.8962%`), `quality_warning = none` across all `60,029` valid frames.
 - **Rebuilt Outputs:** `cctv_info_cleaned.parquet`, `cctv_info_cleaned.csv`, `cleaning_summary.json`, `image_quality_manifest.parquet`.
 - **Verification:** `python run_pipeline.py --check-contract` -> `[PASS]` on Tables `1` (`100` rows, `25` cols), `2` (`61,319` rows, `36` cols), and `4` (`16,800` rows, `17` cols).
+
+---
+
+#### `CHG-B4-14` -- `2026-11-23` (`cam_id=572` Direction Update)
+- **Date:** `2026-11-23`
+- **Editor:** สอง (`@theme222`)
+- **Batch / Scope:** Batch 4 (`cam_id=572` — Borommaratchachonnani Elevated Highway, Taling Chan Ramp)
+- **Problem Found:**
+  - `cam_id=572`: Re-evaluated directional classification during Task 04 analytics audit; set `direction` to `"None"` instead of `"Inbound"`.
+- **Fix / Decision Applied:**
+  - Updated `CAMERA_CURATION[572]["direction"] = "None"` in `00_data_cleaning_and_qa/src/clean_dataset_v1.py` and updated `00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md`.
+- **Quantitative Impact (Before -> After):**
+  - Metadata fields changed: `cam_id=572` `direction`: `"Inbound"` -> `"None"` (overall direction distribution: `Inbound: 24 -> 23`, `Outbound: 18`, `"None": 58 -> 59`).
+  - Images affected: `0` valid images (`60,029` -> `60,029`).
 
 ---
 
