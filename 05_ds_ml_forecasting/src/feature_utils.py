@@ -114,6 +114,12 @@ AR_KINEMATICS_FEATURES: tuple[str, ...] = (
     "congestion_vs_roll60m",
     "congestion_vs_roll30m",
     "congestion_roll30_minus_roll120",
+    "congestion_state_t0",
+    "congestion_state_lag_30m",
+    "congestion_state_velocity_30m",
+    "congestion_state_lag_24h",
+    "congestion_window_lag_24h",
+    "congestion_window_delta_24h",
     "brightness_delta_10m",
     "heavy_vehicle_share_t0",
     "road_occupancy_ratio_t0",
@@ -250,6 +256,12 @@ FEATURE_GROUP_MAP: dict[str, str] = {
             "congestion_vs_roll60m",
             "congestion_vs_roll30m",
             "congestion_roll30_minus_roll120",
+            "congestion_state_t0",
+            "congestion_state_lag_30m",
+            "congestion_state_velocity_30m",
+            "congestion_state_lag_24h",
+            "congestion_window_lag_24h",
+            "congestion_window_delta_24h",
         )
     },
     **{
@@ -454,9 +466,10 @@ def classify_traffic_alert(values: np.ndarray | pd.Series) -> pd.Series:
 
 def _fit_smoothed_profiles(ref_df: pd.DataFrame) -> dict[str, Any]:
     """Fit Empirical-Bayes smoothed (cam_id, bin10) and city profiles on ref_df only."""
-    global_mean = float(ref_df["congestion_index"].mean())
+    prof_col = "congestion_state_t0" if "congestion_state_t0" in ref_df.columns else "congestion_index"
+    global_mean = float(ref_df[prof_col].mean())
     cam_stats = (
-        ref_df.groupby("cam_id")["congestion_index"]
+        ref_df.groupby("cam_id")[prof_col]
         .agg(
             hist_cam_mean="mean",
             hist_cam_std="std",
@@ -464,10 +477,10 @@ def _fit_smoothed_profiles(ref_df: pd.DataFrame) -> dict[str, Any]:
         )
         .reset_index()
     )
-    cam_stats["hist_cam_std"] = cam_stats["hist_cam_std"].fillna(float(ref_df["congestion_index"].std()))
+    cam_stats["hist_cam_std"] = cam_stats["hist_cam_std"].fillna(float(ref_df[prof_col].std()))
 
     # City-wide profile per 10-min bin with [0.25, 0.50, 0.25] neighbor-bin smoothing
-    city_raw = ref_df.groupby("bin10")["congestion_index"].mean()
+    city_raw = ref_df.groupby("bin10")[prof_col].mean()
     all_bins = sorted(ref_df["bin10"].unique())
     city_smooth: dict[int, float] = {}
     for b in all_bins:
@@ -480,7 +493,7 @@ def _fit_smoothed_profiles(ref_df: pd.DataFrame) -> dict[str, Any]:
 
     # Camera x 10-min bin profile with 30-min kernel smoothing + EB shrinkage toward cam_mean
     cb_raw = (
-        ref_df.groupby(["cam_id", "bin10"])["congestion_index"]
+        ref_df.groupby(["cam_id", "bin10"])[prof_col]
         .agg(["sum", "count"])
     )
     cam_mean_map = cam_stats.set_index("cam_id")["hist_cam_mean"].to_dict()
@@ -503,7 +516,7 @@ def _fit_smoothed_profiles(ref_df: pd.DataFrame) -> dict[str, Any]:
     # Weekend-specific camera bin shrunk toward hist_cam_bin (useful when Saturday exists in train)
     wknd_raw = (
         ref_df[ref_df["is_weekend"] == 1]
-        .groupby(["cam_id", "bin10"])["congestion_index"]
+        .groupby(["cam_id", "bin10"])[prof_col]
         .agg(["sum", "count"])
     )
     cb_map = cb_df.set_index(["cam_id", "bin10"])["hist_cam_bin"].to_dict()

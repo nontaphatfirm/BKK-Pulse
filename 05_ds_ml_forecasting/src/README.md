@@ -7,7 +7,7 @@ See full technical specification in [`../GOAL.md`](../GOAL.md).
 ```text
 05_ds_ml_forecasting/src/
 ├── feature_utils.py              # Shared paths, analytics resolver, leak-free LODO profile builder & metrics
-├── build_lag_dataset.py          # Gap-safe wall-clock lags/leads (merge_asof), causal spatial graph & rolling windows
+├── build_lag_dataset.py          # Gap-safe wall-clock lags, Forward 30m-window target & spatial graph
 ├── train_lgbm_forecaster.py      # 5-Fold LODO CV, feature ablations, Optuna HPO (LGBM/XGB/CatBoost) & exports
 └── compute_shap_explanations.py  # Exact TreeSHAP attributions (shap.TreeExplainer / LightGBM pred_contrib)
 ```
@@ -27,7 +27,7 @@ python run_pipeline.py --stage 05 --sample
 
 ## Generated Outputs
 
-- [`../../data/ml_forecast_predictions.parquet`](../../data/ml_forecast_predictions.parquet) (`16,926` test rows x `28` cols, PK `(cam_id, timestamp)`)
-- [`../../data/ml_model_metrics.json`](../../data/ml_model_metrics.json) (leaderboard, CV results, ablations, regime slices, best HPO params)
-- [`../../data/ml_shap_importance.parquet`](../../data/ml_shap_importance.parquet) (`146` ranked features, PK `feature`)
+- [`../../data/ml_forecast_predictions.parquet`](../../data/ml_forecast_predictions.parquet) (`16,425` test rows x `30` cols, PK `(cam_id, timestamp)`)
+- [`../../data/ml_model_metrics.json`](../../data/ml_model_metrics.json) (leaderboard on 30m-window state + raw snapshot diagnostic, CV, ablations & HPO params)
+- [`../../data/ml_shap_importance.parquet`](../../data/ml_shap_importance.parquet) (`152` ranked features, PK `feature`)
 - `models/lgbm_congestion_forecaster.txt` & `models/lgbm_feature_schema.json` (serialized LightGBM Booster + schema for Tab 3 What-If Simulator)

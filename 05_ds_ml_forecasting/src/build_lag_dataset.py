@@ -297,6 +297,10 @@ def _run_antileakage_audit(df: pd.DataFrame) -> None:
     assert str(df["timestamp"].dtype) == "datetime64[us]", f"timestamp must be datetime64[us], got {df['timestamp'].dtype}"
     assert (df["target_delta_min"] >= 25.0).all() and (df["target_delta_min"] <= 36.0).all(), "Target lead delta outside [25, 36] min!"
     assert (df["target_timestamp"].dt.date == df["date"]).all(), "Cross-day target leakage detected!"
+    assert df["y_target_t_plus_30m"].notna().all(), "Null target found!"
+    assert df["y_target_raw_t30"].notna().all(), "Null raw t+30m diagnostic target found!"
+    assert (df["_ts_t10"] > df["timestamp"]).all() and (df["_ts_t10"].dt.date == df["date"]).all(), "t+10m leakage!"
+    assert (df["_ts_t20"] > df["_ts_t10"]).all() and (df["_ts_t20"].dt.date == df["date"]).all(), "t+20m leakage!"
     # Check Aug 27 morning outage has zero invalid lag bleed-through
     aug27_morning = df[(df["date_str"] == "2026-08-27") & (df["timestamp"].dt.hour == 8) & (df["timestamp"].dt.minute <= 55)]
     if not aug27_morning.empty:
@@ -402,18 +406,21 @@ def build_dataset(sample: bool = False, analytics_path: str | Path | None = None
     df["visual_rain_flag"] = df["visual_rain_flag"].astype("int8")
     df["wet_road_flag"] = df["wet_road_flag"].astype("int8")
 
-    # 1. Gap-safe wall-clock target t+30m and denoised 30m state [t+20m, t+30m, t+40m]
+    # 1. Gap-safe wall-clock Forward 30-Min Window Congestion State: mean(t+10m, t+20m, t+30m)
+    y_t10, ts_t10 = _wallclock_lookup_within_day(df, "congestion_index", +10.0, 7.0, 14.0, tolerance_minutes=6.0)
+    y_t20, ts_t20 = _wallclock_lookup_within_day(df, "congestion_index", +20.0, 16.0, 25.0, tolerance_minutes=6.0)
     y_t30, ts_t30 = _wallclock_lookup_within_day(df, "congestion_index", +30.0, 25.0, 36.0, tolerance_minutes=6.0)
-    y_t20, _ = _wallclock_lookup_within_day(df, "congestion_index", +20.0, 15.0, 26.0, tolerance_minutes=6.0)
-    y_t40, _ = _wallclock_lookup_within_day(df, "congestion_index", +40.0, 34.0, 46.0, tolerance_minutes=6.0)
-    df["y_target_t_plus_30m"] = y_t30
+    df["_ts_t10"] = pd.to_datetime(ts_t10).astype("datetime64[us]")
+    df["_ts_t20"] = pd.to_datetime(ts_t20).astype("datetime64[us]")
+    df["y_target_raw_t30"] = y_t30
+    df["y_target_t_plus_30m"] = np.where(
+        y_t10.notna() & y_t20.notna() & y_t30.notna(),
+        (y_t10 + y_t20 + y_t30) / 3.0,
+        np.nan,
+    )
     df["target_timestamp"] = pd.to_datetime(ts_t30).astype("datetime64[us]")
     df["target_delta_min"] = (df["target_timestamp"] - df["timestamp"]).dt.total_seconds() / 60.0
-    # Secondary denoised 30-min state target (average across available frames in {t+20, t+30, t+40})
-    state_stack = np.vstack([y_t20.values, y_t30.values, y_t40.values])
-    valid_cnt = np.sum(~np.isnan(state_stack), axis=0)
-    state_sum = np.nansum(state_stack, axis=0)
-    df["y_target_state_30m"] = np.where(valid_cnt > 0, state_sum / np.maximum(valid_cnt, 1), np.nan)
+    df["y_target_state_30m"] = df["y_target_t_plus_30m"]
 
     # 2. Gap-safe wall-clock autoregressive lags within (cam_id, date)
     for lag_m, min_d, max_d in [
@@ -446,6 +453,16 @@ def build_dataset(sample: bool = False, analytics_path: str | Path | None = None
 
     # 4. Time-based trailing rolling & EWM features inside (cam_id, date)
     df = _compute_time_rolling_features(df)
+
+    # Window-aligned 30-min trailing state & causal yesterday 30m-window counterparts (strictly <= t0)
+    df["congestion_state_t0"] = df["congestion_roll_mean_30m"].astype("float64")
+    df["congestion_state_lag_30m"], _ = _wallclock_lookup_within_day(
+        df, "congestion_state_t0", -30.0, 25.0, 36.0, tolerance_minutes=5.0
+    )
+    df["congestion_state_velocity_30m"] = df["congestion_state_t0"] - df["congestion_state_lag_30m"]
+    df["congestion_state_lag_24h"] = _wallclock_lookup_yesterday(df, "congestion_state_t0", 0.0, tolerance_minutes=8.0)
+    df["congestion_window_lag_24h"] = _wallclock_lookup_yesterday(df, "congestion_state_t0", +30.0, tolerance_minutes=8.0)
+    df["congestion_window_delta_24h"] = df["congestion_window_lag_24h"] - df["congestion_state_lag_24h"]
 
     # 5. Kinematics & red-light noise disentanglement
     df["congestion_velocity_10m"] = df["congestion_t0"] - df["congestion_lag_10m"]
@@ -494,9 +511,10 @@ def build_dataset(sample: bool = False, analytics_path: str | Path | None = None
     df["rain_x_flood_prior"] = df["rain_severity_score"].fillna(0.0) * flood_log
     df["api_rain_x_flood_prior"] = df["rain_mm"].fillna(0.0) * flood_log
 
-    # Keep only rows with a verified wall-clock target t+30m
+    # Keep only rows with a verified complete 3-frame forward 30m window target
     valid_df = df[df["y_target_t_plus_30m"].notna()].sort_values(["cam_id", "timestamp"]).reset_index(drop=True)
     _run_antileakage_audit(valid_df)
+    valid_df = valid_df.drop(columns=["_ts_t10", "_ts_t20"])
 
     out_dir = SAMPLE_WORKSPACE_DIR if sample else WORKSPACE_DIR
     out_dir.mkdir(parents=True, exist_ok=True)

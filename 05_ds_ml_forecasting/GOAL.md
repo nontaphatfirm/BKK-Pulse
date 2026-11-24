@@ -96,24 +96,28 @@ Never use random row shuffling (`shuffle=True`) on time-series data. Partition c
 ## 4. Definition of Done Checklist
 
 - [x] Complete assigned camera verifications in [`CAMERA_AUDIT_CHECKLIST.md`](../00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) (Batch 3: **เฟิร์ม**, Batch 4: **สอง**, Batch 5: **นิว**).
-- [x] Implement gap-safe lag feature engineering (`wall-clock merge_asof`, within-day time rolling windows, `-24h`/`-23h30m` same-time-yesterday lags, leave-self-out spatial graph features) and verify zero cross-day or cross-outage leakage on `57,151` valid rows (plus `--sample` 5-camera pilot check).
-- [x] Train & tune LightGBM Regressor (plus CatBoost & XGBoost comparisons) via 5-Fold Leave-One-Day-Out CV (`2026-08-25..29`) with leak-free out-of-day historical profiles, benchmark against Naive Persistence on held-out Test (`2026-08-30..31`), and save `models/lgbm_congestion_forecaster.txt` & `models/lgbm_feature_schema.json`.
+- [x] Implement gap-safe lag feature engineering (`wall-clock merge_asof`, causal **Forward 30-Min Window Congestion State** `mean(t+10m, t+20m, t+30m)` target, within-day time rolling windows, `-24h`/`-23h30m` same-time-yesterday & 30m-window lags, leave-self-out spatial graph features) and verify zero cross-day or cross-outage leakage on `55,274` complete 3-frame window rows (plus `--sample` 5-camera pilot check).
+- [x] Train & tune LightGBM Regressor (Huber loss `alpha=12.0` selected on CV, plus CatBoost & XGBoost comparisons) via 5-Fold Leave-One-Day-Out CV (`2026-08-25..29`) with leak-free out-of-day historical profiles, benchmark against Naive Persistence on held-out Test (`2026-08-30..31`), and save `models/lgbm_congestion_forecaster.txt` & `models/lgbm_feature_schema.json`.
 - [x] Export `data/ml_forecast_predictions.parquet`, `data/ml_model_metrics.json`, and `data/ml_shap_importance.parquet` (exact TreeSHAP).
 
 ---
 
-## 5. Verified Production Benchmark Summary (`V2.1`, Held-Out Test `2026-08-30..31`, `n=16,926`)
+## 5. Verified Production Benchmark Summary (`V2.1`, Held-Out Test `2026-08-30..31`, `n=16,425`)
 
-| Model | MAE | RMSE | R² | Bias | MAE Gain vs Naive |
+- **Target Definition:** Strictly causal **Forward 30-Min Window Congestion State** `mean(CI(t+10m), CI(t+20m), CI(t+30m))` across all 3 valid future frames (eliminating single-snapshot traffic-signal phase jitter while preserving zero overlap with features `<= t0`). Also trained against PR #14's human-verified rain ground truth (`analytics_traffic_metrics.parquet`).
+
+| Model | MAE | RMSE | R² | Bias | MAE Gain vs Naive 30m |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Naive Persistence (`y(t0)`)** | `20.284` | `27.507` | `+0.0674` | `-0.792` | `0.0%` |
-| **Historical Average (`cam x bin10`)** | `19.994` | `24.520` | `+0.2589` | `+3.828` | `+1.4%` |
-| **Ridge Spatio-Temporal (`L2`)** | `17.674` | `22.046` | `+0.4009` | `+5.113` | `+12.9%` |
-| **LightGBM Spec Default (`36` features)** | `17.336` | `21.519` | `+0.4292` | `+3.328` | `+14.5%` |
-| **LightGBM Tuned (`146` features, What-If Booster)** | **`16.639`** | **`20.962`** | **`+0.4584`** | `+1.937` | **`+18.0%`** |
-| **CatBoost Tuned (`146` features)** | `16.725` | `21.048` | `+0.4539` | `+1.948` | `+17.6%` |
-| **XGBoost Tuned (`146` features)** | **`16.632`** | **`20.934`** | **`+0.4598`** | `+1.889` | **`+18.0%`** |
-| **CV-Weighted GBDT Ensemble** | `16.640` | `20.950` | `+0.4591` | `+1.936` | `+18.0%` |
+| **Naive Raw Snapshot (`CI(t0)`)** | `16.526` | `22.138` | `+0.1635` | `-0.471` | `-25.6%` |
+| **Naive Persistence (`trailing 30m state(t0)`)** | `13.160` | `17.614` | `+0.4704` | `-0.764` | `0.0%` |
+| **Historical Average (`cam x bin10`)** | `15.471` | `19.311` | `+0.3635` | `+3.936` | `-17.6%` |
+| **Ridge Spatio-Temporal (`L2`)** | `12.072` | `15.205` | `+0.6054` | `+4.012` | `+8.3%` |
+| **LightGBM Spec Default (`36` features)** | `11.770` | `14.764` | `+0.6279` | `+3.458` | `+10.6%` |
+| **LightGBM Tuned (`152` features, What-If Booster)** | **`10.848`** | **`13.963`** | **`+0.6672`** | `+0.775` | **`+17.6%`** |
+| **CatBoost Tuned (`152` features)** | `11.053` | `14.057` | `+0.6627` | `+1.621` | `+16.0%` |
+| **XGBoost Tuned (`152` features)** | `11.174` | `14.139` | `+0.6588` | `+1.562` | `+15.1%` |
+| **CV-Weighted GBDT Ensemble (`0.614 LGBM + 0.386 CatBoost`)** | **`10.879`** | **`13.935`** | **`+0.6685`** | `+1.102` | **`+17.3%`** |
 
-- **30-Min Denoised Road State Diagnostic:** Evaluating `lgbm_tuned` against centered 30-min underlying traffic state (`mean(t+20m, t+30m, t+40m)`) yields **`R² = +0.6214`**, **`RMSE = 14.945`**, **`MAE = 11.810`** (`+32.2%` MAE reduction over Naive), showing most residual raw-frame variance stems from single-snapshot traffic-signal phase jitter (`Std(ci - smooth3) = 15.18`).
-- **Proactive `>=75` Gridlock Warning:** `lgbm_tuned` achieves **`ROC-AUC = 0.8325`**, **`Precision = 0.7212`** (vs Naive `0.4905` precision / `0.7656` ROC-AUC).
+- **Raw Single-Frame Diagnostic (`CI(t+30m)`):** Evaluating the upgraded `lgbm_tuned` model against raw single-frame `y_true_raw_t30` still improves to **`MAE = 16.245`**, **`RMSE = 20.848`**, **`R² = +0.4628`** (`+19.97%` MAE vs raw Naive `20.298`).
+- **Proactive `>=75` Gridlock Warning:** `lgbm_tuned` achieves **`ROC-AUC = 0.9200`**, **`Precision = 0.7654`**, **`3-Tier Accuracy = 73.35%`** (Ensemble: `ROC-AUC = 0.9212`, `Precision = 0.7732` vs Naive `0.5934` precision / `0.8808` ROC-AUC).
+- **Regime Performance (`lgbm_tuned`):** Rush-hour ramp-up `R² = +0.6566` (`+19.5%` MAE gain vs Naive 30m), Active visual rain `R² = +0.5278` (Ensemble `+0.5346`, `+24.25%` RMSE gain vs Naive `+0.1888`), Monday `R² = +0.6868` (`bias = -0.22`), Sunday `R² = +0.6256` (`bias = +1.78`).

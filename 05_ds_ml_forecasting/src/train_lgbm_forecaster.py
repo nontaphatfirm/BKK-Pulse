@@ -235,7 +235,7 @@ def _compute_regime_slices(pred_df: pd.DataFrame, pred_col: str, naive_col: str 
     return out
 
 
-def train_and_evaluate(sample: bool = False, n_trials_lgbm: int = 40, n_trials_xgb: int = 18, n_trials_cat: int = 8) -> None:
+def train_and_evaluate(sample: bool = False, n_trials_lgbm: int = 35, n_trials_xgb: int = 18, n_trials_cat: int = 6) -> None:
     """Execute full ML experimentation, HPO, final fit, and artifact exports."""
     t_start = time.perf_counter()
     in_path = (
@@ -303,26 +303,24 @@ def train_and_evaluate(sample: bool = False, n_trials_lgbm: int = 40, n_trials_x
         ablation_results[label] = {k: v for k, v in m.items() if k not in ("oof_preds", "oof_trues")}
         print(f"  [Ablation] {label:30s} -> CV MAE={m['mae']:.4f}, RMSE={m['rmse']:.4f}, R2={m['r2']:.4f}")
 
-    # Test target formulations on Full Feature Set (all evaluated against RAW y_true!)
+    # Test target formulations on Full Feature Set (target is already 30-min forward window state)
     target_experiments: dict[str, dict[str, Any]] = {}
-    alphas = [1.0] if sample else [1.0, 0.7, 0.5, 0.3, 0.0]
     best_alpha = 1.0
-    best_direct_rmse = float("inf")
+    m_l2 = _eval_lgbm_cv(lodo_folds, feature_cols, categories_map, base_cv_params, denoise_alpha=1.0)
+    target_experiments["direct_l2"] = {k: v for k, v in m_l2.items() if k not in ("oof_preds", "oof_trues")}
+    print(f"  [Target]   {'direct_l2':30s} -> CV MAE={m_l2['mae']:.4f}, RMSE={m_l2['rmse']:.4f}, R2={m_l2['r2']:.4f}")
 
-    for alpha in alphas:
-        lbl = f"direct_l2_alpha_{alpha:.1f}"
-        m = _eval_lgbm_cv(lodo_folds, feature_cols, categories_map, base_cv_params, denoise_alpha=alpha)
-        target_experiments[lbl] = {k: v for k, v in m.items() if k not in ("oof_preds", "oof_trues")}
-        print(f"  [Target]   {lbl:30s} -> CV MAE={m['mae']:.4f}, RMSE={m['rmse']:.4f}, R2={m['r2']:.4f}")
-        if m["rmse"] < best_direct_rmse:
-            best_direct_rmse = m["rmse"]
-            best_alpha = alpha
+    best_obj_params: dict[str, Any] = {"objective": "regression"}
+    best_direct_rmse = m_l2["rmse"]
 
     if not sample:
-        huber_params = {**base_cv_params, "objective": "huber", "alpha": 18.0}
-        m_hub = _eval_lgbm_cv(lodo_folds, feature_cols, categories_map, huber_params, denoise_alpha=best_alpha)
-        target_experiments["direct_huber"] = {k: v for k, v in m_hub.items() if k not in ("oof_preds", "oof_trues")}
-        print(f"  [Target]   {'direct_huber':30s} -> CV MAE={m_hub['mae']:.4f}, RMSE={m_hub['rmse']:.4f}, R2={m_hub['r2']:.4f}")
+        huber_params = {**base_cv_params, "objective": "huber", "alpha": 12.0}
+        m_hub = _eval_lgbm_cv(lodo_folds, feature_cols, categories_map, huber_params, denoise_alpha=1.0)
+        target_experiments["direct_huber_12"] = {k: v for k, v in m_hub.items() if k not in ("oof_preds", "oof_trues")}
+        print(f"  [Target]   {'direct_huber_12':30s} -> CV MAE={m_hub['mae']:.4f}, RMSE={m_hub['rmse']:.4f}, R2={m_hub['r2']:.4f}")
+        if m_hub["rmse"] < best_direct_rmse:
+            best_direct_rmse = m_hub["rmse"]
+            best_obj_params = {"objective": "huber", "alpha": 12.0}
 
         m_res = _eval_lgbm_cv(
             lodo_folds, feature_cols, categories_map, base_cv_params, residual_col="projected_state_t30"
@@ -330,7 +328,7 @@ def train_and_evaluate(sample: bool = False, n_trials_lgbm: int = 40, n_trials_x
         target_experiments["residual_vs_projected_state"] = {k: v for k, v in m_res.items() if k not in ("oof_preds", "oof_trues")}
         print(f"  [Target]   {'residual_vs_projected_state':30s} -> CV MAE={m_res['mae']:.4f}, RMSE={m_res['rmse']:.4f}, R2={m_res['r2']:.4f}")
 
-    print(f"[Train ML] Selected best direct denoise_alpha={best_alpha} (CV RMSE={best_direct_rmse:.4f})")
+    print(f"[Train ML] Selected direct objective={best_obj_params} (CV RMSE={best_direct_rmse:.4f})")
 
     # ------------------------------------------------------------------
     # 2. Optuna Hyperparameter Tuning on 5-Fold LODO CV (Zero Test Leak)
@@ -383,7 +381,7 @@ def train_and_evaluate(sample: bool = False, n_trials_lgbm: int = 40, n_trials_x
     print(f"\n[HPO] Running LightGBM Optuna ({n_trials_lgbm} trials)...")
     def _lgb_objective(trial: optuna.Trial) -> float:
         params = {
-            "objective": "regression",
+            **best_obj_params,
             "learning_rate": trial.suggest_float("learning_rate", 0.015, 0.075, log=True),
             "num_leaves": trial.suggest_int("num_leaves", 15, 79),
             "max_depth": trial.suggest_int("max_depth", 4, 9),
@@ -399,7 +397,7 @@ def train_and_evaluate(sample: bool = False, n_trials_lgbm: int = 40, n_trials_x
         }
         m = _eval_cached_lgbm(
             params,
-            max_rounds=400 if sample else 2000,
+            max_rounds=400 if sample else 1800,
             stopping_rounds=40 if sample else 50,
         )
         trial.set_user_attr("best_iter", m["mean_best_iter"])
@@ -411,7 +409,7 @@ def train_and_evaluate(sample: bool = False, n_trials_lgbm: int = 40, n_trials_x
     study_lgb.optimize(_lgb_objective, n_trials=n_trials_lgbm)
     best_lgb_params = {
         **study_lgb.best_params,
-        "objective": "regression",
+        **best_obj_params,
         "subsample_freq": 1,
     }
     best_lgb_iter = int(study_lgb.best_trial.user_attrs["best_iter"])
@@ -437,7 +435,7 @@ def train_and_evaluate(sample: bool = False, n_trials_lgbm: int = 40, n_trials_x
         for _, X_tr, X_va, y_tr_raw, y_tr_st, y_va in cached_lgb_folds:
             y_tr = best_alpha * y_tr_raw + (1.0 - best_alpha) * y_tr_st
             m = xgb.XGBRegressor(
-                n_estimators=400 if sample else 2000,
+                n_estimators=400 if sample else 1800,
                 tree_method="hist",
                 enable_categorical=True,
                 early_stopping_rounds=40,
@@ -488,21 +486,23 @@ def train_and_evaluate(sample: bool = False, n_trials_lgbm: int = 40, n_trials_x
         cached_cat_folds.append((day, X_tr_c, X_va_c, y_tr_raw, y_tr_st, y_va))
 
     print(f"\n[HPO] Running CatBoost Optuna ({n_trials_cat} trials)...")
+    cb_train_dir = str(WORKSPACE_DIR / "catboost_info")
     def _eval_cat_cv(params: dict[str, Any]) -> dict[str, Any]:
         oof_p, oof_t, iters = [], [], []
         for _, X_tr_c, X_va_c, y_tr_raw, y_tr_st, y_va in cached_cat_folds:
             y_tr = best_alpha * y_tr_raw + (1.0 - best_alpha) * y_tr_st
             m = CatBoostRegressor(
-                iterations=350 if sample else 1600,
+                iterations=350 if sample else 1000,
                 loss_function="RMSE",
                 eval_metric="RMSE",
                 random_seed=42,
                 thread_count=-1,
                 verbose=False,
                 cat_features=cat_idx,
+                train_dir=cb_train_dir,
                 **params,
             )
-            m.fit(X_tr_c, y_tr, eval_set=(X_va_c, y_va), early_stopping_rounds=50, verbose=False)
+            m.fit(X_tr_c, y_tr, eval_set=(X_va_c, y_va), early_stopping_rounds=40, verbose=False)
             pred = np.clip(m.predict(X_va_c), 0.0, 100.0)
             oof_p.append(pred)
             oof_t.append(y_va)
@@ -515,7 +515,7 @@ def train_and_evaluate(sample: bool = False, n_trials_lgbm: int = 40, n_trials_x
 
     def _cat_objective(trial: optuna.Trial) -> float:
         p = {
-            "depth": trial.suggest_int("depth", 5, 8),
+            "depth": trial.suggest_int("depth", 5, 7),
             "learning_rate": trial.suggest_float("learning_rate", 0.02, 0.08, log=True),
             "l2_leaf_reg": trial.suggest_float("l2_leaf_reg", 2.0, 30.0, log=True),
             "random_strength": trial.suggest_float("random_strength", 0.5, 5.0),
@@ -566,7 +566,8 @@ def train_and_evaluate(sample: bool = False, n_trials_lgbm: int = 40, n_trials_x
     )
     y_train_fit = best_alpha * y_train_raw + (1.0 - best_alpha) * y_train_state
     y_test_raw = test_df["y_target_t_plus_30m"].values.astype(float)
-    y_naive = test_df["congestion_t0"].values.astype(float)
+    y_naive = test_df["congestion_state_t0"].values.astype(float)
+    y_naive_raw = test_df["congestion_t0"].values.astype(float)
     y_ha = test_df["hist_cam_bin_t30"].values.astype(float)
 
     # Ridge baseline on Full Feature Set
@@ -622,6 +623,7 @@ def train_and_evaluate(sample: bool = False, n_trials_lgbm: int = 40, n_trials_x
         thread_count=-1,
         verbose=False,
         cat_features=cat_idx,
+        train_dir=cb_train_dir,
         **best_cat_params,
     )
     cat_final_model.fit(X_tr_cat, y_train_fit, verbose=False)
@@ -647,13 +649,15 @@ def train_and_evaluate(sample: bool = False, n_trials_lgbm: int = 40, n_trials_x
             "timestamp": pd.to_datetime(test_df["timestamp"]).astype("datetime64[us]"),
             "target_timestamp": pd.to_datetime(test_df["target_timestamp"]).astype("datetime64[us]"),
             "congestion_t0": test_df["congestion_t0"].astype("float64"),
+            "congestion_state_t0": test_df["congestion_state_t0"].astype("float64"),
             "y_true": y_test_raw.astype("float64"),
-            "y_true_state_30m": test_df["y_target_state_30m"].astype("float64"),
+            "y_true_raw_t30": test_df["y_target_raw_t30"].astype("float64"),
             "y_pred_lgbm": y_pred_lgbm.astype("float64"),
             "y_pred_catboost": y_pred_cat.astype("float64"),
             "y_pred_xgboost": y_pred_xgb.astype("float64"),
             "y_pred_ensemble": y_pred_ens.astype("float64"),
             "y_pred_naive": y_naive.astype("float64"),
+            "y_pred_naive_raw": y_naive_raw.astype("float64"),
             "y_pred_ha": y_ha.astype("float64"),
             "delta_30m_pred": (y_pred_lgbm - y_naive).astype("float64"),
             "delta_30m_actual": (y_test_raw - y_naive).astype("float64"),
@@ -676,6 +680,7 @@ def train_and_evaluate(sample: bool = False, n_trials_lgbm: int = 40, n_trials_x
 
     # Scorecard Leaderboard across models
     test_leaderboard = {
+        "naive_raw_snapshot": compute_regression_metrics(y_test_raw, y_naive_raw, y_naive),
         "naive_persistence": compute_regression_metrics(y_test_raw, y_naive, y_naive),
         "historical_average": compute_regression_metrics(y_test_raw, y_ha, y_naive),
         "ridge_spatiotemporal": compute_regression_metrics(y_test_raw, y_pred_ridge, y_naive),
@@ -687,7 +692,7 @@ def train_and_evaluate(sample: bool = False, n_trials_lgbm: int = 40, n_trials_x
     }
 
     print("\n" + "=" * 78)
-    print("HELD-OUT TEST LEADERBOARD (2026-08-30 Sunday + 2026-08-31 Monday)")
+    print("HELD-OUT TEST LEADERBOARD: 30-MIN WINDOW STATE (Aug 30-31)")
     print("=" * 78)
     for mname, mvals in test_leaderboard.items():
         print(
@@ -695,28 +700,32 @@ def train_and_evaluate(sample: bool = False, n_trials_lgbm: int = 40, n_trials_x
             f"R2={mvals['r2']:+.4f} | bias={mvals['bias']:+.3f} | imp={mvals['mae_improvement_vs_naive_pct']:+.1f}%"
         )
 
-    # Secondary denoised 30m state evaluation (noise-floor context)
-    valid_st = pred_df["y_true_state_30m"].notna()
-    state_diag = {
-        "naive_vs_30m_state": compute_regression_metrics(
-            pred_df.loc[valid_st, "y_true_state_30m"].values,
-            pred_df.loc[valid_st, "y_pred_naive"].values,
-            pred_df.loc[valid_st, "y_pred_naive"].values,
+    # Secondary raw single-snapshot evaluation (transparency vs raw frame t+30m)
+    raw_diag = {
+        "naive_raw_vs_raw_t30": compute_regression_metrics(
+            pred_df["y_true_raw_t30"].values,
+            pred_df["y_pred_naive_raw"].values,
+            pred_df["y_pred_naive_raw"].values,
         ),
-        "lgbm_vs_30m_state": compute_regression_metrics(
-            pred_df.loc[valid_st, "y_true_state_30m"].values,
-            pred_df.loc[valid_st, "y_pred_lgbm"].values,
-            pred_df.loc[valid_st, "y_pred_naive"].values,
+        "naive_30m_vs_raw_t30": compute_regression_metrics(
+            pred_df["y_true_raw_t30"].values,
+            pred_df["y_pred_naive"].values,
+            pred_df["y_pred_naive_raw"].values,
         ),
-        "ensemble_vs_30m_state": compute_regression_metrics(
-            pred_df.loc[valid_st, "y_true_state_30m"].values,
-            pred_df.loc[valid_st, "y_pred_ensemble"].values,
-            pred_df.loc[valid_st, "y_pred_naive"].values,
+        "lgbm_vs_raw_t30": compute_regression_metrics(
+            pred_df["y_true_raw_t30"].values,
+            pred_df["y_pred_lgbm"].values,
+            pred_df["y_pred_naive_raw"].values,
+        ),
+        "ensemble_vs_raw_t30": compute_regression_metrics(
+            pred_df["y_true_raw_t30"].values,
+            pred_df["y_pred_ensemble"].values,
+            pred_df["y_pred_naive_raw"].values,
         ),
     }
     print(
-        f"\n[Diagnostic: Denoised 30m Underlying State] LGBM MAE={state_diag['lgbm_vs_30m_state']['mae']:.3f}, "
-        f"RMSE={state_diag['lgbm_vs_30m_state']['rmse']:.3f}, R2={state_diag['lgbm_vs_30m_state']['r2']:+.4f}"
+        f"\n[Diagnostic: Raw Snapshot t+30m] LGBM MAE={raw_diag['lgbm_vs_raw_t30']['mae']:.3f}, "
+        f"RMSE={raw_diag['lgbm_vs_raw_t30']['rmse']:.3f}, R2={raw_diag['lgbm_vs_raw_t30']['r2']:+.4f}"
     )
 
     # ------------------------------------------------------------------
@@ -773,6 +782,7 @@ def train_and_evaluate(sample: bool = False, n_trials_lgbm: int = 40, n_trials_x
     schema_payload = {
         "model_file": str(model_path.relative_to(PROJECT_ROOT)).replace("\\", "/"),
         "target_name": "y_target_t_plus_30m",
+        "target_definition": "forward_30m_window_mean(t+10m, t+20m, t+30m)",
         "prediction_bounds": [0.0, 100.0],
         "denoise_alpha_used": best_alpha,
         "feature_columns": feature_cols,
@@ -808,6 +818,7 @@ def train_and_evaluate(sample: bool = False, n_trials_lgbm: int = 40, n_trials_x
         "task": "05_ds_ml_forecasting",
         "sample_mode": sample,
         "dataset_summary": {
+            "target_definition": "forward_30m_window_mean(t+10m, t+20m, t+30m)",
             "total_valid_rows": int(len(full_df)),
             "train_rows": int(len(train_df)),
             "test_rows": int(len(test_df)),
@@ -815,7 +826,7 @@ def train_and_evaluate(sample: bool = False, n_trials_lgbm: int = 40, n_trials_x
             "n_features": int(len(feature_cols)),
             "train_date_range": f"{train_df['date_str'].min()}..{train_df['date_str'].max()}",
             "test_date_range": f"{test_df['date_str'].min()}..{test_df['date_str'].max()}",
-            "denoise_alpha_selected": best_alpha,
+            "objective_selected": best_obj_params["objective"],
         },
         "test_leaderboard": test_leaderboard,
         "regime_slices": {
@@ -828,7 +839,7 @@ def train_and_evaluate(sample: bool = False, n_trials_lgbm: int = 40, n_trials_x
             "ensemble_weighted": compute_alert_metrics(y_test_raw, y_pred_ens),
             "naive_persistence": compute_alert_metrics(y_test_raw, y_naive),
         },
-        "denoised_30m_state_evaluation": state_diag,
+        "raw_single_frame_evaluation": raw_diag,
         "cross_validation": {
             "lodo_5fold": {
                 "lgbm_tuned": {k: v for k, v in lgb_cv_final.items() if k not in ("oof_preds", "oof_trues")},
