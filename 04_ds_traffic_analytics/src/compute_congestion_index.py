@@ -1,11 +1,12 @@
 """
-Module 2.1: Standardized PCU, Adaptive Low-Light/Glare Density & Per-Camera P95 Congestion Index.
+Module 2.1: Standardized PCU, Smooth Visibility-Adaptive Density & Per-Camera P98 Congestion Index.
 
 Computes frame-level:
-  - pcu_score
-  - low_visibility_flag
-  - composite_density
-  - congestion_index (0-100, per-camera P95 normalized)
+  - pcu_score (truck weight = 1.5 calibrated for urban pickups/LCVs)
+  - low_visibility_flag (optical cues only: brightness, contrast, glare)
+  - composite_density (per-camera P95 scaled PCU/BBox/FG with smooth visibility weights)
+  - congestion_index (0-100, per-camera P98 normalized)
+  - congestion_index_smooth (causal 30-min trailing mean within (cam_id, date))
 
 Exports to `data/analytics_traffic_metrics.parquet` (or `_sample.parquet` in `--sample` mode).
 Note: Module 2.3 (`analyze_rain_recovery.py`) subsequently attaches `visual_rain_flag`,
@@ -28,19 +29,12 @@ import pandas as pd
 PCU_WEIGHT_CAR: float = 1.0
 PCU_WEIGHT_MOTORCYCLE: float = 0.33
 PCU_WEIGHT_BUS: float = 2.5
-PCU_WEIGHT_TRUCK: float = 2.5
+PCU_WEIGHT_TRUCK: float = 1.5
 
-# Optical low-visibility / glare thresholds (GOAL.md Module 2.1)
-LOW_VIS_HOUR_THRESHOLD: int = 18
+# Optical low-visibility / glare thresholds (optical cues only — no hard hour step)
 LOW_VIS_BRIGHTNESS_THRESHOLD: float = 60.0
 LOW_VIS_GLARE_THRESHOLD: float = 0.05
 LOW_VIS_CONTRAST_THRESHOLD: float = 30.0
-
-# Visibility-adaptive spatial density blending weights
-DAY_BBOX_WEIGHT: float = 0.7
-DAY_FG_WEIGHT: float = 0.3
-LOW_VIS_BBOX_WEIGHT: float = 0.4
-LOW_VIS_FG_WEIGHT: float = 0.6
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MANIFEST_PATH = PROJECT_ROOT / "Dataset_Clean_V1" / "image_quality_manifest.parquet"
@@ -50,10 +44,18 @@ FULL_OUT_PATH = PROJECT_ROOT / "data" / "analytics_traffic_metrics.parquet"
 SAMPLE_OUT_PATH = PROJECT_ROOT / "data" / "analytics_traffic_metrics_sample.parquet"
 
 
+def _cam_quantile_norm(df: pd.DataFrame, values: pd.Series, q: float = 0.95) -> np.ndarray:
+    """Scale a non-negative signal per camera by its q-th quantile into [0, 1]."""
+    tmp = pd.DataFrame({"cam_id": df["cam_id"].to_numpy(), "val": values.to_numpy(dtype=float)})
+    scale = tmp.groupby("cam_id")["val"].transform(lambda s: max(float(s.quantile(q)), 1e-6)).to_numpy(dtype=float)
+    return np.clip(tmp["val"].to_numpy(dtype=float) / scale, 0.0, 1.0)
+
+
 def compute_metrics(veh_df: pd.DataFrame, manifest_df: pd.DataFrame) -> pd.DataFrame:
-    """Compute PCU, low-visibility flag, composite density, and P95 congestion index."""
-    manifest_cols = ["cam_id", "timestamp", "hour", "brightness_mean", "contrast_std", "glare_ratio"]
+    """Compute PCU, low-visibility flag, smooth composite density, and congestion indices."""
+    manifest_cols = ["cam_id", "timestamp", "brightness_mean", "contrast_std", "glare_ratio"]
     df = veh_df.merge(manifest_df[manifest_cols], on=["cam_id", "timestamp"], how="left")
+    df = df.sort_values(["cam_id", "timestamp"]).reset_index(drop=True)
 
     # 1. Standardized Passenger Car Unit (PCU)
     df["pcu_score"] = (
@@ -63,28 +65,48 @@ def compute_metrics(veh_df: pd.DataFrame, manifest_df: pd.DataFrame) -> pd.DataF
         + PCU_WEIGHT_TRUCK * df["truck_count"].astype(float)
     )
 
-    # 2. Optical Low-Visibility & Glare Detection
+    # 2. Optical Low-Visibility & Glare Detection (strictly optical — removes 18:00 hard jump)
+    bright = df["brightness_mean"].astype(float)
+    contrast = df["contrast_std"].astype(float)
+    glare = df["glare_ratio"].astype(float)
     df["low_visibility_flag"] = (
-        (df["hour"] >= LOW_VIS_HOUR_THRESHOLD)
-        | (df["brightness_mean"] < LOW_VIS_BRIGHTNESS_THRESHOLD)
-        | (df["glare_ratio"] > LOW_VIS_GLARE_THRESHOLD)
-        | (df["contrast_std"] < LOW_VIS_CONTRAST_THRESHOLD)
+        (bright < LOW_VIS_BRIGHTNESS_THRESHOLD)
+        | (glare > LOW_VIS_GLARE_THRESHOLD)
+        | (contrast < LOW_VIS_CONTRAST_THRESHOLD)
     ).astype(bool)
 
-    # 3. Adaptive Composite Spatial Density (clip rho_bbox to [0, 1] per DATA_CONTRACT.md)
+    # 3. Per-Camera P95 Signal Normalization + Continuous Visibility Blending
     rho_bbox = np.clip(df["road_occupancy_ratio"].astype(float), 0.0, 1.0)
     rho_fg = np.clip(df["foreground_ratio"].astype(float), 0.0, 1.0)
+    bbox_norm = _cam_quantile_norm(df, rho_bbox, q=0.95)
+    fg_norm = _cam_quantile_norm(df, rho_fg, q=0.95)
+    pcu_norm = _cam_quantile_norm(df, df["pcu_score"], q=0.95)
 
-    df["composite_density"] = np.where(
-        df["low_visibility_flag"],
-        LOW_VIS_BBOX_WEIGHT * rho_bbox + LOW_VIS_FG_WEIGHT * rho_fg,
-        DAY_BBOX_WEIGHT * rho_bbox + DAY_FG_WEIGHT * rho_fg,
+    dark_ramp = np.clip((85.0 - bright) / 45.0, 0.0, 1.0)
+    contrast_ramp = np.clip((40.0 - contrast) / 20.0, 0.0, 1.0)
+    glare_ramp = np.clip((glare - 0.03) / 0.07, 0.0, 1.0)
+    alpha_low_vis = np.maximum(np.maximum(dark_ramp, contrast_ramp), glare_ramp)
+
+    # Smoothly interpolate weights between clear (alpha=0) and low-visibility (alpha=1)
+    w_pcu = 0.35 - 0.10 * alpha_low_vis
+    w_bbox = 0.35 - 0.15 * alpha_low_vis
+    w_fg = 0.30 + 0.25 * alpha_low_vis
+    df["composite_density"] = w_pcu * pcu_norm + w_bbox * bbox_norm + w_fg * fg_norm
+
+    # 4. Per-Camera P98 Normalization (0-100) + Causal 30-Min Trailing Mean within (cam_id, date)
+    p98 = df.groupby("cam_id")["composite_density"].transform(lambda s: s.quantile(0.98))
+    safe_p98 = p98.replace(0.0, np.nan)
+    df["congestion_index"] = np.clip((df["composite_density"] / safe_p98) * 100.0, 0.0, 100.0).fillna(0.0)
+
+    df["timestamp"] = pd.to_datetime(df["timestamp"]).astype("datetime64[us]")
+    df["_date"] = df["timestamp"].dt.date
+    df["congestion_index_smooth"] = (
+        df.set_index("timestamp")
+        .groupby(["cam_id", "_date"], sort=False)["congestion_index"]
+        .rolling("30min", min_periods=1)
+        .mean()
+        .to_numpy(dtype=float)
     )
-
-    # 4. Per-Camera P95 Normalization (0-100)
-    p95 = df.groupby("cam_id")["composite_density"].transform(lambda s: s.quantile(0.95))
-    safe_p95 = p95.replace(0.0, np.nan)
-    df["congestion_index"] = np.clip((df["composite_density"] / safe_p95) * 100.0, 0.0, 100.0).fillna(0.0)
 
     # Enforce DATA_CONTRACT.md dtypes & ordering
     out = df[
@@ -94,6 +116,7 @@ def compute_metrics(veh_df: pd.DataFrame, manifest_df: pd.DataFrame) -> pd.DataF
             "pcu_score",
             "composite_density",
             "congestion_index",
+            "congestion_index_smooth",
             "low_visibility_flag",
         ]
     ].copy()

@@ -41,8 +41,9 @@ if str(SCRIPT_DIR) not in sys.path:
 SPATIAL_NEIGHBOR_RADIUS_KM: float = 2.5
 MIN_SPATIAL_NEIGHBORS: int = 3
 
-# Recovery threshold: return within +10% of same-hour dry baseline
+# Recovery threshold: return within +10% of same-hour dry baseline for >=2 consecutive frames
 RECOVERY_TOLERANCE_MULT: float = 1.10
+RECOVERY_CONSECUTIVE_FRAMES: int = 2
 MAX_STEP_GAP_MIN: float = 25.0
 MIN_CENSORED_TAIL_MIN: float = 20.0
 
@@ -267,17 +268,19 @@ def compute_rain_resilience_ranking(
     df["is_dry"] = (~df["visual_rain_flag"]) & (~df["wet_road_flag"])
     df["is_rain_or_wet"] = df["visual_rain_flag"] | df["wet_road_flag"]
 
+    ci_col = "congestion_index_smooth" if "congestion_index_smooth" in df.columns else "congestion_index"
+
     # Same-hour dry baseline per camera (fallback to camera overall dry mean, then camera overall mean)
-    cam_hour_dry = df[df["is_dry"]].groupby(["cam_id", "hour"])["congestion_index"].mean()
-    cam_dry_mean = df[df["is_dry"]].groupby("cam_id")["congestion_index"].mean()
-    cam_all_mean = df.groupby("cam_id")["congestion_index"].mean()
+    cam_hour_dry = df[df["is_dry"]].groupby(["cam_id", "hour"])[ci_col].mean()
+    cam_dry_mean = df[df["is_dry"]].groupby("cam_id")[ci_col].mean()
+    cam_all_mean = df.groupby("cam_id")[ci_col].mean()
 
     key_idx = pd.MultiIndex.from_frame(df[["cam_id", "hour"]])
     df["mu_dry_hour"] = cam_hour_dry.reindex(key_idx).to_numpy(dtype=float)
     df["mu_dry_hour"] = (
         df["mu_dry_hour"].fillna(df["cam_id"].map(cam_dry_mean)).fillna(df["cam_id"].map(cam_all_mean))
     )
-    df["congestion_delta"] = df["congestion_index"] - df["mu_dry_hour"]
+    df["congestion_delta"] = df[ci_col] - df["mu_dry_hour"]
 
     def _measure_recovery_spells(grp_cam: pd.DataFrame, flag_col: str) -> tuple[list[float], int]:
         durations: list[float] = []
@@ -285,7 +288,7 @@ def compute_rain_resilience_ranking(
         for _, day_grp in grp_cam.groupby("date", sort=False):
             d = day_grp.sort_values("timestamp").reset_index(drop=True)
             rain_arr = d[flag_col].to_numpy(dtype=bool)
-            cong_arr = d["congestion_index"].to_numpy(dtype=float)
+            cong_arr = d[ci_col].to_numpy(dtype=float)
             dry_arr = d["mu_dry_hour"].to_numpy(dtype=float)
             ts_arr = d["timestamp"].to_numpy()
 
@@ -305,33 +308,40 @@ def compute_rain_resilience_ranking(
                 event_cnt += 1
 
                 # Measure post-rain recovery elapsed time after rainfall stops until congestion
-                # returns within +10% of same-hour dry baseline:
-                # - Already <= +10% at rain stop -> 0.0 min recovery
-                # - Still congested at rain stop -> track forward until recovered; skip spells
-                #   interrupted by a new rain spell or data gap before recovery, and include
-                #   end-of-day right-censored spells only when >= MIN_CENSORED_TAIL_MIN.
-                if cong_arr[end] <= dry_arr[end] * RECOVERY_TOLERANCE_MULT:
-                    durations.append(0.0)
-                elif end + 1 < n:
-                    recovered_min: float | None = None
-                    interrupted = False
-                    j = end + 1
-                    while j < n:
+                # stays within +10% of same-hour dry baseline for >= RECOVERY_CONSECUTIVE_FRAMES:
+                # prevents single green-light snapshot dips from prematurely yielding tau = 0.0.
+                recovered_min: float | None = None
+                interrupted = False
+                consec = 0
+                run_start_elapsed: float | None = None
+                j = end
+                while j < n:
+                    if j > end:
                         step_gap = float((ts_arr[j] - ts_arr[j - 1]) / np.timedelta64(1, "m"))
                         if step_gap > MAX_STEP_GAP_MIN or rain_arr[j]:
                             interrupted = True
                             break
-                        elapsed = float((ts_arr[j] - ts_arr[end]) / np.timedelta64(1, "m"))
-                        if cong_arr[j] <= dry_arr[j] * RECOVERY_TOLERANCE_MULT:
-                            recovered_min = elapsed
+                    elapsed = float((ts_arr[j] - ts_arr[end]) / np.timedelta64(1, "m"))
+                    if cong_arr[j] <= dry_arr[j] * RECOVERY_TOLERANCE_MULT:
+                        if consec == 0:
+                            run_start_elapsed = elapsed
+                        consec += 1
+                        if consec >= RECOVERY_CONSECUTIVE_FRAMES:
+                            recovered_min = run_start_elapsed
                             break
-                        j += 1
-                    if recovered_min is not None:
-                        durations.append(recovered_min)
-                    elif not interrupted and j > end + 1:
-                        tail_elapsed = float((ts_arr[j - 1] - ts_arr[end]) / np.timedelta64(1, "m"))
-                        if tail_elapsed >= MIN_CENSORED_TAIL_MIN:
-                            durations.append(tail_elapsed)
+                    else:
+                        consec = 0
+                        run_start_elapsed = None
+                    j += 1
+
+                if recovered_min is not None:
+                    durations.append(recovered_min)
+                elif not interrupted and run_start_elapsed is not None:
+                    durations.append(run_start_elapsed)
+                elif not interrupted and j > end + 1:
+                    tail_elapsed = float((ts_arr[j - 1] - ts_arr[end]) / np.timedelta64(1, "m"))
+                    if tail_elapsed >= MIN_CENSORED_TAIL_MIN:
+                        durations.append(tail_elapsed)
                 i = end + 1
         return durations, event_cnt
 
@@ -344,9 +354,9 @@ def compute_rain_resilience_ranking(
         wet_tail_sub = grp[(~grp["visual_rain_flag"]) & grp["wet_road_flag"]]
 
         mu_dry_all_day = (
-            float(dry_sub["congestion_index"].mean())
+            float(dry_sub[ci_col].mean())
             if len(dry_sub) > 0
-            else float(grp["congestion_index"].mean())
+            else float(grp[ci_col].mean())
         )
         # Same time-of-day dry baseline matched to rain/wet hours (GOAL.md Module 2.3):
         # ensures mu_dry + delta_congestion_rain == mean congestion during rain/wet frames.

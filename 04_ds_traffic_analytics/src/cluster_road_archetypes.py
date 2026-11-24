@@ -36,18 +36,18 @@ FEATURE_COLUMNS: tuple[str, ...] = (
     "heavy_vehicle_share",
 )
 
-# Interpretable urban archetype labels & short descriptions (locked after EDA)
+# Interpretable urban archetype labels & short descriptions (aligned to cluster centroids)
 CLUSTER_ARCHETYPE_LABELS: dict[int, str] = {
-    0: "Outer Freight & Weekend Roads",
+    0: "Central Motorcycle Intersections",
     1: "All-Day Heavy Traffic",
     2: "Weekday Evening Outbound",
-    3: "Central Motorcycle Intersections",
+    3: "Outer Freight & Weekend Roads",
 }
 CLUSTER_DESCRIPTIONS: dict[int, str] = {
-    0: "Outer Bangkok roads with light general traffic, mostly inbound, heavily used by trucks and active on weekends.",
+    0: "Central Bangkok motorcycle-heavy roads, high POI density, almost all multi-directional intersections.",
     1: "Heavy traffic all day, mostly at major intersections and inbound approaches.",
     2: "Outbound commuter roads with sharp evening rush spikes, mostly busy on weekdays.",
-    3: "Central Bangkok motorcycle-heavy roads, almost all multi-directional intersections.",
+    3: "Outer Bangkok roads with moderate traffic, highest truck/heavy-vehicle share and active on weekends.",
 }
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
