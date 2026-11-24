@@ -169,7 +169,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <div class="card">
     <div class="card-head">
       <h2>ฝั่งซ้าย: ของเพื่อน (Friend Baseline)</h2>
-      <span class="sub" id="leftSub">ไม่มีไฟล์ bbox (เก็บเฉพาะจำนวนนับ)</span>
+      <span class="sub" id="leftSub">กำลังโหลด...</span>
     </div>
     <div class="canvas-wrap"><canvas id="cvLeft"></canvas></div>
     <div class="stats-grid" id="statsLeft"></div>
@@ -204,6 +204,7 @@ let items = [];
 let idx = 0;
 let curData = null;
 let curImg = null;
+let curFriendImg = null;
 
 async function fetchJSON(url) {
   const r = await fetch(url);
@@ -301,7 +302,8 @@ function redraw() {
   const showBoxes = document.getElementById('chkBoxes').checked;
   const showLabels = document.getElementById('chkLabels').checked;
   const showRoi = document.getElementById('chkRoi').checked;
-  drawCanvas(document.getElementById('cvLeft'), curImg, curData.roi, [], false, false, showRoi);
+  const leftImg = curFriendImg || curImg;
+  drawCanvas(document.getElementById('cvLeft'), leftImg, curData.roi, [], false, false, !curFriendImg && showRoi);
   drawCanvas(document.getElementById('cvRight'), curImg, curData.roi, curData.boxes, showBoxes, showLabels, showRoi);
 }
 
@@ -356,9 +358,14 @@ async function showFrame(newIdx) {
     vlmEl.style.display = 'none';
   }
 
+  document.getElementById('leftSub').textContent = curData.has_friend_annotated ? 'ภาพมีกรอบจริงจาก all_annotated_frames.zip' : 'ไม่พบภาพมีกรอบ (แสดงภาพต้นฉบับ)';
+  curFriendImg = null;
   const img = new Image();
   img.onload = () => { curImg = img; redraw(); };
   img.src = `/api/image?cam_id=${it.cam_id}&ts=${encodeURIComponent(it.timestamp)}`;
+  const fImg = new Image();
+  fImg.onload = () => { curFriendImg = fImg; redraw(); };
+  fImg.src = `/api/friend_image?cam_id=${it.cam_id}&ts=${encodeURIComponent(it.timestamp)}`;
 }
 
 document.getElementById('filterMode').onchange = loadList;
@@ -387,7 +394,7 @@ window.addEventListener('keydown', (e) => {
 
 
 class CompareDataStore:
-    def __init__(self, out_dir: Path, data_zip: Path | None, images_dir: Path | None, rois_path: Path) -> None:
+    def __init__(self, out_dir: Path, data_zip: Path | None, images_dir: Path | None, rois_path: Path, friend_zip: Path | None = None) -> None:
         self.rois = load_rois(rois_path)
         self.images_dir = images_dir
         self.data_zip = data_zip
@@ -398,6 +405,14 @@ class CompareDataStore:
             for name in self._zf.namelist():
                 if name.lower().endswith(".jpg"):
                     self._zip_index[Path(name).name] = name
+
+        self._fzip_lock = threading.Lock()
+        self._fzf: ZipFile | None = ZipFile(friend_zip, "r") if (friend_zip and friend_zip.is_file()) else None
+        self._fzip_index: dict[str, str] = {}
+        if self._fzf is not None:
+            for name in self._fzf.namelist():
+                if name.lower().endswith(".jpg"):
+                    self._fzip_index[Path(name).name] = name
 
         diff_pq = out_dir / "full_60029_verification_diff.parquet"
         if not diff_pq.exists():
@@ -483,6 +498,17 @@ class CompareDataStore:
             with self._zip_lock:
                 return self._zf.read(self._zip_index[fn])
         return None
+
+    def has_friend_image(self, cam_id: int, ts_str: str) -> bool:
+        fn = f"{cam_id}_{ts_str.replace('-', '').replace(':', '').replace(' ', '_')}.jpg"
+        return fn in self._fzip_index
+
+    def read_friend_image_bytes(self, cam_id: int, ts_str: str) -> bytes | None:
+        fn = f"{cam_id}_{ts_str.replace('-', '').replace(':', '').replace(' ', '_')}.jpg"
+        if self._fzf is not None and fn in self._fzip_index:
+            with self._fzip_lock:
+                return self._fzf.read(self._fzip_index[fn])
+        return self.read_image_bytes(cam_id, ts_str)
 
 
 def make_handler(store: CompareDataStore):
@@ -575,16 +601,17 @@ def make_handler(store: CompareDataStore):
                         "fg": float(getattr(row, "foreground_ratio_v3", 0.0)),
                     },
                     "vlm": store.vlm_map.get((cid, ts_str)),
+                    "has_friend_annotated": store.has_friend_image(cid, ts_str),
                     "roi": roi_pts,
                     "boxes": boxes,
                 }
                 self._send_json(payload)
                 return
 
-            if parsed.path == "/api/image":
+            if parsed.path in ("/api/image", "/api/friend_image"):
                 cid = int(qs["cam_id"][0])
                 ts_str = qs["ts"][0]
-                img_bytes = store.read_image_bytes(cid, ts_str)
+                img_bytes = store.read_friend_image_bytes(cid, ts_str) if parsed.path == "/api/friend_image" else store.read_image_bytes(cid, ts_str)
                 if img_bytes is None:
                     self.send_response(404)
                     self.end_headers()
@@ -608,15 +635,16 @@ def main() -> None:
     p = argparse.ArgumentParser(description="Friend vs BKK-Pulse V3.4 Visual Comparison Web UI")
     p.add_argument("--out-dir", type=Path, default=colab_drive.parent / "modal_v34_canary")
     p.add_argument("--data-zip", type=Path, default=colab_drive / "bkk_pulse_colab.zip")
+    p.add_argument("--friend-annotated-zip", type=Path, default=colab_drive / "BKK_Pulse_Colab_Outputs" / "all_annotated_frames_cam11_to_1815.zip")
     p.add_argument("--images-dir", type=Path, default=None)
     p.add_argument("--rois", type=Path, default=base / "camera_rois_fixed.json")
     p.add_argument("--port", type=int, default=8788)
     args = p.parse_args()
 
     print(f"[INIT] Loading V3.4 comparison data from {args.out_dir} ...", flush=True)
-    store = CompareDataStore(args.out_dir, args.data_zip, args.images_dir, args.rois)
+    store = CompareDataStore(args.out_dir, args.data_zip, args.images_dir, args.rois, friend_zip=args.friend_annotated_zip)
     srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(store))
-    print(f"[READY] Open http://127.0.0.1:{args.port}/ ({len(store.df):,} frames, {len(store.boxes_map):,} bbox frames, {len(store.vlm_map)} VLM frames)", flush=True)
+    print(f"[READY] Open http://127.0.0.1:{args.port}/ ({len(store.df):,} frames, {len(store.boxes_map):,} bbox frames, {len(store._fzip_index):,} friend annotated, {len(store.vlm_map)} VLM frames)", flush=True)
     srv.serve_forever()
 
 
