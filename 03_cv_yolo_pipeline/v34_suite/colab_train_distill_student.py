@@ -87,7 +87,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--infer-batch", type=int, default=0)
     p.add_argument("--infer-tiles", type=int, default=2, choices=[1, 2], help="1=full only; 2=full + far_mid + night_lags (kills daytime far drop).")
     p.add_argument("--frames-per-cam", type=int, default=60)
-    p.add_argument("--conf-teacher", type=float, default=0.32, help="Min ProbEn-calibrated Teacher p_fused for pseudo-label distillation.")
+    p.add_argument("--conf-teacher", type=float, default=0.30, help="Min ProbEn-calibrated Teacher p_fused for pseudo-label distillation.")
     p.add_argument("--conf-student", type=float, default=0.25)
     p.add_argument("--enable-physics-rescue", action="store_true", default=False, help="Keep False so Student night counts never inflate ghosts.")
     p.add_argument("--skip-contract", action="store_true", help="Skip redundant standalone contract build when Cell 5 runs Joint ProbEn.")
@@ -701,7 +701,10 @@ def infer_all_with_student(args: argparse.Namespace, student_pt: Path) -> None:
     if batch <= 0:
         if use_cuda:
             vram = torch.cuda.get_device_properties(0).total_memory / (1024**3)
-            batch = 128 if vram >= 35.0 else (64 if vram >= 18.0 else 32)
+            if args.infer_tiles == 1:
+                batch = 256 if vram >= 35.0 else (128 if vram >= 18.0 else 48)
+            else:
+                batch = 128 if vram >= 35.0 else (64 if vram >= 18.0 else 32)
         else:
             batch = 8
 
@@ -771,6 +774,23 @@ def infer_all_with_student(args: argparse.Namespace, student_pt: Path) -> None:
             flush=True,
         )
 
+        def _rect_letterbox_rgb_chw(bgr: np.ndarray, dst_w: int, dst_h: int) -> tuple[np.ndarray, float, float, float]:
+            ch, cw = bgr.shape[:2]
+            r = min(float(dst_w) / float(cw), float(dst_h) / float(ch))
+            nw = max(1, min(dst_w, int(round(cw * r))))
+            nh = max(1, min(dst_h, int(round(ch * r))))
+            resized = cv2.resize(bgr, (nw, nh), interpolation=cv2.INTER_LINEAR) if (cw != nw or ch != nh) else bgr
+            dw = 0.5 * (dst_w - nw)
+            dh = 0.5 * (dst_h - nh)
+            top = int(round(dh - 0.1))
+            left = int(round(dw - 0.1))
+            bottom = dst_h - nh - top
+            right = dst_w - nw - left
+            padded = cv2.copyMakeBorder(resized, top, bottom, left, right, cv2.BORDER_CONSTANT, value=(114, 114, 114))
+            return np.ascontiguousarray(padded[:, :, ::-1].transpose(2, 0, 1)), r, float(left), float(top)
+
+        use_rect_tensor = bool((args.infer_tiles == 1) and (not is_trt) and (args.imgsz % 32 == 0))
+
         def _load(item):
             (cid, fn), p = item
             bgr = cv2.imread(p, cv2.IMREAD_COLOR)
@@ -790,12 +810,24 @@ def infer_all_with_student(args: argparse.Namespace, student_pt: Path) -> None:
         def _decode_cam(d_pool: ThreadPoolExecutor, items):
             loaded = [x for x in d_pool.map(_load, items) if x is not None]
             tile_imgs: list[np.ndarray] = []
-            tile_meta: list[tuple[int, pd.Timestamp, str, int, int, str, int, int, int, int]] = []
+            lb_imgs: list[np.ndarray] = []
+            tile_meta: list[tuple[int, pd.Timestamp, str, int, int, str, int, int, int, int, float, float, float]] = []
+            rect_h = args.imgsz
+            rect_w = args.imgsz
+            if use_rect_tensor and loaded:
+                fw0, fh0 = loaded[0][3], loaded[0][4]
+                if fw0 > 0 and fh0 > 0:
+                    rect_h = min(args.imgsz, max(64, int(np.ceil((fh0 / fw0) * args.imgsz / 32.0)) * 32))
             for cid, ts, fn, fw, fh, tiles in loaded:
                 for ttag, x0, y0, x1, y1, crop_bgr in tiles:
                     tile_imgs.append(crop_bgr)
-                    tile_meta.append((cid, ts, fn, fw, fh, ttag, x0, y0, x1, y1))
-            return tile_imgs, tile_meta
+                    if use_rect_tensor:
+                        chw, r_lb, px, py = _rect_letterbox_rgb_chw(crop_bgr, rect_w, rect_h)
+                        lb_imgs.append(chw)
+                        tile_meta.append((cid, ts, fn, fw, fh, ttag, x0, y0, x1, y1, r_lb, px, py))
+                    else:
+                        tile_meta.append((cid, ts, fn, fw, fh, ttag, x0, y0, x1, y1, 1.0, 0.0, 0.0))
+            return tile_imgs, lb_imgs, tile_meta, (rect_h, rect_w)
 
         t0 = time.perf_counter()
         cur_batch = batch
@@ -811,7 +843,7 @@ def infer_all_with_student(args: argparse.Namespace, student_pt: Path) -> None:
             next_fut = pre_pool.submit(_decode_cam, pool, by_cam[pending_cams[0]]) if pending_cams else None
             drive_futs = []
             for pos, cid in enumerate(pending_cams):
-                tile_imgs, tile_meta = next_fut.result() if next_fut is not None else ([], [])
+                tile_imgs, lb_imgs, tile_meta, rect_hw = next_fut.result() if next_fut is not None else ([], [], [], (args.imgsz, args.imgsz))
                 if pos + 1 < len(pending_cams):
                     next_fut = pre_pool.submit(_decode_cam, pool, by_cam[pending_cams[pos + 1]])
                 else:
@@ -821,22 +853,44 @@ def infer_all_with_student(args: argparse.Namespace, student_pt: Path) -> None:
                 t_s = 0
                 while t_s < len(tile_imgs):
                     t_e = min(t_s + cur_batch, len(tile_imgs))
-                    chunk = tile_imgs[t_s:t_e]
-                    valid_len = len(chunk)
-                    if is_trt and valid_len < batch:
-                        chunk = chunk + [chunk[-1]] * (batch - valid_len)
+                    valid_len = t_e - t_s
                     fp16_kw = _fp16_predict_kwargs(use_cuda)
+                    from_lb = False
+                    gpu_t = None
                     try:
-                        preds = model.predict(
-                            source=chunk,
-                            batch=len(chunk),
-                            imgsz=args.imgsz,
-                            conf=args.conf_student,
-                            device=(0 if use_cuda else "cpu"),
-                            verbose=False,
-                            **fp16_kw,
-                        )
+                        if use_rect_tensor and len(lb_imgs) == len(tile_imgs):
+                            batch_u8 = np.stack(lb_imgs[t_s:t_e], axis=0)
+                            t_cpu = torch.from_numpy(batch_u8)
+                            gpu_t = (
+                                t_cpu.pin_memory().to(0, non_blocking=True).float().div_(255.0)
+                                if use_cuda
+                                else t_cpu.float().div_(255.0)
+                            )
+                            preds = model.predict(
+                                source=gpu_t,
+                                batch=valid_len,
+                                imgsz=list(rect_hw),
+                                conf=args.conf_student,
+                                device=(0 if use_cuda else "cpu"),
+                                verbose=False,
+                                **fp16_kw,
+                            )
+                            from_lb = True
+                        else:
+                            chunk = tile_imgs[t_s:t_e]
+                            if is_trt and valid_len < batch:
+                                chunk = chunk + [chunk[-1]] * (batch - valid_len)
+                            preds = model.predict(
+                                source=chunk,
+                                batch=len(chunk),
+                                imgsz=args.imgsz,
+                                conf=args.conf_student,
+                                device=(0 if use_cuda else "cpu"),
+                                verbose=False,
+                                **fp16_kw,
+                            )
                     except oom_exc:
+                        gpu_t = None
                         if use_cuda:
                             torch.cuda.empty_cache()
                         if is_trt or cur_batch <= 4:
@@ -844,9 +898,18 @@ def infer_all_with_student(args: argparse.Namespace, student_pt: Path) -> None:
                         cur_batch = max(4, cur_batch // 2)
                         print(f"[OOM BACKOFF] Student infer batch reduced -> {cur_batch} on cam={cid}; retrying chunk.", flush=True)
                         continue
+                    except Exception as exc_rt:
+                        if use_rect_tensor:
+                            gpu_t = None
+                            use_rect_tensor = False
+                            print(f"[WARN] Student rect-tensor path hit ({exc_rt}); falling back to native predict.", flush=True)
+                            continue
+                        raise
+                    finally:
+                        gpu_t = None
 
                     for offset in range(valid_len):
-                        cid_m, ts, fn, fw, fh, ttag, x0, y0, x1, y1 = tile_meta[t_s + offset]
+                        cid_m, ts, fn, fw, fh, ttag, x0, y0, x1, y1, r_lb, px, py = tile_meta[t_s + offset]
                         cw, ch = x1 - x0, y1 - y0
                         boxes = preds[offset].boxes
                         if boxes is None or len(boxes) == 0:
@@ -854,10 +917,17 @@ def infer_all_with_student(args: argparse.Namespace, student_pt: Path) -> None:
                         xyxy = boxes.xyxy.detach().cpu().numpy()
                         confs = boxes.conf.detach().cpu().numpy()
                         clss = boxes.cls.detach().cpu().numpy().astype(int)
-                        for (lx1, ly1, lx2, ly2), sc, c_id in zip(xyxy, confs, clss):
+                        for (bx1, by1, bx2, by2), sc, c_id in zip(xyxy, confs, clss):
                             cname = ID_TO_CLS.get(int(c_id))
                             if cname is None:
                                 continue
+                            if from_lb:
+                                lx1 = float(np.clip((bx1 - px) / r_lb, 0.0, cw))
+                                ly1 = float(np.clip((by1 - py) / r_lb, 0.0, ch))
+                                lx2 = float(np.clip((bx2 - px) / r_lb, 0.0, cw))
+                                ly2 = float(np.clip((by2 - py) / r_lb, 0.0, ch))
+                            else:
+                                lx1, ly1, lx2, ly2 = float(bx1), float(by1), float(bx2), float(by2)
                             if ttag not in ("full", "night_lags"):
                                 if x0 > 0 and lx1 < 3.0:
                                     continue
@@ -900,7 +970,7 @@ def infer_all_with_student(args: argparse.Namespace, student_pt: Path) -> None:
                     drive_futs.append(drive_pool.submit(_atomic_copy, ck_dst, drv_infer_dir / ck_dst.name))
                 if (pos + 1) % 10 == 0 or (pos + 1) == len(pending_cams):
                     print(f"[STUDENT INFER] Checkpointed {pos+1}/{len(pending_cams)} pending cams in {time.perf_counter() - t0:.1f}s", flush=True)
-                del cam_df, tile_imgs, tile_meta
+                del cam_df, tile_imgs, lb_imgs, tile_meta
             for dfut in drive_futs:
                 dfut.result()
 

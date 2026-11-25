@@ -131,6 +131,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--top-vlm", type=int, default=2500)
     p.add_argument("--post-only", action="store_true")
+    p.add_argument("--skip-post", action="store_true", help="Skip legacy WBF CPU postprocess (use when postprocess_v3_proben_sahi runs downstream).")
+    p.add_argument("--force-rerun", action="store_true", help="Ignore existing local/Drive per-camera checkpoints and re-run target cameras.")
     p.add_argument("--engine-dir", type=Path, default=None, help="Local directory for TensorRT .engine cache (defaults to out-dir/trt_engines).")
     p.add_argument("--ckpt-dir", type=Path, default=None, help="Local SSD directory for resumable per-camera checkpoints.")
     p.add_argument("--drive-ckpt-dir", type=Path, default=None, help="Optional Drive dir for retry-protected checkpoint backup & resume.")
@@ -168,7 +170,7 @@ def detect_compute_profile(requested_batch: int) -> tuple[str, bool, int, int]:
             if requested_batch > 0:
                 return f"cuda:0 ({name}, {vram_gb:.1f} GB)", True, requested_batch, min(requested_batch, 32)
             if vram_gb >= 35.0:
-                return f"cuda:0 ({name}, {vram_gb:.1f} GB)", True, 160, 64
+                return f"cuda:0 ({name}, {vram_gb:.1f} GB)", True, 224, 96
             if vram_gb >= 18.0:
                 return f"cuda:0 ({name}, {vram_gb:.1f} GB)", True, 64, 32
             if vram_gb >= 10.0:
@@ -202,10 +204,15 @@ def scan_images_by_camera(images_dir: Path) -> dict[int, list[dict[str, Any]]]:
     return dict(sorted(by_cam.items()))
 
 
+def _is_transformer_detector(model_spec: str) -> bool:
+    stem = Path(model_spec).stem.lower()
+    return any(k in stem for k in ("rtdetr", "rt-detr", "dfine", "rfdetr"))
+
+
 def load_or_export_detector(model_spec: str, use_cuda: bool, use_trt: bool, imgsz: int, batch: int, engine_dir: Path):
     from ultralytics import RTDETR, YOLO
 
-    is_rtdetr = "rtdetr" in Path(model_spec).stem.lower()
+    is_rtdetr = _is_transformer_detector(model_spec)
     cls = RTDETR if is_rtdetr else YOLO
     model = cls(model_spec)
     names = dict(getattr(model, "names", {}))
@@ -923,7 +930,7 @@ def main() -> None:
         ran_cam_ids = {int(x.strip()) for x in args.cam_ids.split(",") if x.strip()}
 
     drv_ckpt = args.drive_ckpt_dir
-    if drv_ckpt is not None and drv_ckpt.exists():
+    if drv_ckpt is not None and drv_ckpt.exists() and (not args.force_rerun):
         restored = 0
         for p_drv in sorted(drv_ckpt.glob("cam_*_raw.parquet")):
             try:
@@ -944,7 +951,7 @@ def main() -> None:
         shared_enabled = (not args.no_shared_tensor) and (args.imgsz % 32 == 0)
         print(
             f"[ENV] Device={dev_desc} | yolo_batch={yolo_batch} | rtdetr_batch={rtdetr_batch} | imgsz={args.imgsz} "
-            f"| tiles={args.tiles} | TRT={not args.no_trt} | shared_lb_tensor={shared_enabled}",
+            f"| tiles={args.tiles} | TRT={not args.no_trt} | shared_lb_tensor={shared_enabled} | force_rerun={args.force_rerun}",
             flush=True,
         )
 
@@ -966,14 +973,14 @@ def main() -> None:
         pending_cams = [
             (idx, cid)
             for idx, cid in enumerate(cam_ids, 1)
-            if not ((ckpt_dir / f"cam_{cid}_raw.parquet").exists() and (ckpt_dir / f"cam_{cid}_raw.parquet").stat().st_size > 0)
+            if args.force_rerun or not ((ckpt_dir / f"cam_{cid}_raw.parquet").exists() and (ckpt_dir / f"cam_{cid}_raw.parquet").stat().st_size > 0)
         ]
 
         engine_dir = args.engine_dir or (args.out_dir / "trt_engines")
         loaded_models: list[tuple[str, Any, dict[int, str], bool, int, bool]] = []
         if pending_cams:
             for m in args.models:
-                m_b = rtdetr_batch if "rtdetr" in Path(m).stem.lower() else yolo_batch
+                m_b = rtdetr_batch if _is_transformer_detector(m) else yolo_batch
                 stem, m_obj, names, is_trt, is_rtdetr = load_or_export_detector(m, use_cuda, not args.no_trt, args.imgsz, m_b, engine_dir)
                 loaded_models.append((stem, m_obj, names, is_trt, m_b, is_rtdetr))
         else:
@@ -1063,24 +1070,43 @@ def main() -> None:
     part_paths = sorted(ckpt_dir.glob("cam_*_raw.parquet"))
     if ran_cam_ids is not None:
         part_paths = [p for p in part_paths if int(p.stem.split("_")[1]) in ran_cam_ids]
-    raw_parts = [pd.read_parquet(p) for p in part_paths]
-    non_empty = [df for df in raw_parts if not df.empty]
-    raw_all = pd.concat(non_empty, ignore_index=True) if non_empty else pd.DataFrame(columns=RAW_COLS)
     raw_pq = args.out_dir / "raw_verifier_boxes_60029.parquet"
-    _atomic_to_parquet(raw_all, raw_pq)
-    print(f"[RAW] Saved {len(raw_all):,} raw boxes -> {raw_pq}", flush=True)
+    merged_polars = False
+    if part_paths and args.skip_post:
+        try:
+            import polars as pl
 
-    run_cpu_postprocess(
-        raw_df=raw_all,
-        friend_df=friend_df,
-        rois=rois,
-        out_dir=args.out_dir,
-        wbf_iou=args.wbf_iou,
-        final_conf=args.final_conf,
-        top_vlm=args.top_vlm,
-        ran_cam_ids=ran_cam_ids,
-        workers=args.workers,
-    )
+            tmp_pq = raw_pq.parent / f".{raw_pq.name}.tmp"
+            pl.concat([pl.scan_parquet(str(p)) for p in part_paths], how="vertical_relaxed").sink_parquet(str(tmp_pq))
+            os.replace(tmp_pq, raw_pq)
+            n_rows_pl = int(pl.scan_parquet(str(raw_pq)).select(pl.len()).collect().item())
+            print(f"[RAW-POLARS] Stream-merged {len(part_paths)} cams ({n_rows_pl:,} raw boxes) -> {raw_pq}", flush=True)
+            merged_polars = True
+        except Exception as exc_pl:
+            print(f"[WARN] Polars streaming merge fallback ({exc_pl}); using Pandas concat.", flush=True)
+
+    if not merged_polars:
+        raw_parts = [pd.read_parquet(p) for p in part_paths]
+        non_empty = [df for df in raw_parts if not df.empty]
+        raw_all = pd.concat(non_empty, ignore_index=True) if non_empty else pd.DataFrame(columns=RAW_COLS)
+        _atomic_to_parquet(raw_all, raw_pq)
+        print(f"[RAW] Saved {len(raw_all):,} raw boxes -> {raw_pq}", flush=True)
+        if not args.skip_post:
+            run_cpu_postprocess(
+                raw_df=raw_all,
+                friend_df=friend_df,
+                rois=rois,
+                out_dir=args.out_dir,
+                wbf_iou=args.wbf_iou,
+                final_conf=args.final_conf,
+                top_vlm=args.top_vlm,
+                ran_cam_ids=ran_cam_ids,
+                workers=args.workers,
+            )
+        else:
+            print("[RAW] --skip-post enabled; skipping redundant WBF CPU postprocess.", flush=True)
+    else:
+        print("[RAW] --skip-post enabled; skipping redundant WBF CPU postprocess.", flush=True)
 
 
 if __name__ == "__main__":

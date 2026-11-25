@@ -115,7 +115,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--rois", type=Path, required=True)
     p.add_argument("--out-dir", type=Path, required=True)
     p.add_argument("--drive-sync-dir", type=Path, default=None, help="Optional Google Drive dir for real-time atomic chunk backup & resume.")
-    p.add_argument("--model", type=str, default="AUTO", help="AUTO selects Qwen2.5-VL-7B-Instruct (A100) or AWQ (L4).")
+    p.add_argument("--v3-parquet", type=Path, default=None, help="Optional vehicle_counts_v3.parquet to include joint V3.5+ vs VLM metrics in report.")
+    p.add_argument("--force-rerun", action="store_true", help="Ignore existing VLM results and re-run from scratch.")
+    p.add_argument("--model", type=str, default="AUTO", help="AUTO selects Qwen3-VL-4B-Instruct (fallback Qwen2.5-VL-7B).")
     p.add_argument("--max-frames", type=int, default=500)
     p.add_argument("--chunk-size", type=int, default=128)
     p.add_argument("--scale", type=int, default=2)
@@ -228,7 +230,7 @@ def main() -> None:
     if drv_dir is not None:
         drv_dir.mkdir(parents=True, exist_ok=True)
         drv_pq = drv_dir / "vlm_audit_results.parquet"
-        if drv_pq.exists() and drv_pq.stat().st_size > 0 and not out_pq.exists():
+        if (not args.force_rerun) and drv_pq.exists() and drv_pq.stat().st_size > 0 and not out_pq.exists():
             if _safe_copy_retry(drv_pq, out_pq):
                 print(f"[VLM RESUME] Restored existing progress from Drive -> {out_pq}", flush=True)
 
@@ -243,7 +245,7 @@ def main() -> None:
 
     done_keys: set[tuple[int, pd.Timestamp]] = set()
     existing_rows: list[dict[str, Any]] = []
-    if out_pq.exists() and out_pq.stat().st_size > 0:
+    if (not args.force_rerun) and out_pq.exists() and out_pq.stat().st_size > 0:
         prev = pd.read_parquet(out_pq)
         prev["timestamp"] = pd.to_datetime(prev["timestamp"]).astype("datetime64[us]")
         existing_rows = prev.to_dict("records")
@@ -404,8 +406,16 @@ def main() -> None:
             else:
                 import torch
 
-                tf_batch = 2
-                save_every = 24
+                vram_gb = (torch.cuda.get_device_properties(0).total_memory / (1024**3)) if torch.cuda.is_available() else 0.0
+                is_small_vlm = any(tok in model_id.lower() for tok in ("3b", "4b"))
+                if vram_gb >= 35.0:
+                    tf_batch = 16 if is_small_vlm else 8
+                elif vram_gb >= 18.0:
+                    tf_batch = 8 if is_small_vlm else 4
+                else:
+                    tf_batch = 2
+                print(f"[VLM-TF] Auto micro-batch={tf_batch} (VRAM={vram_gb:.1f} GB, model={model_id})", flush=True)
+                save_every = max(24, tf_batch * 2)
                 oom_exc = torch.cuda.OutOfMemoryError if torch.cuda.is_available() else MemoryError
                 start = 0
                 since_save = 0
@@ -451,8 +461,8 @@ def main() -> None:
                         _release_cuda_memory()
                         if tf_batch <= 1:
                             raise
-                        tf_batch = 1
-                        print("[OOM BACKOFF] Transformers VLM micro-batch reduced -> 1; retrying.", flush=True)
+                        tf_batch = max(1, tf_batch // 2)
+                        print(f"[OOM BACKOFF] Transformers VLM micro-batch reduced -> {tf_batch}; retrying.", flush=True)
                         continue
 
                     for (r, fn), raw_text in zip(valid_meta, out_texts):
@@ -515,6 +525,21 @@ def main() -> None:
             "vlm_truck_sum": int(vlm_df["vlm_truck"].sum()),
             "by_stratum": by_stratum,
         }
+        if args.v3_parquet is not None and args.v3_parquet.exists():
+            v3_df = pd.read_parquet(args.v3_parquet)
+            v3_df["timestamp"] = pd.to_datetime(v3_df["timestamp"]).astype("datetime64[us]")
+            jm = vlm_df.merge(
+                v3_df[["cam_id", "timestamp", "total_vehicle_count", "truck_count"]],
+                on=["cam_id", "timestamp"],
+                how="inner",
+            ).dropna(subset=["total_vehicle_count", "vlm_total"])
+            if not jm.empty:
+                j_err = np.abs(jm["total_vehicle_count"] - jm["vlm_total"]).to_numpy(dtype=float)
+                report["v35_joint_n_matched"] = int(len(jm))
+                report["v35_joint_vs_vlm_mae"] = round(float(j_err.mean()), 3)
+                report["v35_joint_vs_vlm_mae_ci95"] = [round(x, 3) for x in bootstrap_ci(j_err)]
+                report["v35_joint_within_3_pct"] = round(float((j_err <= 3).mean() * 100.0), 2)
+                report["v35_joint_truck_sum"] = int(jm["truck_count"].sum())
         _atomic_write_text(json.dumps(report, indent=2), args.out_dir / "vlm_ground_truth_accuracy_report.json")
         print("[VLM ACCURACY REPORT]", json.dumps(report, indent=2), flush=True)
 

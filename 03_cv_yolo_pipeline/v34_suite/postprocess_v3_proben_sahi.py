@@ -361,7 +361,7 @@ def _prune_strict_containment(
                 keep[j] = False
                 removed += 1
 
-    # 2) Cross-group 4W vs 2W pruning: only Same-Object or Strict Interior Containment (no edge protrusion)
+    # 2) Cross-group 4W vs 2W pruning: Same-Object (drop lower-score box) or Strict Interior Containment
     for i, (ci, bi, pi) in enumerate(dets):
         if not keep[i] or ci not in (0, 2, 3):
             continue
@@ -369,10 +369,15 @@ def _prune_strict_containment(
             if i == j or not keep[j] or cj != 1:
                 continue
             iou_v = _iou_tuple(bj, bi)
-            if iou_v >= 0.45 and pi >= pj:
-                keep[j] = False
-                removed += 1
-                continue
+            if iou_v >= 0.45:
+                if pi >= pj:
+                    keep[j] = False
+                    removed += 1
+                    continue
+                else:
+                    keep[i] = False
+                    removed += 1
+                    break
             if areas[j] < 0.70 * areas[i]:
                 ios_v = _ios_tuple(bj, bi)
                 if (
@@ -383,6 +388,29 @@ def _prune_strict_containment(
                 ):
                     keep[j] = False
                     removed += 1
+
+    # 3) Post-reclassification 2W vs 2W dedup (catches car->motorcycle overlaps with existing 2W boxes)
+    moto_idxs = [idx for idx, (c, _, _) in enumerate(dets) if keep[idx] and c == 1]
+    moto_idxs.sort(key=lambda idx: dets[idx][2], reverse=True)
+    for pos_a, ia in enumerate(moto_idxs):
+        if not keep[ia]:
+            continue
+        ba = dets[ia][1]
+        wa = max(1.0, ba[2] - ba[0])
+        cxa = 0.5 * (ba[0] + ba[2])
+        for ib in moto_idxs[pos_a + 1 :]:
+            if not keep[ib]:
+                continue
+            bb = dets[ib][1]
+            if _iou_tuple(ba, bb) >= 0.45:
+                keep[ib] = False
+                removed += 1
+                continue
+            wb = max(1.0, bb[2] - bb[0])
+            cxb = 0.5 * (bb[0] + bb[2])
+            if _ios_tuple(ba, bb) >= 0.80 and abs(cxa - cxb) <= 0.40 * min(wa, wb):
+                keep[ib] = False
+                removed += 1
 
     return [d for d, k in zip(dets, keep) if k], removed
 
@@ -644,7 +672,7 @@ def fuse_and_filter_camera(
 
                 if n_m >= 2:
                     has_anchor = bool(fams_in_cl & {FAM_COCO, FAM_VISDRONE, FAM_UVH26})
-                    thr_p = (0.30 if is_eve else 0.34) if has_anchor else (0.40 if is_eve else 0.44)
+                    thr_p = (0.25 if is_eve else 0.28) if has_anchor else (0.38 if is_eve else 0.42)
                     if p_fused < thr_p:
                         continue
                 else:
@@ -656,13 +684,18 @@ def fuse_and_filter_camera(
                         if not (is_eve and isf == 1 and rc >= 0.65 and not is_2w):
                             continue
                     elif solo_fam == FAM_VISDRONE:
-                        if (not is_2w) or (ab[3] - ab[1]) < 8.0 or rc < (0.48 if is_eve else 0.56):
-                            continue
+                        if is_2w:
+                            if (ab[3] - ab[1]) < 8.0 or rc < (0.48 if is_eve else 0.56):
+                                continue
+                        else:
+                            # Allow high-confidence solo VisDrone far-field cars (restores distant queue recall)
+                            if clid != 0 or (ab[3] - ab[1]) < 7.0 or rc < (0.46 if is_eve else 0.52):
+                                continue
                     elif solo_fam == FAM_UVH26:
                         if is_2w:
                             if (ab[3] - ab[1]) < 8.0 or rc < (0.48 if is_eve else 0.56):
                                 continue
-                        elif not (isf == 1 and clid == 0 and rc >= (0.60 if is_eve else 0.65)):
+                        elif not (isf == 1 and clid == 0 and rc >= (0.52 if is_eve else 0.58)):
                             continue
                     else:  # FAM_COCO
                         if isf != 1 or rc < (0.58 if is_2w else 0.68):
@@ -750,18 +783,22 @@ def fuse_and_filter_camera(
         is_jam = len(dets_f) > p85_jam_thr
         lbls = ["active"] * len(dets_f)
         for di, (clid, bx, _) in enumerate(dets_f):
-            if has_osd:
+            bh_box = bx[3] - bx[1]
+            if has_osd and bh_box <= 28.0:
                 ox1, oy1 = max(0, int(round(bx[0]))), max(0, int(round(bx[1])))
                 ox2, oy2 = min(fw_0, int(round(bx[2]))), min(fh_0, int(round(bx[3])))
-                if ox2 > ox1 and oy2 > oy1 and float(osd_mask[oy1:oy2, ox1:ox2].mean()) >= 0.60:
+                if ox2 > ox1 and oy2 > oy1 and float(osd_mask[oy1:oy2, ox1:ox2].mean()) >= 0.22:
                     lbls[di] = "static_trap"
                     continue
             if traps and any(_iou_tuple(bx, tb) >= 0.65 for tb in traps):
                 lbls[di] = "static_trap"
                 continue
-            if clid == 1 or is_jam:
+            if clid == 1:
                 continue
             is_curb = _is_curbside(bx)
+            # P85 Jam Guard protects active road lanes only; curbside parked cars are still evaluated during jams
+            if is_jam and (not is_curb):
+                continue
             prev_matches: list[int] = []
             next_matches: list[int] = []
             if fi > 0 and (ts_list[fi] - ts_list[fi - 1]) <= 1_500_000_000:
@@ -801,6 +838,21 @@ def fuse_and_filter_camera(
             if zf_obj is not None:
                 zf_obj.close()
 
+        # Frozen-camera guard cache: skip adjacent frame comparisons when full-frame MAD < 2.5
+        pair_mad_cache: dict[tuple[int, int], float] = {}
+
+        def _adj_frame_moving(idx_a: int, idx_b: int) -> bool:
+            key = (idx_a, idx_b) if idx_a < idx_b else (idx_b, idx_a)
+            mad_v = pair_mad_cache.get(key)
+            if mad_v is None:
+                ia = img_cache[idx_a]
+                ib = img_cache[idx_b]
+                if ia.shape[:2] != ib.shape[:2]:
+                    ib = cv2.resize(ib, (ia.shape[1], ia.shape[0]), interpolation=cv2.INTER_LINEAR)
+                mad_v = float(cv2.absdiff(ia, ib).mean())
+                pair_mad_cache[key] = mad_v
+            return mad_v >= 2.5
+
         for fi, di, bx, is_curb, prev_m, next_m in cand_pairs:
             img_cur = img_cache.get(fi)
             if img_cur is None:
@@ -812,7 +864,7 @@ def fuse_and_filter_camera(
                     continue
 
             same_prev = False
-            if prev_m and (fi - 1) in img_cache:
+            if prev_m and (fi - 1) in img_cache and _adj_frame_moving(fi - 1, fi):
                 img_prev = img_cache[fi - 1]
                 for pi in prev_m:
                     avg_b = (
@@ -827,7 +879,7 @@ def fuse_and_filter_camera(
                         break
 
             same_next = False
-            if next_m and (fi + 1) in img_cache:
+            if next_m and (fi + 1) in img_cache and _adj_frame_moving(fi, fi + 1):
                 img_next = img_cache[fi + 1]
                 for ni in next_m:
                     avg_b = (
@@ -1216,6 +1268,7 @@ def run_all(args: argparse.Namespace) -> None:
     g_rawc = comb["conf"].to_numpy(dtype=np.float32)
     g_calp = comb["cal_p"].to_numpy(dtype=np.float32)
     g_xyxy = comb[["x1", "y1", "x2", "y2"]].to_numpy(dtype=np.float32)
+    g_not_large_raw = ~comb["raw_cls"].astype(str).str.lower().isin(["pickup", "lcv", "van"]).to_numpy(dtype=bool)
 
     collect_sqlite = not args.skip_sqlite
     collect_active = args.save_active_boxes is not None
@@ -1229,7 +1282,14 @@ def run_all(args: argparse.Namespace) -> None:
             car_fit_df = pd.DataFrame()
         else:
             s_i, e_i = sl
-            sub_mask = (g_cid[s_i:e_i] == 0) & (np.isin(g_fam[s_i:e_i], [FAM_COCO, FAM_UVH26])) & (g_rawc[s_i:e_i] >= 0.35)
+            sub_mask = (
+                (g_cid[s_i:e_i] == 0)
+                & g_not_large_raw[s_i:e_i]
+                & (np.isin(g_fam[s_i:e_i], [FAM_COCO, FAM_UVH26]))
+                & (g_rawc[s_i:e_i] >= 0.35)
+            )
+            if not sub_mask.any():
+                sub_mask = (g_cid[s_i:e_i] == 0) & g_not_large_raw[s_i:e_i] & (g_rawc[s_i:e_i] >= 0.35)
             if not sub_mask.any():
                 sub_mask = (g_cid[s_i:e_i] == 0) & (g_rawc[s_i:e_i] >= 0.35)
             car_fit_df = pd.DataFrame(

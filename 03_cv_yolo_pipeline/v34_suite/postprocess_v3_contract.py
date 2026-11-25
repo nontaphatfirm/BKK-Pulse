@@ -169,7 +169,12 @@ def build_auto_osd_mask(
     img_w: int,
     img_h: int,
 ) -> np.ndarray:
-    """Detect persistent horizontal OSD timestamp/camera-ID glyphs once per camera (zero runtime cost)."""
+    """Detect persistent horizontal OSD timestamp/camera-ID glyphs once per camera (zero runtime cost).
+
+    Uses local contrast against a 9x9 median blur (OR across available day/night plates) restricted
+    to the top 12% and bottom 16% OSD bands so dynamic timestamp digits remain captured even when
+    median-blended below 180 intensity.
+    """
     mask = np.zeros((img_h, img_w), dtype=bool)
     plates: list[np.ndarray] = []
     for bg in (bg_day, bg_night):
@@ -178,7 +183,7 @@ def build_auto_osd_mask(
         g = cv2.cvtColor(bg, cv2.COLOR_BGR2GRAY) if bg.ndim == 3 else bg
         if g.shape[:2] != (img_h, img_w):
             g = cv2.resize(g, (img_w, img_h), interpolation=cv2.INTER_LINEAR)
-        plates.append(g.astype(np.float32))
+        plates.append(g)
     if not plates:
         return mask
 
@@ -186,17 +191,19 @@ def build_auto_osd_mask(
     band[: int(0.12 * img_h), :] = True
     band[int(0.84 * img_h) :, :] = True
 
-    glyph_all = np.ones((img_h, img_w), dtype=bool)
+    glyph_any = np.zeros((img_h, img_w), dtype=bool)
     for g in plates:
-        gx = np.abs(cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3))
-        is_txt = (g >= 180.0) & (gx >= 30.0)
-        glyph_all &= is_txt
-    raw_u8 = (glyph_all & band).astype(np.uint8)
+        med = cv2.medianBlur(g, 9)
+        local_diff = np.abs(g.astype(np.float32) - med.astype(np.float32))
+        gx = np.abs(cv2.Sobel(g.astype(np.float32), cv2.CV_32F, 1, 0, ksize=3))
+        is_txt = (local_diff > 22.0) & (gx >= 24.0)
+        glyph_any |= is_txt
+    raw_u8 = (glyph_any & band).astype(np.uint8)
     if int(raw_u8.sum()) == 0:
         return mask
-    # Dilate slightly horizontally to cover full text glyph strokes without touching active road lanes
+    # Dilate horizontally to span full text glyph strokes inside the top/bottom OSD bands
     dil = cv2.dilate(raw_u8, np.ones((3, 5), np.uint8), iterations=1)
-    return dil > 0
+    return (dil > 0) & band
 
 
 def compute_twilight_smooth_fg(
