@@ -29,7 +29,7 @@ import cv2
 import numpy as np
 import pandas as pd
 
-from colab_fast_verify_60k import make_night_lags_view
+from colab_fast_verify_60k import _fp16_predict_kwargs, make_night_lags_view
 from postprocess_v3_contract import (
     CANONICAL_CLASSES,
     load_rois,
@@ -631,8 +631,8 @@ def train_distilled_student(args: argparse.Namespace, yaml_path: Path) -> Path:
         drv_train_ckpt.mkdir(parents=True, exist_ok=True)
 
         def _sync_epoch_to_drive(trainer) -> None:
-            ep = int(getattr(trainer, "epoch", 0)) + 1
             total_ep = int(getattr(trainer, "epochs", args.epochs))
+            ep = min(total_ep, int(getattr(trainer, "epoch", 0)) + 1)
             if (ep % 5 == 0) or (ep >= total_ep):
                 s_dir = Path(trainer.save_dir)
                 for rel in ("weights/last.pt", "weights/best.pt", "results.csv"):
@@ -825,15 +825,16 @@ def infer_all_with_student(args: argparse.Namespace, student_pt: Path) -> None:
                     valid_len = len(chunk)
                     if is_trt and valid_len < batch:
                         chunk = chunk + [chunk[-1]] * (batch - valid_len)
+                    fp16_kw = _fp16_predict_kwargs(use_cuda)
                     try:
                         preds = model.predict(
                             source=chunk,
                             batch=len(chunk),
                             imgsz=args.imgsz,
                             conf=args.conf_student,
-                            half=use_cuda,
                             device=(0 if use_cuda else "cpu"),
                             verbose=False,
+                            **fp16_kw,
                         )
                     except oom_exc:
                         if use_cuda:

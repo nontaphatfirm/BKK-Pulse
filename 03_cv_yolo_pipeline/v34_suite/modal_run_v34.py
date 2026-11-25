@@ -48,12 +48,11 @@ image = (
         "numpy",
         "opencv-python-headless",
         "pillow",
-        "hf_transfer",
         "qwen-vl-utils",
         "accelerate",
         "transformers",
     )
-    .env({"HF_HUB_ENABLE_HF_TRANSFER": "1", "PYTHONUNBUFFERED": "1"})
+    .env({"HF_XET_HIGH_PERFORMANCE": "1", "PYTHONUNBUFFERED": "1"})
 )
 
 
@@ -131,50 +130,64 @@ def run_bkk_pulse_v34(dry_run: bool = False, skip_vlm: bool = False, force_rerun
     ver_local.mkdir(parents=True, exist_ok=True)
     ver_vol.mkdir(parents=True, exist_ok=True)
 
-    # 1) Track A Stage 1: 5 Orthogonal Experts
-    model_list = [
-        str(data_dir / "models" / "yolo26x.pt"),
-        str(data_dir / "models" / "dronefreak--visdrone-yolo11x" / "best.pt"),
-        str(data_dir / "models" / "iisc-aim--UVH-26" / "UVH-26-MV-YOLOv11-X.pt"),
-        str(data_dir / "models" / "dronefreak--bdd100k-yolo26m" / "best.pt"),
-        "rtdetr-l.pt",
-    ]
-    cmd_a = [
-        sys.executable, "-u", str(suite_dir / "colab_fast_verify_60k.py"),
-        "--images-dir", str(images_dir),
-        "--rois", str(rois_json),
-        "--friend-parquet", str(friend_pq),
-        "--out-dir", str(ver_local),
-        "--ckpt-dir", str(ver_local / "checkpoints_v34"),
-        "--drive-ckpt-dir", str(ver_vol / "checkpoints_v34"),
-        "--models", *model_list,
-        "--tiles", "3", "--imgsz", "448", "--batch", "0", "--night-lags-view", "--no-trt",
-    ]
-    if cam_ids:
-        cmd_a.extend(["--cam-ids", cam_ids])
-    subprocess.run(cmd_a, check=True)
-
-    # Calibrate Teacher + Export Active Boxes Cache
+    # 1) Track A Stage 1: 5 Orthogonal Experts (Lean V3.5+: imgsz=512, conf=0.15, auto resume)
+    done_a_marker = ver_vol / ".track_a_v35_done.ok"
     active_pq = ver_local / "teacher_active_boxes_60029.parquet"
-    cmd_cal_t = [
-        sys.executable, "-u", str(suite_dir / "postprocess_v3_proben_sahi.py"),
-        "--teacher-raw", str(ver_local / "raw_verifier_boxes_60029.parquet"),
-        "--rois", str(rois_json),
-        "--friend-parquet", str(friend_pq),
-        "--manifest", str(manifest_pq),
-        "--images-dir", str(images_dir),
-        "--bg-dir", str(bg_dir),
-        "--out-root", str(local_out),
-        "--save-active-boxes", str(active_pq),
-        "--skip-sqlite",
-    ]
-    if cam_ids:
-        cmd_cal_t.extend(["--cam-ids", cam_ids])
-    subprocess.run(cmd_cal_t, check=True)
-    _sync_dir(ver_local, ver_vol, ["*.parquet", "*.csv"])
-    vol.commit()
+    if (
+        (not force_rerun)
+        and done_a_marker.exists()
+        and (ver_vol / "raw_verifier_boxes_60029.parquet").exists()
+        and (ver_vol / "teacher_active_boxes_60029.parquet").exists()
+    ):
+        print("[RESUME] Track A V3.5+ already complete on Volume; syncing to local NVMe.", flush=True)
+        _sync_dir(ver_vol, ver_local, ["*.parquet", "*.csv"])
+        if (vol_out / "vehicle_counts_v3.parquet").exists():
+            _sync_dir(vol_out, local_out, ["vehicle_counts_v3.parquet"])
+    else:
+        model_list = [
+            str(data_dir / "models" / "yolo26x.pt"),
+            str(data_dir / "models" / "dronefreak--visdrone-yolo11x" / "best.pt"),
+            str(data_dir / "models" / "iisc-aim--UVH-26" / "UVH-26-MV-YOLOv11-X.pt"),
+            str(data_dir / "models" / "dronefreak--bdd100k-yolo26m" / "best.pt"),
+            "rtdetr-l.pt",
+        ]
+        cmd_a = [
+            sys.executable, "-u", str(suite_dir / "colab_fast_verify_60k.py"),
+            "--images-dir", str(images_dir),
+            "--rois", str(rois_json),
+            "--friend-parquet", str(friend_pq),
+            "--out-dir", str(ver_local),
+            "--ckpt-dir", str(ver_local / "checkpoints_v35"),
+            "--drive-ckpt-dir", str(ver_vol / "checkpoints_v35"),
+            "--models", *model_list,
+            "--tiles", "3", "--imgsz", "512", "--conf", "0.15", "--batch", "0", "--night-lags-view", "--no-trt",
+        ]
+        if cam_ids:
+            cmd_a.extend(["--cam-ids", cam_ids])
+        subprocess.run(cmd_a, check=True)
 
-    # 2) Track B: Fast-Path Distillation + 2-Tile Student Inference
+        # Calibrate Teacher + Export Active Boxes Cache (Lean V3.5+ ProbEn)
+        cmd_cal_t = [
+            sys.executable, "-u", str(suite_dir / "postprocess_v3_proben_sahi.py"),
+            "--teacher-raw", str(ver_local / "raw_verifier_boxes_60029.parquet"),
+            "--rois", str(rois_json),
+            "--friend-parquet", str(friend_pq),
+            "--manifest", str(manifest_pq),
+            "--images-dir", str(images_dir),
+            "--bg-dir", str(bg_dir),
+            "--out-root", str(local_out),
+            "--save-active-boxes", str(active_pq),
+            "--skip-sqlite",
+        ]
+        if cam_ids:
+            cmd_cal_t.extend(["--cam-ids", cam_ids])
+        subprocess.run(cmd_cal_t, check=True)
+        _sync_dir(ver_local, ver_vol, ["*.parquet", "*.csv"])
+        _sync_dir(local_out, vol_out, ["vehicle_counts_v3.parquet"])
+        done_a_marker.write_text("ok", encoding="utf-8")
+        vol.commit()
+
+    # 2) Track B: Fast-Path Uncertainty-Aware Distillation -> Single-Pass 640px Student
     tb_local = local_out / "track_b_distill_student"
     tb_vol = vol_out / "track_b_distill_student"
     local_stu = data_dir / "models" / "yolo26m.pt"
@@ -190,13 +203,14 @@ def run_bkk_pulse_v34(dry_run: bool = False, skip_vlm: bool = False, force_rerun
         "--manifest", str(manifest_pq),
         "--bg-dir", str(bg_dir),
         "--work-dir", str(tb_local),
-        "--drive-ckpt-dir", str(tb_vol / "checkpoints_v34"),
+        "--drive-ckpt-dir", str(tb_vol / "checkpoints_v35"),
         "--base-model", str(local_stu) if local_stu.exists() else "yolo26m.pt",
         "--epochs", eff_epochs,
         "--frames-per-cam", eff_fpc,
-        "--imgsz", "512",
+        "--imgsz", "640",
+        "--conf-teacher", "0.40",
         "--train-batch", "0",
-        "--infer-tiles", "2",
+        "--infer-tiles", "1",
         "--skip-contract",
         "--no-trt",
     ]

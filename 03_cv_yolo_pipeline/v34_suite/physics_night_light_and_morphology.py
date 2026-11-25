@@ -349,6 +349,23 @@ def fit_camera_perspective_law(
         return default_law
 
     def _robust_line(y: np.ndarray, val: np.ndarray, lo_slope: float, hi_slope: float) -> tuple[float, float]:
+        # Median-per-bin (8 quantile bins of y2) prevents large foreground pickups/vans from biasing perspective law
+        if len(y) >= 24:
+            edges = np.quantile(y, np.linspace(0.0, 1.0, 9))
+            bx_list: list[float] = []
+            bv_list: list[float] = []
+            for bi in range(8):
+                lo_e, hi_e = edges[bi], edges[bi + 1]
+                bm = (y >= lo_e) & (y <= hi_e if bi == 7 else y < hi_e)
+                if int(bm.sum()) >= 3:
+                    bx_list.append(float(np.median(y[bm])))
+                    bv_list.append(float(np.median(val[bm])))
+            if len(bx_list) >= 3 and (max(bx_list) - min(bx_list)) >= 15.0:
+                y_fit = np.asarray(bx_list, dtype=np.float64)
+                v_fit = np.asarray(bv_list, dtype=np.float64)
+                m, b = np.polyfit(y_fit, v_fit, 1)
+                return float(np.clip(m, lo_slope, hi_slope)), float(np.clip(b, -8.0, 24.0))
+
         m, b = np.polyfit(y, val, 1)
         resid = np.abs(val - (m * y + b))
         keep = resid <= np.percentile(resid, 75)

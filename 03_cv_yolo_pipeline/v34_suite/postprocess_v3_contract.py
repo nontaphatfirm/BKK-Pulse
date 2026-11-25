@@ -163,6 +163,42 @@ def _is_coco_like_model(model_name: str) -> bool:
     return any(h in low for h in COCO_AND_RTDETR_HINTS)
 
 
+def build_auto_osd_mask(
+    bg_day: np.ndarray | None,
+    bg_night: np.ndarray | None,
+    img_w: int,
+    img_h: int,
+) -> np.ndarray:
+    """Detect persistent horizontal OSD timestamp/camera-ID glyphs once per camera (zero runtime cost)."""
+    mask = np.zeros((img_h, img_w), dtype=bool)
+    plates: list[np.ndarray] = []
+    for bg in (bg_day, bg_night):
+        if bg is None:
+            continue
+        g = cv2.cvtColor(bg, cv2.COLOR_BGR2GRAY) if bg.ndim == 3 else bg
+        if g.shape[:2] != (img_h, img_w):
+            g = cv2.resize(g, (img_w, img_h), interpolation=cv2.INTER_LINEAR)
+        plates.append(g.astype(np.float32))
+    if not plates:
+        return mask
+
+    band = np.zeros((img_h, img_w), dtype=bool)
+    band[: int(0.12 * img_h), :] = True
+    band[int(0.84 * img_h) :, :] = True
+
+    glyph_all = np.ones((img_h, img_w), dtype=bool)
+    for g in plates:
+        gx = np.abs(cv2.Sobel(g, cv2.CV_32F, 1, 0, ksize=3))
+        is_txt = (g >= 180.0) & (gx >= 30.0)
+        glyph_all &= is_txt
+    raw_u8 = (glyph_all & band).astype(np.uint8)
+    if int(raw_u8.sum()) == 0:
+        return mask
+    # Dilate slightly horizontally to cover full text glyph strokes without touching active road lanes
+    dil = cv2.dilate(raw_u8, np.ones((3, 5), np.uint8), iterations=1)
+    return dil > 0
+
+
 def compute_twilight_smooth_fg(
     gray_img: np.ndarray,
     bg_day: np.ndarray | None,
@@ -170,6 +206,7 @@ def compute_twilight_smooth_fg(
     roi_mask: np.ndarray,
     brightness_mean: float | None = None,
     glare_ratio: float | None = None,
+    osd_mask: np.ndarray | None = None,
 ) -> float:
     """Compute regime-matched, offset-normalized foreground ratio free of the 18:00 Cliff."""
     if bg_day is None and bg_night is None:
@@ -181,13 +218,19 @@ def compute_twilight_smooth_fg(
     if bg_night is not None and bg_night.shape[:2] != (h, w):
         bg_night = cv2.resize(bg_night, (w, h), interpolation=cv2.INTER_LINEAR)
 
-    roi_vals = gray_img[roi_mask].astype(np.float32)
+    eff_mask = roi_mask
+    if osd_mask is not None and osd_mask.shape[:2] == (h, w):
+        cand_mask = roi_mask & (~osd_mask)
+        if cand_mask.any():
+            eff_mask = cand_mask
+
+    roi_vals = gray_img[eff_mask].astype(np.float32)
     if roi_vals.size == 0:
         return 0.0
     eff_roi_area = max(float(roi_mask.sum()), 0.15 * float(w * h))
 
     def _aligned_diff(bg_arr: np.ndarray) -> tuple[np.ndarray, float]:
-        delta = roi_vals - bg_arr[roi_mask].astype(np.float32)
+        delta = roi_vals - bg_arr[eff_mask].astype(np.float32)
         centered = delta - float(np.median(delta))
         mad = float(np.median(np.abs(centered)))
         return centered, mad

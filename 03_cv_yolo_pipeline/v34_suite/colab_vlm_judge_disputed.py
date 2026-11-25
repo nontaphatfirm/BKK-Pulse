@@ -126,19 +126,8 @@ def parse_args() -> argparse.Namespace:
 def pick_vlm_model(requested: str) -> str:
     if requested != "AUTO":
         return requested
-    try:
-        import torch
-
-        if torch.cuda.is_available():
-            vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024**3)
-            if vram_gb >= 35.0:
-                return "Qwen/Qwen2.5-VL-7B-Instruct"
-            if vram_gb >= 20.0:
-                return "Qwen/Qwen2.5-VL-7B-Instruct-AWQ"
-            return "Qwen/Qwen2.5-VL-3B-Instruct"
-    except Exception:
-        pass
-    return "Qwen/Qwen2.5-VL-7B-Instruct-AWQ"
+    # Qwen3-VL-4B-Instruct (~8GB BF16) beats Qwen2.5-VL-7B on vision benchmarks at half the VRAM & 2x speed
+    return "Qwen/Qwen3-VL-4B-Instruct"
 
 
 def index_images(images_dir: Path) -> dict[str, str]:
@@ -319,15 +308,18 @@ def main() -> None:
             import torch
 
             backend = "transformers"
-            print(f"[WARN] vLLM unavailable/failed ({exc}); falling back to HuggingFace transformers Qwen2.5-VL.", flush=True)
+            print(f"[WARN] vLLM unavailable/failed ({exc}); falling back to HuggingFace transformers VLM.", flush=True)
             try:
-                from transformers import Qwen2_5_VLForConditionalGeneration
+                from transformers import AutoModelForImageTextToText as _VLMCls
             except ImportError:
-                from transformers import AutoModelForVision2Seq as Qwen2_5_VLForConditionalGeneration
+                try:
+                    from transformers import Qwen2_5_VLForConditionalGeneration as _VLMCls
+                except ImportError:
+                    from transformers import AutoModelForVision2Seq as _VLMCls
 
             if model_id.endswith("-AWQ"):
                 if torch.cuda.is_available() and (torch.cuda.get_device_properties(0).total_memory / (1024**3)) >= 18.0:
-                    model_id = "Qwen/Qwen2.5-VL-7B-Instruct"
+                    model_id = "Qwen/Qwen3-VL-4B-Instruct"
                 else:
                     model_id = "Qwen/Qwen2.5-VL-3B-Instruct"
 
@@ -336,19 +328,31 @@ def main() -> None:
                 if (torch.cuda.is_available() and torch.cuda.is_bf16_supported())
                 else (torch.float16 if torch.cuda.is_available() else torch.float32)
             )
-            processor = AutoProcessor.from_pretrained(
-                model_id,
-                min_pixels=256 * 28 * 28,
-                max_pixels=768 * 28 * 28,
-            )
-            if hasattr(processor, "tokenizer"):
-                processor.tokenizer.padding_side = "left"
-            tf_model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
-                model_id,
-                torch_dtype=dtype,
-                device_map="auto",
-            )
-            tf_model.eval()
+            size_cfg = {"shortest_edge": 256 * 28 * 28, "longest_edge": 768 * 28 * 28}
+
+            def _load_tf_vlm(mid: str):
+                try:
+                    proc = AutoProcessor.from_pretrained(mid, size=size_cfg)
+                except TypeError:
+                    proc = AutoProcessor.from_pretrained(mid, min_pixels=256 * 28 * 28, max_pixels=768 * 28 * 28)
+                if hasattr(proc, "tokenizer"):
+                    proc.tokenizer.padding_side = "left"
+                try:
+                    mdl = _VLMCls.from_pretrained(mid, dtype=dtype, device_map="auto")
+                except TypeError:
+                    mdl = _VLMCls.from_pretrained(mid, torch_dtype=dtype, device_map="auto")
+                mdl.eval()
+                return proc, mdl
+
+            try:
+                processor, tf_model = _load_tf_vlm(model_id)
+            except Exception as exc_q3:
+                if model_id != "Qwen/Qwen2.5-VL-7B-Instruct":
+                    print(f"[WARN] Could not load {model_id} ({exc_q3}); falling back to Qwen/Qwen2.5-VL-7B-Instruct.", flush=True)
+                    model_id = "Qwen/Qwen2.5-VL-7B-Instruct"
+                    processor, tf_model = _load_tf_vlm(model_id)
+                else:
+                    raise
             print(f"[VLM] Loaded transformers fallback: {model_id} (dtype={dtype})", flush=True)
 
         t0 = time.perf_counter()

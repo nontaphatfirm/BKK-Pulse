@@ -290,6 +290,28 @@ def _letterbox_rgb_chw(bgr: np.ndarray, imgsz: int) -> tuple[np.ndarray, float, 
     return rgb_chw, r, float(left), float(top)
 
 
+_FP16_KW_CACHE: dict[bool, dict[str, Any]] = {}
+
+
+def _fp16_predict_kwargs(use_cuda: bool) -> dict[str, Any]:
+    """Use Ultralytics 8.4+ `quantize=16` when available to avoid deprecated `half=` warnings."""
+    if use_cuda in _FP16_KW_CACHE:
+        return _FP16_KW_CACHE[use_cuda]
+    if not use_cuda:
+        _FP16_KW_CACHE[False] = {}
+        return {}
+    try:
+        from ultralytics.cfg import DEFAULT_CFG_DICT
+
+        if "quantize" in DEFAULT_CFG_DICT:
+            _FP16_KW_CACHE[True] = {"quantize": 16}
+            return _FP16_KW_CACHE[True]
+    except Exception:
+        pass
+    _FP16_KW_CACHE[True] = {"half": True}
+    return _FP16_KW_CACHE[True]
+
+
 def decode_frame_tiles(args: tuple[dict[str, Any], int, np.ndarray | None, bool, bool, int, bool, bool]):
     rec, n_tiles, roi_mask, use_adaptive, use_night_lags, imgsz, pre_lb, keep_raw = args
     bgr = cv2.imread(rec["path"], cv2.IMREAD_COLOR)
@@ -298,11 +320,16 @@ def decode_frame_tiles(args: tuple[dict[str, Any], int, np.ndarray | None, bool,
     h, w = bgr.shape[:2]
     raw_tiles = [("full", 0, 0, w, h, bgr)]
     if n_tiles >= 2:
-        x0, y0, x1, y1 = int(0.08 * w), int(0.02 * h), int(0.92 * w), int(0.65 * h)
-        if x1 > x0 + 16 and y1 > y0 + 16:
-            raw_tiles.append(("far_mid", x0, y0, x1, y1, bgr[y0:y1, x0:x1]))
+        # Camera-invariant upper_half perspective tile (captures horizon vehicles without hardcoded camera margins)
+        y1 = max(16, int(0.55 * h))
+        if w > 16 and y1 > 16:
+            raw_tiles.append(("far_mid", 0, 0, w, y1, bgr[0:y1, 0:w]))
     mean_luma = float(bgr.mean())
-    is_dark = mean_luma < 88.0
+    gray_luma = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    glare_ratio = float((gray_luma > 235).mean())
+    ts_rec = rec.get("timestamp")
+    hr = int(ts_rec.hour) if ts_rec is not None and hasattr(ts_rec, "hour") else 12
+    is_dark = (hr >= 18) or (mean_luma < 90.0) or (glare_ratio > 0.04)
     if use_night_lags and is_dark and n_tiles >= 2:
         raw_tiles.append(("night_lags", 0, 0, w, h, make_night_lags_view(bgr)))
     elif (n_tiles >= 3 or use_adaptive) and roi_mask is not None:
@@ -504,15 +531,16 @@ def run_camera_inference(
 
                         gpu_tensor = _t.from_numpy(batch_u8).float().div_(255.0)
 
+                    fp16_kw = _fp16_predict_kwargs(use_cuda)
                     for model_tag, model_obj, id_to_name, is_trt, _, _ in shared_yolo_models:
                         preds = model_obj.predict(
                             source=gpu_tensor,
                             batch=valid_len,
                             imgsz=imgsz,
                             conf=conf_thresh,
-                            half=use_cuda,
                             device=(0 if use_cuda else "cpu"),
                             verbose=False,
+                            **fp16_kw,
                         )
                         chunk_rows.extend(
                             _extract_chunk_rows(preds, valid_len, start, tile_meta, cam_id, model_tag, id_to_name, label_map, from_letterbox=True)
@@ -552,15 +580,16 @@ def run_camera_inference(
                 valid_len = len(chunk)
                 if is_trt and valid_len < m_batch:
                     chunk = chunk + [chunk[-1]] * (m_batch - valid_len)
+                fp16_kw = _fp16_predict_kwargs(use_cuda)
                 try:
                     preds = model_obj.predict(
                         source=chunk,
                         batch=len(chunk),
                         imgsz=imgsz,
                         conf=conf_thresh,
-                        half=use_cuda,
                         device=(0 if use_cuda else "cpu"),
                         verbose=False,
+                        **fp16_kw,
                     )
                     raw_rows.extend(
                         _extract_chunk_rows(preds, valid_len, start, tile_meta, cam_id, model_tag, id_to_name, label_map, from_letterbox=False)
@@ -934,20 +963,24 @@ def main() -> None:
             label_map["pickup"] = "truck"
             label_map["lcv"] = "truck"
 
-        engine_dir = args.engine_dir or (args.out_dir / "trt_engines")
-        loaded_models: list[tuple[str, Any, dict[int, str], bool, int, bool]] = []
-        for m in args.models:
-            m_b = rtdetr_batch if "rtdetr" in Path(m).stem.lower() else yolo_batch
-            stem, m_obj, names, is_trt, is_rtdetr = load_or_export_detector(m, use_cuda, not args.no_trt, args.imgsz, m_b, engine_dir)
-            loaded_models.append((stem, m_obj, names, is_trt, m_b, is_rtdetr))
-
-        shared_state: dict[str, Any] = {"enabled": shared_enabled, "runtime_batch": {}}
-        t_start = time.perf_counter()
         pending_cams = [
             (idx, cid)
             for idx, cid in enumerate(cam_ids, 1)
             if not ((ckpt_dir / f"cam_{cid}_raw.parquet").exists() and (ckpt_dir / f"cam_{cid}_raw.parquet").stat().st_size > 0)
         ]
+
+        engine_dir = args.engine_dir or (args.out_dir / "trt_engines")
+        loaded_models: list[tuple[str, Any, dict[int, str], bool, int, bool]] = []
+        if pending_cams:
+            for m in args.models:
+                m_b = rtdetr_batch if "rtdetr" in Path(m).stem.lower() else yolo_batch
+                stem, m_obj, names, is_trt, is_rtdetr = load_or_export_detector(m, use_cuda, not args.no_trt, args.imgsz, m_b, engine_dir)
+                loaded_models.append((stem, m_obj, names, is_trt, m_b, is_rtdetr))
+        else:
+            print("[RESUME] All target cameras already checkpointed; skipping GPU model load.", flush=True)
+
+        shared_state: dict[str, Any] = {"enabled": shared_enabled, "runtime_batch": {}}
+        t_start = time.perf_counter()
 
         def _submit_prefetch(p_pool: ThreadPoolExecutor, d_pool: ThreadPoolExecutor, c_id: int):
             r_inf = rois.get(c_id, {})

@@ -52,6 +52,7 @@ from postprocess_v3_contract import (
     CANONICAL_CLASSES,
     CONTRACT_COLS,
     box_in_roi,
+    build_auto_osd_mask,
     build_roi_mask,
     compute_twilight_smooth_fg,
     load_rois,
@@ -237,7 +238,7 @@ def calibrate_boxes_vectorized(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str
 
 
 @njit(cache=True, fastmath=True)
-def _patch_appearance_jit(p1_u8: np.ndarray, p2_u8: np.ndarray) -> tuple[float, float, float]:
+def _patch_appearance_jit(p1_u8: np.ndarray, p2_u8: np.ndarray) -> tuple[float, float, float, float]:
     h, w, _ = p1_u8.shape
     n = h * w
     g1 = np.empty(n, dtype=np.float32)
@@ -278,6 +279,27 @@ def _patch_appearance_jit(p1_u8: np.ndarray, p2_u8: np.ndarray) -> tuple[float, 
         d1 += z1 * z1
         d2 += z2 * z2
     zncc = num / (math.sqrt(d1 * d2) + 1e-6)
+
+    # Lighting-invariant Sobel-like gradient magnitude NCC (handles cloud shadows & JPEG drift)
+    e_num = 0.0
+    e_d1 = 0.0
+    e_d2 = 0.0
+    if h >= 3 and w >= 3:
+        for y in range(1, h - 1):
+            row = y * w
+            for x in range(1, w - 1):
+                idx = row + x
+                gx1 = g1[idx + 1] - g1[idx - 1]
+                gy1 = g1[idx + w] - g1[idx - w]
+                gx2 = g2[idx + 1] - g2[idx - 1]
+                gy2 = g2[idx + w] - g2[idx - w]
+                em1 = math.sqrt(gx1 * gx1 + gy1 * gy1)
+                em2 = math.sqrt(gx2 * gx2 + gy2 * gy2)
+                e_num += em1 * em2
+                e_d1 += em1 * em1
+                e_d2 += em2 * em2
+    edge_ncc = e_num / (math.sqrt(e_d1 * e_d2) + 1e-6)
+
     med_g = float(np.median(diff))
     med_c1 = float(np.median(drg))
     med_c2 = float(np.median(dbg))
@@ -287,15 +309,15 @@ def _patch_appearance_jit(p1_u8: np.ndarray, p2_u8: np.ndarray) -> tuple[float, 
         dbg[i] = abs(dbg[i] - med_c2)
     mad_gray = float(np.median(diff))
     mad_c = 0.5 * (float(np.median(drg)) + float(np.median(dbg)))
-    return zncc, mad_gray, mad_c
+    return zncc, mad_gray, mad_c, edge_ncc
 
 
 def _patch_appearance_metrics(
     img1: np.ndarray,
     img2: np.ndarray,
     box: tuple[float, float, float, float],
-) -> tuple[float, float, float]:
-    """Compute ZNCC, aligned grayscale MAD, and YOLA chromaticity MAD between two frame crops."""
+) -> tuple[float, float, float, float]:
+    """Compute ZNCC, aligned grayscale MAD, YOLA chromaticity MAD, and gradient Edge-NCC."""
     h, w = img1.shape[:2]
     if img2.shape[:2] != (h, w):
         img2 = cv2.resize(img2, (w, h), interpolation=cv2.INTER_LINEAR)
@@ -304,8 +326,65 @@ def _patch_appearance_metrics(
     x2 = min(w, int(round(box[2])))
     y2 = min(h, int(round(box[3])))
     if x2 - x1 < 8 or y2 - y1 < 8:
-        return 0.0, 99.0, 99.0
+        return 0.0, 99.0, 99.0, 0.0
     return _patch_appearance_jit(img1[y1:y2, x1:x2], img2[y1:y2, x1:x2])
+
+
+def _prune_strict_containment(
+    dets: list[tuple[int, tuple[float, float, float, float], float]],
+) -> tuple[list[tuple[int, tuple[float, float, float, float], float]], int]:
+    """Unified Lean V3.5+ Stage 3A pruning: Same-Object (IoU>=0.45) or Strict Interior Containment.
+
+    Handles both:
+      1. 4W vs 2W cross-group interior FPs (preserves foreground & side-by-side lane-splitting motorcycles)
+      2. Heavy-vehicle sub-parts (e.g., car box drawn on a truck cab)
+    """
+    if len(dets) <= 1:
+        return dets, 0
+
+    keep = [True] * len(dets)
+    areas = [max(1.0, (b[2] - b[0]) * (b[3] - b[1])) for _, b, _ in dets]
+    removed = 0
+
+    # 1) Heavy-vehicle sub-part pruning: suppress smaller car boxes strictly inside bus/truck
+    for i, (ci, bi, pi) in enumerate(dets):
+        if ci not in (2, 3):
+            continue
+        for j, (cj, bj, pj) in enumerate(dets):
+            if i == j or not keep[j] or cj != 0:
+                continue
+            if areas[j] >= 0.65 * areas[i]:
+                continue
+            iou_v = _iou_tuple(bj, bi)
+            ios_v = _ios_tuple(bj, bi)
+            if (iou_v >= 0.45 and pi >= pj * 0.75) or (ios_v >= 0.70 and bj[3] <= bi[3] + 3.0):
+                keep[j] = False
+                removed += 1
+
+    # 2) Cross-group 4W vs 2W pruning: only Same-Object or Strict Interior Containment (no edge protrusion)
+    for i, (ci, bi, pi) in enumerate(dets):
+        if not keep[i] or ci not in (0, 2, 3):
+            continue
+        for j, (cj, bj, pj) in enumerate(dets):
+            if i == j or not keep[j] or cj != 1:
+                continue
+            iou_v = _iou_tuple(bj, bi)
+            if iou_v >= 0.45 and pi >= pj:
+                keep[j] = False
+                removed += 1
+                continue
+            if areas[j] < 0.70 * areas[i]:
+                ios_v = _ios_tuple(bj, bi)
+                if (
+                    ios_v >= 0.80
+                    and bj[3] <= bi[3] + 2.0
+                    and bj[0] >= bi[0] - 2.0
+                    and bj[2] <= bi[2] + 2.0
+                ):
+                    keep[j] = False
+                    removed += 1
+
+    return [d for d, k in zip(dets, keep) if k], removed
 
 
 def _index_images_by_cam(images_dir_str: str) -> dict[int, dict[str, str]]:
@@ -442,6 +521,7 @@ def fuse_and_filter_camera(
         kept_2w: list[list[tuple[tuple[float, float, float, float], int, float, float, int]]] = [[] for _ in range(n_models)]
         kept_4w: list[list[tuple[tuple[float, float, float, float], int, float, float, int]]] = [[] for _ in range(n_models)]
 
+        # Stage 2A: Intra-Model Cross-View Dedup (1 expert = max 1 vote per vehicle for ProbEn independence)
         for k in idxs:
             mid = int(arr_mid[k])
             clid = int(arr_cid[k])
@@ -451,11 +531,22 @@ def fuse_and_filter_camera(
             bx = (float(arr_xyxy[k, 0]), float(arr_xyxy[k, 1]), float(arr_xyxy[k, 2]), float(arr_xyxy[k, 3]))
             if bx[2] <= bx[0] or bx[3] <= bx[1]:
                 continue
+            b_area_raw = (bx[2] - bx[0]) * (bx[3] - bx[1])
             if clid == 1:
-                if not any(_iou_tuple(bx, pb) >= 0.42 or _ios_tuple(bx, pb) >= 0.75 for pb, *_ in kept_2w[mid]):
+                if not any(
+                    _iou_tuple(bx, pb) >= 0.45
+                    or _ios_tuple(bx, pb) >= 0.75
+                    or (b_area_raw < 400.0 and _nwd_tuple(bx, pb, 8.0) >= 0.72)
+                    for pb, *_ in kept_2w[mid]
+                ):
                     kept_2w[mid].append((bx, clid, cp, rc, isf))
             else:
-                if not any(_iou_tuple(bx, pb) >= 0.44 or _ios_tuple(bx, pb) >= 0.72 for pb, *_ in kept_4w[mid]):
+                if not any(
+                    _iou_tuple(bx, pb) >= 0.45
+                    or _ios_tuple(bx, pb) >= 0.75
+                    or (b_area_raw < 400.0 and _nwd_tuple(bx, pb, 8.0) >= 0.72)
+                    for pb, *_ in kept_4w[mid]
+                ):
                     kept_4w[mid].append((bx, clid, cp, rc, isf))
 
         fused_dets: list[tuple[int, tuple[float, float, float, float], float]] = []
@@ -474,8 +565,8 @@ def fuse_and_filter_camera(
             for _, mid, bx, clid, cp, rc, isf in all_dets:
                 area = (bx[2] - bx[0]) * (bx[3] - bx[1])
                 is_tiny = is_2w or (area < 400.0)
-                c_nwd = 9.0 if is_2w else 12.0
-                thr = 0.42 if is_tiny else 0.44
+                c_nwd = 8.0
+                thr = 0.44 if is_tiny else 0.45
 
                 best_i = -1
                 best_sim = 0.0
@@ -485,7 +576,7 @@ def fuse_and_filter_camera(
                     ab = cl["avg"]
                     iou_v = _iou_tuple(bx, ab)
                     if is_tiny:
-                        sim = max(iou_v, 0.85 * _nwd_tuple(bx, ab, c_nwd))
+                        sim = max(iou_v, 0.82 * _nwd_tuple(bx, ab, c_nwd))
                     else:
                         ios_v = _ios_tuple(bx, ab)
                         sim = max(iou_v, 0.78 * ios_v if ios_v >= 0.78 else 0.0)
@@ -512,7 +603,27 @@ def fuse_and_filter_camera(
             dedup: list[dict[str, Any]] = []
             for cl in clusters:
                 ab = cl["avg"]
-                if not any(_iou_tuple(ab, p["avg"]) >= 0.48 or ((not is_2w) and _ios_tuple(ab, p["avg"]) >= 0.80) for p in dedup):
+                ab_area = (ab[2] - ab[0]) * (ab[3] - ab[1])
+                ab_w = max(1.0, ab[2] - ab[0])
+                ab_cx = 0.5 * (ab[0] + ab[2])
+                dup = False
+                for p in dedup:
+                    pb = p["avg"]
+                    if _iou_tuple(ab, pb) >= 0.46:
+                        dup = True
+                        break
+                    ios_v = _ios_tuple(ab, pb)
+                    if is_2w:
+                        pb_w = max(1.0, pb[2] - pb[0])
+                        pb_cx = 0.5 * (pb[0] + pb[2])
+                        if ios_v >= 0.80 and abs(ab_cx - pb_cx) <= 0.40 * min(ab_w, pb_w):
+                            dup = True
+                            break
+                    else:
+                        if ios_v >= 0.78 or (ab_area < 400.0 and _nwd_tuple(ab, pb, 7.0) >= 0.74):
+                            dup = True
+                            break
+                if not dup:
                     dedup.append(cl)
 
             for cl in dedup:
@@ -533,7 +644,7 @@ def fuse_and_filter_camera(
 
                 if n_m >= 2:
                     has_anchor = bool(fams_in_cl & {FAM_COCO, FAM_VISDRONE, FAM_UVH26})
-                    thr_p = (0.25 if is_eve else 0.29) if has_anchor else (0.36 if is_eve else 0.42)
+                    thr_p = (0.30 if is_eve else 0.34) if has_anchor else (0.40 if is_eve else 0.44)
                     if p_fused < thr_p:
                         continue
                 else:
@@ -545,11 +656,11 @@ def fuse_and_filter_camera(
                         if not (is_eve and isf == 1 and rc >= 0.65 and not is_2w):
                             continue
                     elif solo_fam == FAM_VISDRONE:
-                        if (not is_2w) or (ab[3] - ab[1]) < 8.0 or rc < (0.44 if is_eve else 0.50):
+                        if (not is_2w) or (ab[3] - ab[1]) < 8.0 or rc < (0.48 if is_eve else 0.56):
                             continue
                     elif solo_fam == FAM_UVH26:
                         if is_2w:
-                            if (ab[3] - ab[1]) < 8.0 or rc < (0.44 if is_eve else 0.50):
+                            if (ab[3] - ab[1]) < 8.0 or rc < (0.48 if is_eve else 0.56):
                                 continue
                         elif not (isf == 1 and clid == 0 and rc >= (0.60 if is_eve else 0.65)):
                             continue
@@ -578,28 +689,42 @@ def fuse_and_filter_camera(
                             best_clid = 1
                             cam_stats["car_to_moto"] += 1
                 elif best_clid in (2, 3):
+                    # Stage 3B: Per-camera self-calibrated sanity floor (removed fixed 0.014*W*H floor)
                     has_heavy_anchor = any(
                         (
                             (model_fam_map.get(mid, FAM_COCO) == FAM_COCO and v[1] == best_clid and v[3] >= 0.38)
-                            or (model_fam_map.get(mid, FAM_COCO) == FAM_UVH26 and v[4] == 1 and v[1] == best_clid and v[3] >= 0.50)
+                            or (model_fam_map.get(mid, FAM_COCO) == FAM_UVH26 and v[4] == 1 and v[1] == best_clid and v[3] >= 0.45)
+                            or (model_fam_map.get(mid, FAM_COCO) == FAM_BDD100K and v[1] == best_clid and v[3] >= 0.40)
                         )
                         for mid, v in mods.items()
                     )
                     same_cnt = sum(1 for v in mods.values() if v[1] == best_clid)
-                    multi_same = (same_cnt >= 2) and (b_area >= 1.85 * e_area)
-                    min_heavy_area = max(1.65 * e_area, 0.014 * fw * fh)
+                    multi_same = (same_cnt >= 2) and (b_area >= 1.35 * e_area)
+                    min_heavy_area = max(80.0, 1.15 * e_area)
                     if not (has_heavy_anchor or multi_same) or b_area < min_heavy_area:
                         best_clid = 0
                         cam_stats["truck_to_car"] += 1
 
                 fused_dets.append((best_clid, ab, round(p_fused, 3)))
 
+        # Stage 3A: Unified Strict Containment Pruning (4W vs 2W + Heavy-vehicle sub-parts)
+        fused_dets, n_pruned = _prune_strict_containment(fused_dets)
+        if n_pruned:
+            cam_stats["containment_pruned"] = cam_stats.get("containment_pruned", 0) + n_pruned
         per_frame_boxes.append(fused_dets)
 
+    # Zero-cost per-camera OSD mask from BG plate (if available)
+    bg_day_bgr = cv2.imread(bg_day_str, cv2.IMREAD_COLOR) if (bg_day_str and os.path.isfile(bg_day_str)) else None
+    bg_night_path = bg_day_str.replace("_bg.jpg", "_bg_night.jpg") if bg_day_str else ""
+    bg_night_bgr = cv2.imread(bg_night_path, cv2.IMREAD_COLOR) if (bg_night_path and os.path.isfile(bg_night_path)) else None
+    osd_mask = build_auto_osd_mask(bg_day_bgr, bg_night_bgr, fw_0, fh_0)
+    has_osd = bool(osd_mask.any())
+
+    # Stage 4: Two-Timescale Static Filter (Macro >= 25% + Micro with Camera-Relative P85 Jam Guard)
     day_idxs = [i for i, hr in enumerate(hours_arr) if 6 <= hr <= 17]
     traps: list[tuple[float, float, float, float]] = []
     if len(day_idxs) >= 12:
-        min_hits = max(6, int(round(0.35 * len(day_idxs))))
+        min_hits = max(6, int(round(0.25 * len(day_idxs))))
         clusters_t: list[dict[str, Any]] = []
         for fi in day_idxs:
             for _, bx, _ in per_frame_boxes[fi]:
@@ -614,18 +739,27 @@ def fuse_and_filter_camera(
         traps = [cl["proto"] for cl in clusters_t if len(cl["frames"]) >= min_hits]
 
     n_frames = len(ts_list)
+    frame_counts = np.array([len(b) for b in per_frame_boxes], dtype=np.float32) if n_frames else np.zeros(1, dtype=np.float32)
+    p85_jam_thr = max(10.0, float(np.percentile(frame_counts, 85)))
     det_labels: list[list[str]] = []
     cand_pairs: list[tuple[int, int, tuple[float, float, float, float], bool, list[int], list[int]]] = []
     needed_frame_idxs: set[int] = set()
 
     for fi in range(n_frames):
         dets_f = per_frame_boxes[fi]
+        is_jam = len(dets_f) > p85_jam_thr
         lbls = ["active"] * len(dets_f)
         for di, (clid, bx, _) in enumerate(dets_f):
+            if has_osd:
+                ox1, oy1 = max(0, int(round(bx[0]))), max(0, int(round(bx[1])))
+                ox2, oy2 = min(fw_0, int(round(bx[2]))), min(fh_0, int(round(bx[3])))
+                if ox2 > ox1 and oy2 > oy1 and float(osd_mask[oy1:oy2, ox1:ox2].mean()) >= 0.60:
+                    lbls[di] = "static_trap"
+                    continue
             if traps and any(_iou_tuple(bx, tb) >= 0.65 for tb in traps):
                 lbls[di] = "static_trap"
                 continue
-            if clid == 1:
+            if clid == 1 or is_jam:
                 continue
             is_curb = _is_curbside(bx)
             prev_matches: list[int] = []
@@ -656,7 +790,6 @@ def fuse_and_filter_camera(
     has_dir = bool(images_dir_str and os.path.isdir(images_dir_str))
     has_zip = bool(images_zip_str and os.path.isfile(images_zip_str))
     if cand_pairs and (has_dir or has_zip):
-        bg_day_bgr = cv2.imread(bg_day_str, cv2.IMREAD_COLOR) if (bg_day_str and os.path.isfile(bg_day_str)) else None
         img_cache: dict[int, np.ndarray] = {}
         zf_obj = ZipFile(images_zip_str, "r") if (has_zip and not has_dir) else None
         try:
@@ -673,8 +806,8 @@ def fuse_and_filter_camera(
             if img_cur is None:
                 continue
             if 6 <= hours_arr[fi] <= 17 and bg_day_bgr is not None:
-                z_bg, m_bg, _ = _patch_appearance_metrics(img_cur, bg_day_bgr, bx)
-                if m_bg < 9.0 and z_bg >= 0.90:
+                z_bg, m_bg, _, e_bg = _patch_appearance_metrics(img_cur, bg_day_bgr, bx)
+                if (m_bg < 9.0 and z_bg >= 0.90) or (m_bg < 10.0 and e_bg >= 0.80):
                     det_labels[fi][di] = "static_trap"
                     continue
 
@@ -688,8 +821,8 @@ def fuse_and_filter_camera(
                         0.5 * (bx[2] + per_frame_boxes[fi - 1][pi][1][2]),
                         0.5 * (bx[3] + per_frame_boxes[fi - 1][pi][1][3]),
                     )
-                    zncc, mg, mc = _patch_appearance_metrics(img_prev, img_cur, avg_b)
-                    if zncc >= 0.87 and mg <= 6.8 and mc <= 4.8:
+                    zncc, mg, mc, encc = _patch_appearance_metrics(img_prev, img_cur, avg_b)
+                    if (zncc >= 0.76 and mg <= 8.5 and mc <= 6.0) or (encc >= 0.70 and mg <= 10.0):
                         same_prev = True
                         break
 
@@ -703,8 +836,8 @@ def fuse_and_filter_camera(
                         0.5 * (bx[2] + per_frame_boxes[fi + 1][ni][1][2]),
                         0.5 * (bx[3] + per_frame_boxes[fi + 1][ni][1][3]),
                     )
-                    zncc, mg, mc = _patch_appearance_metrics(img_next, img_cur, avg_b)
-                    if zncc >= 0.87 and mg <= 6.8 and mc <= 4.8:
+                    zncc, mg, mc, encc = _patch_appearance_metrics(img_next, img_cur, avg_b)
+                    if (zncc >= 0.76 and mg <= 8.5 and mc <= 6.0) or (encc >= 0.70 and mg <= 10.0):
                         same_next = True
                         break
 
@@ -926,6 +1059,7 @@ def _compute_fg_fallback(
             else None
         )
         local_roi_cache: dict[tuple[int, int], np.ndarray] = {}
+        local_osd_cache: dict[tuple[int, int], np.ndarray] = {}
         res_map: dict[int, float] = {}
         c_fmap = fname_map_by_cam.get(cid_i) if fname_map_by_cam else None
         try:
@@ -940,6 +1074,7 @@ def _compute_fg_fallback(
                 rk = (fw, fh)
                 if rk not in local_roi_cache:
                     local_roi_cache[rk] = build_roi_mask(rois.get(cid_i), fw, fh)
+                    local_osd_cache[rk] = build_auto_osd_mask(b_day, b_ngt, fw, fh)
                 bm = getattr(r, bright_col) if bright_col else None
                 gr = getattr(r, glare_col) if glare_col else None
                 res_map[ts_int] = compute_twilight_smooth_fg(
@@ -949,6 +1084,7 @@ def _compute_fg_fallback(
                     local_roi_cache[rk],
                     brightness_mean=(None if bm is None or pd.isna(bm) else float(bm)),
                     glare_ratio=(None if gr is None or pd.isna(gr) else float(gr)),
+                    osd_mask=local_osd_cache[rk],
                 )
         finally:
             if zf_obj is not None:
@@ -1141,7 +1277,7 @@ def run_all(args: argparse.Namespace) -> None:
     all_parked: list[dict[str, Any]] = []
     all_box_rows: list[tuple[str, str, int, int]] = []
     all_active_rows: list[tuple[int, int, int, int, int, float, float, float, float, float]] = []
-    agg_stats = {"truck_to_car": 0, "car_to_moto": 0, "static_removed": 0, "curbside_parked": 0}
+    agg_stats = {"truck_to_car": 0, "car_to_moto": 0, "containment_pruned": 0, "static_removed": 0, "curbside_parked": 0}
 
     if safe_workers <= 1 or len(tasks) <= 1:
         for task in tasks:
@@ -1376,7 +1512,7 @@ def run_all(args: argparse.Namespace) -> None:
     old_18 = float(s_old_18.mean()) if not s_old_18.empty else 0.0
     v3_18 = float(s_v3_18.mean()) if not s_v3_18.empty else 0.0
     summary = {
-        "pipeline_version": "V3.4_5Expert_LAGS_ProbEn_SAHI_NWD_CalDETR_CurbParked",
+        "pipeline_version": "V3.5_LeanUniversal_5Expert_ProbEn_Containment_TwoTimescale",
         "rows": int(len(v3_df)),
         "nulls": int(v3_df.isna().sum().sum()),
         "max_occupancy_ratio": round(float(v3_df["road_occupancy_ratio"].max()), 4),
