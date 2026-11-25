@@ -172,8 +172,9 @@ def build_auto_osd_mask(
     """Detect persistent horizontal OSD timestamp/camera-ID glyphs once per camera (zero runtime cost).
 
     Uses local contrast against a 9x9 median blur (OR across available day/night plates) restricted
-    to the top 12% and bottom 16% OSD bands so dynamic timestamp digits remain captured even when
-    median-blended below 180 intensity.
+    to the top 12% and bottom 16% OSD bands, then retains ONLY horizontally aligned character-sized
+    text rows (>=5 glyphs within +-6 px vertical center spanning >=45 px) so crosswalks, painted road
+    arrows, guardrails, and power lines are never misclassified as OSD.
     """
     mask = np.zeros((img_h, img_w), dtype=bool)
     plates: list[np.ndarray] = []
@@ -201,8 +202,33 @@ def build_auto_osd_mask(
     raw_u8 = (glyph_any & band).astype(np.uint8)
     if int(raw_u8.sum()) == 0:
         return mask
-    # Dilate horizontally to span full text glyph strokes inside the top/bottom OSD bands
-    dil = cv2.dilate(raw_u8, np.ones((3, 5), np.uint8), iterations=1)
+
+    # Connected-component horizontal text-row filter (rejects road arrows, crosswalks, guardrails, wires)
+    num_lbl, labels, stats, centroids = cv2.connectedComponentsWithStats(raw_u8, connectivity=8)
+    cands: list[tuple[int, float, int, int]] = []  # (label_id, cy, x1, x2)
+    for lid in range(1, num_lbl):
+        x = int(stats[lid, cv2.CC_STAT_LEFT])
+        w = int(stats[lid, cv2.CC_STAT_WIDTH])
+        h = int(stats[lid, cv2.CC_STAT_HEIGHT])
+        area = int(stats[lid, cv2.CC_STAT_AREA])
+        if 3 <= area <= 220 and 5 <= h <= 24 and (w / max(h, 1)) <= 2.2:
+            cands.append((lid, float(centroids[lid, 1]), x, x + w))
+    if len(cands) < 5:
+        return mask
+
+    kept_lbls: set[int] = set()
+    for lid, cy, _, _ in cands:
+        row_members = [m for m in cands if abs(m[1] - cy) <= 6.0]
+        if len(row_members) >= 5:
+            span_x = max(m[3] for m in row_members) - min(m[2] for m in row_members)
+            if span_x >= 45:
+                for m in row_members:
+                    kept_lbls.add(m[0])
+    if not kept_lbls:
+        return mask
+
+    filtered_u8 = np.isin(labels, list(kept_lbls)).astype(np.uint8)
+    dil = cv2.dilate(filtered_u8, np.ones((3, 5), np.uint8), iterations=1)
     return (dil > 0) & band
 
 
@@ -556,6 +582,8 @@ def process_raw_boxes_to_contract(
         print(f"[PHYSICS MORPHOLOGY & NIGHT RESCUE] {dict(phys_totals)}")
 
     # Helper for twilight-normalized foreground ratio
+    osd_cache: dict[tuple[int, int, int], np.ndarray] = {}
+
     def _compute_fg_for_frame(row_tuple) -> float:
         cid_i = int(row_tuple.cam_id)
         ts_p = pd.Timestamp(row_tuple.timestamp)
@@ -572,6 +600,8 @@ def process_raw_boxes_to_contract(
         rk = (cid_i, fw, fh)
         if rk not in roi_cache:
             roi_cache[rk] = build_roi_mask(rois.get(cid_i), fw, fh)
+        if rk not in osd_cache:
+            osd_cache[rk] = build_auto_osd_mask(b_day, b_ngt, fw, fh)
         bm = bright_map.get((cid_i, ts_p))
         gr = glare_map.get((cid_i, ts_p))
         return compute_twilight_smooth_fg(
@@ -581,6 +611,7 @@ def process_raw_boxes_to_contract(
             roi_cache[rk],
             brightness_mean=(None if bm is None or pd.isna(bm) else float(bm)),
             glare_ratio=(None if gr is None or pd.isna(gr) else float(gr)),
+            osd_mask=osd_cache[rk],
         )
 
     rows_iter = list(frames_df.itertuples(index=False))

@@ -3,18 +3,18 @@
 Cost-optimal split architecture (100% `--detach` safe via Cloud Orchestrator):
   - `run_bkk_pulse_v35_orchestrator` (cpu=1, ~$0.01/hr): sequences all stages in the cloud so
     you can close your laptop immediately after `modal run --detach modal_run_v34.py`.
-  - `stage_track_a_gpu` (A100-40GB): 5 Orthogonal Experts (`--tiles 2 --night-lags-view --imgsz 512 --conf 0.15 --skip-post`),
-    with periodic `vol.commit()` every 120s so preemption never loses per-camera checkpoints.
+  - `stage_track_a_gpu` (A100-40GB): 5 Orthogonal Experts (`--tiles 2 --night-lags-view --imgsz 512 --conf 0.12 --skip-post`),
+    with periodic `vol.commit()` every 120s + Modal Retries so preemption never loses checkpoints.
   - `stage_cpu_postprocess` (cpu=16, NO GPU): ProbEn + Containment + Truck Sanity + Auto-OSD + Two-Timescale Static + Contract.
   - `stage_track_b_gpu` (A100-40GB): Fast-Path Distill (`--conf-teacher 0.30`) -> Single-Pass Rect 640px Student (`batch=256`).
-  - `stage_vlm_gpu` (A100-40GB): `Qwen3-VL-4B-Instruct` (`AUTO`, auto `tf_batch=16` on A100) + V3.5+ accuracy report.
+  - `stage_vlm_gpu` (A100-40GB): `Qwen3-VL-4B-Instruct` (`AUTO`, auto `tf_batch=16`, reads images directly from zip without 60k unzip).
 
 Usage on Windows / macOS / Linux:
   1. uv tool install modal && modal setup
   2. modal volume put --force bkk-pulse-v34-vol ./bkk_pulse_v3_colab_suite.zip /inputs/bkk_pulse_v3_colab_suite.zip
   3. Canary (2 cams 26,136, ~2-4 min):
        modal run --detach modal_run_v34.py --dry-run --force-rerun
-  4. Full 100 cameras (60,029 frames, ~45-75 min):
+  4. Full 100 cameras (60,029 frames, ~50-75 min):
        modal run --detach modal_run_v34.py
   5. Download results:
        modal volume get bkk-pulse-v34-vol /outputs ./modal_v35_full
@@ -119,11 +119,55 @@ def _sync_dir(src_dir: Path, dst_dir: Path, patterns: list[str] | None = None) -
 
 
 def _ensure_cache_dirs() -> None:
-    for d in ("/vol/cache/hf", "/vol/cache/torch", "/vol/cache/ultralytics"):
+    for d in ("/vol/cache/hf", "/vol/cache/torch", "/vol/cache/ultralytics", "/vol/cache/weights"):
         Path(d).mkdir(parents=True, exist_ok=True)
 
 
-def _prepare_workspace(dry_run: bool, need_data_zip: bool = True) -> dict[str, Path]:
+def _unpack_data_bundle(data_zip: Path, data_dir: Path, unpack_mode: str) -> None:
+    """Fast selective unzip so Canary, Joint CPU, and VLM never waste GPU seconds unpacking 60k unused images.
+
+    unpack_mode:
+      - 'none': do not unpack anything (e.g., VLM reading straight from --images-zip)
+      - 'meta_only': unpack manifest + median backgrounds only (e.g., Joint CPU passing --images-zip)
+      - 'canary': unpack only cam 26, 136 images + manifest + median backgrounds + models
+      - 'full': unpack entire bundle
+    """
+    if unpack_mode == "none":
+        return
+    marker = data_dir / f".unpacked_{unpack_mode}.ok"
+    if marker.exists() or (data_dir / ".unpacked_full.ok").exists():
+        return
+    data_dir.mkdir(parents=True, exist_ok=True)
+
+    if unpack_mode == "meta_only":
+        print(f"[UNPACK-META] Extracting manifest & median backgrounds -> {data_dir} ...", flush=True)
+        res = subprocess.run(
+            ["unzip", "-q", "-n", str(data_zip), "*image_quality_manifest.parquet", "*median_backgrounds/*", "-d", str(data_dir)],
+            check=False,
+        )
+        if res.returncode not in (0, 11):
+            subprocess.run(["unzip", "-q", "-n", str(data_zip), "-d", str(data_dir)], check=True)
+    elif unpack_mode == "canary":
+        print(f"[UNPACK-CANARY] Selective unzip (cams 26,136 + meta + models) -> {data_dir} ...", flush=True)
+        res = subprocess.run(
+            [
+                "unzip", "-q", "-n", str(data_zip),
+                "*cctv_images/26/*", "*cctv_images/136/*",
+                "*image_quality_manifest.parquet", "*median_backgrounds/*", "models/*",
+                "-d", str(data_dir),
+            ],
+            check=False,
+        )
+        if res.returncode not in (0, 11) or not (data_dir / "Dataset_Clean_V1" / "image_quality_manifest.parquet").exists():
+            print("[UNPACK-CANARY] Pattern fallback -> full unzip.", flush=True)
+            subprocess.run(["unzip", "-q", "-n", str(data_zip), "-d", str(data_dir)], check=True)
+    else:
+        print(f"[UNPACK-FULL] {data_zip} -> {data_dir} ...", flush=True)
+        subprocess.run(["unzip", "-q", "-n", str(data_zip), "-d", str(data_dir)], check=True)
+    marker.write_text("ok", encoding="utf-8")
+
+
+def _prepare_workspace(dry_run: bool, unpack_mode: str | None = None) -> dict[str, Path]:
     vol.reload()
     _ensure_cache_dirs()
 
@@ -151,15 +195,15 @@ def _prepare_workspace(dry_run: bool, need_data_zip: bool = True) -> dict[str, P
         if nested is not None:
             suite_dir = nested.parent
 
-    data_dir.mkdir(parents=True, exist_ok=True)
-    if need_data_zip and not (data_dir / ".unpacked.ok").exists():
-        print(f"[UNPACK] {data_zip} -> {data_dir} ...", flush=True)
-        subprocess.run(["unzip", "-q", "-n", str(data_zip), "-d", str(data_dir)], check=True)
-        (data_dir / ".unpacked.ok").write_text("ok", encoding="utf-8")
+    eff_mode = unpack_mode if unpack_mode is not None else ("canary" if dry_run else "full")
+    _unpack_data_bundle(data_zip, data_dir, eff_mode)
 
     images_dir = data_dir / "Dataset_Clean_V1" / "cctv_images"
-    if need_data_zip and not images_dir.is_dir():
-        images_dir = next(p for p in (data_dir / "cctv_images", data_dir) if p.is_dir() and any(p.rglob("11_*.jpg")))
+    if eff_mode in ("canary", "full") and not images_dir.is_dir():
+        images_dir = next(
+            (p for p in (data_dir / "cctv_images", data_dir) if p.is_dir() and any(p.rglob("26_*.jpg"))),
+            images_dir,
+        )
     manifest_pq = data_dir / "Dataset_Clean_V1" / "image_quality_manifest.parquet"
     bg_dir = data_dir / "data" / "median_backgrounds"
     rois_json = suite_dir / "camera_rois_fixed.json"
@@ -170,6 +214,7 @@ def _prepare_workspace(dry_run: bool, need_data_zip: bool = True) -> dict[str, P
     return {
         "suite_dir": suite_dir,
         "data_dir": data_dir,
+        "data_zip": data_zip,
         "local_out": local_out,
         "vol_out": vol_out,
         "images_dir": images_dir,
@@ -186,20 +231,23 @@ def _prepare_workspace(dry_run: bool, need_data_zip: bool = True) -> dict[str, P
     cpu=8,
     memory=32768,
     timeout=18000,
+    retries=modal.Retries(max_retries=2, initial_delay=5.0),
     volumes={"/vol": vol},
 )
 def stage_track_a_gpu(dry_run: bool = False, force_rerun: bool = False) -> str:
-    """GPU Stage 1: 5 Orthogonal Experts (tiles=2 daytime / 3 night, imgsz=512, conf=0.15, --skip-post)."""
-    ws = _prepare_workspace(dry_run=dry_run, need_data_zip=True)
-    ver_local = ws["local_out"] / "track_a_verify_60k"
-    ver_vol = ws["vol_out"] / "track_a_verify_60k"
-    ver_local.mkdir(parents=True, exist_ok=True)
-    ver_vol.mkdir(parents=True, exist_ok=True)
-
+    """GPU Stage 1: 5 Orthogonal Experts (tiles=2 daytime / 3 night, imgsz=512, conf=0.12, --skip-post)."""
+    vol.reload()
+    vol_out = Path("/vol") / ("outputs_canary" if dry_run else "outputs")
+    ver_vol = vol_out / "track_a_verify_60k"
     done_raw_marker = ver_vol / ".track_a_v35_raw_done.ok"
     if (not force_rerun) and done_raw_marker.exists() and (ver_vol / "raw_verifier_boxes_60029.parquet").exists():
-        print("[RESUME] Track A raw inference already complete on Volume; skipping GPU stage.", flush=True)
+        print("[RESUME] Track A raw inference already complete on Volume; skipping GPU stage before unzip.", flush=True)
         return "track_a_resumed"
+
+    ws = _prepare_workspace(dry_run=dry_run)
+    ver_local = ws["local_out"] / "track_a_verify_60k"
+    ver_local.mkdir(parents=True, exist_ok=True)
+    ver_vol.mkdir(parents=True, exist_ok=True)
 
     if force_rerun:
         for stale in (ver_vol / "checkpoints_v35", ver_local / "checkpoints_v35"):
@@ -213,12 +261,13 @@ def stage_track_a_gpu(dry_run: bool = False, force_rerun: bool = False) -> str:
 
     cam_ids = "26,136" if dry_run else ""
     data_dir = ws["data_dir"]
+    rtdetr_cached = "/vol/cache/weights/rtdetr-l.pt"
     model_list = [
         str(data_dir / "models" / "yolo26x.pt"),
         str(data_dir / "models" / "dronefreak--visdrone-yolo11x" / "best.pt"),
         str(data_dir / "models" / "iisc-aim--UVH-26" / "UVH-26-MV-YOLOv11-X.pt"),
         str(data_dir / "models" / "dronefreak--bdd100k-yolo26m" / "best.pt"),
-        "rtdetr-l.pt",
+        rtdetr_cached,
     ]
     cmd_a = [
         sys.executable,
@@ -243,7 +292,7 @@ def stage_track_a_gpu(dry_run: bool = False, force_rerun: bool = False) -> str:
         "--imgsz",
         "512",
         "--conf",
-        "0.15",
+        "0.12",
         "--batch",
         "0",
         "--night-lags-view",
@@ -271,9 +320,23 @@ def stage_track_a_gpu(dry_run: bool = False, force_rerun: bool = False) -> str:
 )
 def stage_cpu_postprocess(mode: str = "teacher", dry_run: bool = False, force_rerun: bool = False) -> str:
     """CPU-16 Stage (NO GPU billing): ProbEn + Containment + Truck Sanity + Auto-OSD + Static + Contract."""
-    ws = _prepare_workspace(dry_run=dry_run, need_data_zip=True)
+    vol.reload()
+    vol_out = Path("/vol") / ("outputs_canary" if dry_run else "outputs")
+    ver_vol = vol_out / "track_a_verify_60k"
+    if mode == "teacher":
+        done_t_marker = ver_vol / ".track_a_v35_done.ok"
+        if (
+            (not force_rerun)
+            and done_t_marker.exists()
+            and (ver_vol / "teacher_active_boxes_60029.parquet").exists()
+            and (vol_out / "vehicle_counts_v3.parquet").exists()
+        ):
+            print("[RESUME] Teacher ProbEn calibration already complete on Volume.", flush=True)
+            return "cpu_teacher_resumed"
+
+    # In 'joint' mode we reuse foreground_ratio via --fg-source and read micro-static patches straight from --images-zip!
+    ws = _prepare_workspace(dry_run=dry_run, unpack_mode=("meta_only" if mode == "joint" else None))
     ver_local = ws["local_out"] / "track_a_verify_60k"
-    ver_vol = ws["vol_out"] / "track_a_verify_60k"
     tb_local = ws["local_out"] / "track_b_distill_student"
     tb_vol = ws["vol_out"] / "track_b_distill_student"
     ver_local.mkdir(parents=True, exist_ok=True)
@@ -282,16 +345,6 @@ def stage_cpu_postprocess(mode: str = "teacher", dry_run: bool = False, force_re
     cam_ids = "26,136" if dry_run else ""
 
     if mode == "teacher":
-        done_t_marker = ver_vol / ".track_a_v35_done.ok"
-        if (
-            (not force_rerun)
-            and done_t_marker.exists()
-            and (ver_vol / "teacher_active_boxes_60029.parquet").exists()
-            and (ws["vol_out"] / "vehicle_counts_v3.parquet").exists()
-        ):
-            print("[RESUME] Teacher ProbEn calibration already complete on Volume.", flush=True)
-            return "cpu_teacher_resumed"
-
         _sync_dir(ver_vol, ver_local, ["raw_verifier_boxes_60029.parquet"])
         active_pq = ver_local / "teacher_active_boxes_60029.parquet"
         cmd_cal = [
@@ -323,7 +376,7 @@ def stage_cpu_postprocess(mode: str = "teacher", dry_run: bool = False, force_re
         subprocess.run(cmd_cal, check=True)
         _sync_dir(ver_local, ver_vol, ["teacher_active_boxes_60029.parquet", "full_60029_verification_diff.parquet", "*.csv"])
         _sync_dir(ws["local_out"], ws["vol_out"], ["vehicle_counts_v3.parquet"])
-        done_t_marker.write_text("ok", encoding="utf-8")
+        (ver_vol / ".track_a_v35_done.ok").write_text("ok", encoding="utf-8")
         vol.commit()
         return "cpu_teacher_done"
 
@@ -349,8 +402,8 @@ def stage_cpu_postprocess(mode: str = "teacher", dry_run: bool = False, force_re
         str(ws["friend_pq"]),
         "--manifest",
         str(ws["manifest_pq"]),
-        "--images-dir",
-        str(ws["images_dir"]),
+        "--images-zip",
+        str(ws["data_zip"]),
         "--bg-dir",
         str(ws["bg_dir"]),
         "--out-root",
@@ -393,15 +446,26 @@ def stage_cpu_postprocess(mode: str = "teacher", dry_run: bool = False, force_re
     cpu=8,
     memory=32768,
     timeout=18000,
+    retries=modal.Retries(max_retries=2, initial_delay=5.0),
     volumes={"/vol": vol},
 )
 def stage_track_b_gpu(dry_run: bool = False, force_rerun: bool = False) -> str:
     """GPU Stage 2: Fast-Path Active Distillation (--conf-teacher 0.30) -> Single-Pass Rect 640px Student."""
-    ws = _prepare_workspace(dry_run=dry_run, need_data_zip=True)
+    vol.reload()
+    vol_out = Path("/vol") / ("outputs_canary" if dry_run else "outputs")
+    tb_vol = vol_out / "track_b_distill_student"
+    if (
+        (not force_rerun)
+        and (tb_vol / "checkpoints_v35" / ".infer_done.ok").exists()
+        and (tb_vol / "student_raw_boxes_60029.parquet").exists()
+    ):
+        print("[RESUME] Track B Student train+infer already complete on Volume; skipping GPU stage before unzip.", flush=True)
+        return "track_b_resumed"
+
+    ws = _prepare_workspace(dry_run=dry_run)
     ver_local = ws["local_out"] / "track_a_verify_60k"
     ver_vol = ws["vol_out"] / "track_a_verify_60k"
     tb_local = ws["local_out"] / "track_b_distill_student"
-    tb_vol = ws["vol_out"] / "track_b_distill_student"
     ver_local.mkdir(parents=True, exist_ok=True)
     tb_local.mkdir(parents=True, exist_ok=True)
     tb_vol.mkdir(parents=True, exist_ok=True)
@@ -410,8 +474,11 @@ def stage_track_b_gpu(dry_run: bool = False, force_rerun: bool = False) -> str:
         stale_tb = tb_vol / "checkpoints_v35"
         if stale_tb.exists():
             shutil.rmtree(stale_tb)
+        for stale_f in (tb_vol / "student_raw_boxes_60029.parquet", tb_vol / "bkk_pulse_best_student.pt"):
+            if stale_f.exists():
+                stale_f.unlink()
         vol.commit()
-        print("[FORCE-RERUN] Cleared stale Track B V3.5+ checkpoints on Volume.", flush=True)
+        print("[FORCE-RERUN] Cleared stale Track B V3.5+ checkpoints & outputs on Volume.", flush=True)
 
     _sync_dir(ver_vol, ver_local, ["raw_verifier_boxes_60029.parquet", "teacher_active_boxes_60029.parquet", "full_60029_verification_diff.parquet"])
 
@@ -419,6 +486,7 @@ def stage_track_b_gpu(dry_run: bool = False, force_rerun: bool = False) -> str:
     eff_epochs = "2" if dry_run else "35"
     eff_fpc = "10" if dry_run else "60"
     local_stu = ws["data_dir"] / "models" / "yolo26m.pt"
+    base_stu = str(local_stu) if local_stu.exists() else "/vol/cache/weights/yolo26m.pt"
 
     cmd_b = [
         sys.executable,
@@ -447,7 +515,7 @@ def stage_track_b_gpu(dry_run: bool = False, force_rerun: bool = False) -> str:
         "--drive-ckpt-dir",
         str(tb_vol / "checkpoints_v35"),
         "--base-model",
-        str(local_stu) if local_stu.exists() else "yolo26m.pt",
+        base_stu,
         "--epochs",
         eff_epochs,
         "--frames-per-cam",
@@ -480,11 +548,12 @@ def stage_track_b_gpu(dry_run: bool = False, force_rerun: bool = False) -> str:
     cpu=8,
     memory=32768,
     timeout=10800,
+    retries=modal.Retries(max_retries=2, initial_delay=5.0),
     volumes={"/vol": vol},
 )
 def stage_vlm_gpu(dry_run: bool = False, force_rerun: bool = False) -> str:
-    """GPU Stage 3: Qwen3-VL-4B-Instruct (AUTO, auto tf_batch=16 on A100) + Joint V3.5+ Accuracy Report."""
-    ws = _prepare_workspace(dry_run=dry_run, need_data_zip=True)
+    """GPU Stage 3: Qwen3-VL-4B-Instruct (AUTO, auto tf_batch=16, reads straight from --images-zip without 60k unzip)."""
+    ws = _prepare_workspace(dry_run=dry_run, unpack_mode="none")
     ver_local = ws["local_out"] / "track_a_verify_60k"
     ver_vol = ws["vol_out"] / "track_a_verify_60k"
     vlm_local = ws["local_out"] / "track_a_vlm_judge"
@@ -510,8 +579,8 @@ def stage_vlm_gpu(dry_run: bool = False, force_rerun: bool = False) -> str:
         str(ws["suite_dir"] / "colab_vlm_judge_disputed.py"),
         "--disputed-csv",
         str(ver_local / "top_disputed_for_vlm.csv"),
-        "--images-dir",
-        str(ws["images_dir"]),
+        "--images-zip",
+        str(ws["data_zip"]),
         "--rois",
         str(ws["rois_json"]),
         "--out-dir",

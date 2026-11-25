@@ -111,7 +111,8 @@ def _build_vlm_row(r: Any, fn: str, parsed: dict[str, Any], raw_text: str) -> di
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Surgical vLLM Qwen2.5-VL verifier over disputed CCTV frames.")
     p.add_argument("--disputed-csv", type=Path, required=True)
-    p.add_argument("--images-dir", type=Path, required=True)
+    p.add_argument("--images-dir", type=Path, default=None, help="Directory of CCTV images (optional if --images-zip is provided).")
+    p.add_argument("--images-zip", type=Path, default=None, help="Optional zip archive (reads target frames directly without unzipping 60k files).")
     p.add_argument("--rois", type=Path, required=True)
     p.add_argument("--out-dir", type=Path, required=True)
     p.add_argument("--drive-sync-dir", type=Path, default=None, help="Optional Google Drive dir for real-time atomic chunk backup & resume.")
@@ -141,8 +142,7 @@ def index_images(images_dir: Path) -> dict[str, str]:
     return mapping
 
 
-def render_roi_overlay_pil(img_path: str, roi_info: dict[str, Any] | None, scale: int = 2) -> Image.Image | None:
-    bgr = cv2.imread(img_path, cv2.IMREAD_COLOR)
+def render_roi_overlay_bgr_pil(bgr: np.ndarray, roi_info: dict[str, Any] | None, scale: int = 2) -> Image.Image | None:
     if bgr is None:
         return None
     h, w = bgr.shape[:2]
@@ -158,6 +158,13 @@ def render_roi_overlay_pil(img_path: str, roi_info: dict[str, Any] | None, scale
         outside = mask == 0
         up[outside] = (up[outside].astype(np.float32) * 0.55).astype(np.uint8)
     return Image.fromarray(cv2.cvtColor(up, cv2.COLOR_BGR2RGB))
+
+
+def render_roi_overlay_pil(img_path: str, roi_info: dict[str, Any] | None, scale: int = 2) -> Image.Image | None:
+    bgr = cv2.imread(img_path, cv2.IMREAD_COLOR)
+    if bgr is None:
+        return None
+    return render_roi_overlay_bgr_pil(bgr, roi_info, scale=scale)
 
 
 def _to_nonneg_int(val: Any, default: int = 0) -> int:
@@ -220,7 +227,20 @@ def main() -> None:
     args = parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
     rois = load_rois(args.rois)
-    path_map = index_images(args.images_dir)
+    path_map = index_images(args.images_dir) if (args.images_dir is not None and args.images_dir.is_dir()) else {}
+    zip_obj = None
+    zip_index: dict[str, str] = {}
+    zip_lock = None
+    if (not path_map) and args.images_zip is not None and args.images_zip.is_file():
+        import threading
+        from zipfile import ZipFile
+
+        zip_obj = ZipFile(args.images_zip, "r")
+        zip_lock = threading.Lock()
+        for nm in zip_obj.namelist():
+            if nm.lower().endswith((".jpg", ".jpeg", ".png")):
+                zip_index[Path(nm).name] = nm
+        print(f"[VLM] Indexed {len(zip_index):,} images directly from zip -> {args.images_zip.name}", flush=True)
 
     disp = pd.read_csv(args.disputed_csv).head(args.max_frames).copy()
     disp["timestamp"] = pd.to_datetime(disp["timestamp"]).astype("datetime64[us]")
@@ -264,9 +284,17 @@ def main() -> None:
     def _prepare_item(r: Any):
         fn = f"{int(r.cam_id)}_{pd.Timestamp(r.timestamp).strftime('%Y%m%d_%H%M%S')}.jpg"
         img_path = path_map.get(fn)
-        if not img_path:
+        if img_path:
+            pil_im = render_roi_overlay_pil(img_path, rois.get(int(r.cam_id)), scale=args.scale)
+        elif zip_obj is not None and fn in zip_index:
+            with zip_lock:
+                raw_b = zip_obj.read(zip_index[fn])
+            bgr = cv2.imdecode(np.frombuffer(raw_b, dtype=np.uint8), cv2.IMREAD_COLOR)
+            if bgr is None:
+                return None
+            pil_im = render_roi_overlay_bgr_pil(bgr, rois.get(int(r.cam_id)), scale=args.scale)
+        else:
             return None
-        pil_im = render_roi_overlay_pil(img_path, rois.get(int(r.cam_id)), scale=args.scale)
         if pil_im is None:
             return None
         return r, fn, pil_im
@@ -454,7 +482,17 @@ def main() -> None:
                     try:
                         inputs = processor(text=texts, images=images, padding=True, return_tensors="pt").to(tf_model.device)
                         with torch.inference_mode():
-                            gen_ids = tf_model.generate(**inputs, max_new_tokens=220, do_sample=False)
+                            try:
+                                gen_ids = tf_model.generate(
+                                    **inputs,
+                                    max_new_tokens=220,
+                                    do_sample=False,
+                                    temperature=None,
+                                    top_p=None,
+                                    top_k=None,
+                                )
+                            except TypeError:
+                                gen_ids = tf_model.generate(**inputs, max_new_tokens=220, do_sample=False)
                         trimmed = [out_ids[len(in_ids) :] for in_ids, out_ids in zip(inputs.input_ids, gen_ids)]
                         out_texts = processor.batch_decode(trimmed, skip_special_tokens=True, clean_up_tokenization_spaces=False)
                     except oom_exc:

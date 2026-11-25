@@ -59,7 +59,7 @@ from postprocess_v3_contract import (
 )
 
 
-L0 = math.log(0.25 / 0.75)
+L0 = math.log(0.15 / 0.85)
 
 FAM_COCO = 0
 FAM_VISDRONE = 1
@@ -106,7 +106,7 @@ def classify_model_family(model_name: str) -> int:
     s = str(model_name).lower()
     if "student" in s:
         return FAM_STUDENT
-    if "rtdetr" in s or "dfine" in s or "rfdetr" in s:
+    if any(k in s for k in ("rtdetr", "rt-detr", "dfine", "rfdetr")):
         return FAM_RTDETR
     if "uvh" in s:
         return FAM_UVH26
@@ -227,13 +227,14 @@ def calibrate_boxes_vectorized(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str
     cal_z = np.clip((z - shift) / temp, -20.0, 20.0)
     cal_p = 1.0 / (1.0 + np.exp(-cal_z))
 
-    keep = cal_p >= 0.18
+    keep = cal_p >= 0.16
     out = df.loc[keep].copy()
     out["cal_p"] = cal_p[keep]
     out["model_id"] = m_idx[keep]
     out["fam_id"] = f_arr[keep]
     out["cls_id"] = out["canon_cls"].map(CLS_TO_ID).astype(np.int8)
     out["is_full"] = out["tile"].astype(str).isin(["full", "night_lags"]).astype(np.int8)
+    out["is_3w"] = out["raw_cls"].astype(str).str.lower().isin(["tricycle", "awning-tricycle", "three-wheeler", "auto-rickshaw"]).astype(np.int8)
     return out, model_id_map, model_fam_map
 
 
@@ -481,6 +482,9 @@ def fuse_and_filter_camera(
     bg_day_str: str = "",
     collect_stats: bool = True,
     cam_fname_map: dict[str, str] | None = None,
+    bg_night_str: str = "",
+    arr_is3w: np.ndarray | None = None,
+    out_frame_consensus: list[float] | None = None,
 ) -> tuple[
     list[list[tuple[int, tuple[float, float, float, float], float]]],
     list[list[str]],
@@ -536,6 +540,8 @@ def fuse_and_filter_camera(
         sl = frame_slices.get(int(ts_int))
         if sl is None:
             per_frame_boxes.append([])
+            if out_frame_consensus is not None:
+                out_frame_consensus.append(1.0)
             continue
         s_idx, e_idx = sl
         fw = int(arr_fw[s_idx])
@@ -546,8 +552,8 @@ def fuse_and_filter_camera(
         order = np.lexsort((-arr_calp[idxs], -arr_full[idxs]))
         idxs = idxs[order]
 
-        kept_2w: list[list[tuple[tuple[float, float, float, float], int, float, float, int]]] = [[] for _ in range(n_models)]
-        kept_4w: list[list[tuple[tuple[float, float, float, float], int, float, float, int]]] = [[] for _ in range(n_models)]
+        kept_2w: list[list[tuple[tuple[float, float, float, float], int, float, float, int, int]]] = [[] for _ in range(n_models)]
+        kept_4w: list[list[tuple[tuple[float, float, float, float], int, float, float, int, int]]] = [[] for _ in range(n_models)]
 
         # Stage 2A: Intra-Model Cross-View Dedup (1 expert = max 1 vote per vehicle for ProbEn independence)
         for k in idxs:
@@ -556,6 +562,7 @@ def fuse_and_filter_camera(
             cp = float(arr_calp[k])
             rc = float(arr_rawc[k])
             isf = int(arr_full[k])
+            i3w = int(arr_is3w[k]) if arr_is3w is not None else 0
             bx = (float(arr_xyxy[k, 0]), float(arr_xyxy[k, 1]), float(arr_xyxy[k, 2]), float(arr_xyxy[k, 3]))
             if bx[2] <= bx[0] or bx[3] <= bx[1]:
                 continue
@@ -567,7 +574,7 @@ def fuse_and_filter_camera(
                     or (b_area_raw < 400.0 and _nwd_tuple(bx, pb, 8.0) >= 0.72)
                     for pb, *_ in kept_2w[mid]
                 ):
-                    kept_2w[mid].append((bx, clid, cp, rc, isf))
+                    kept_2w[mid].append((bx, clid, cp, rc, isf, i3w))
             else:
                 if not any(
                     _iou_tuple(bx, pb) >= 0.45
@@ -575,22 +582,24 @@ def fuse_and_filter_camera(
                     or (b_area_raw < 400.0 and _nwd_tuple(bx, pb, 8.0) >= 0.72)
                     for pb, *_ in kept_4w[mid]
                 ):
-                    kept_4w[mid].append((bx, clid, cp, rc, isf))
+                    kept_4w[mid].append((bx, clid, cp, rc, isf, i3w))
 
         fused_dets: list[tuple[int, tuple[float, float, float, float], float]] = []
+        n_kept_multi = 0
+        n_kept_total = 0
         is_eve = hr >= 18
 
         for is_2w, bucket in ((True, kept_2w), (False, kept_4w)):
             all_dets = []
             for mid in range(n_models):
-                for bx, clid, cp, rc, isf in bucket[mid]:
-                    all_dets.append((cp * w_lut[mid, clid], mid, bx, clid, cp, rc, isf))
+                for bx, clid, cp, rc, isf, i3w in bucket[mid]:
+                    all_dets.append((cp * w_lut[mid, clid], mid, bx, clid, cp, rc, isf, i3w))
             if not all_dets:
                 continue
             all_dets.sort(key=lambda x: x[0], reverse=True)
 
             clusters: list[dict[str, Any]] = []
-            for _, mid, bx, clid, cp, rc, isf in all_dets:
+            for _, mid, bx, clid, cp, rc, isf, i3w in all_dets:
                 area = (bx[2] - bx[0]) * (bx[3] - bx[1])
                 is_tiny = is_2w or (area < 400.0)
                 c_nwd = 8.0
@@ -614,10 +623,10 @@ def fuse_and_filter_camera(
 
                 if best_i >= 0:
                     cl = clusters[best_i]
-                    cl["models"][mid] = (bx, clid, cp, rc, isf)
+                    cl["models"][mid] = (bx, clid, cp, rc, isf, i3w)
                     w_sum = 0.0
                     sx0 = sy0 = sx1 = sy1 = 0.0
-                    for v_bx, _, v_cp, _, _ in cl["models"].values():
+                    for v_bx, _, v_cp, _, _, _ in cl["models"].values():
                         w_sum += v_cp
                         sx0 += v_bx[0] * v_cp
                         sy0 += v_bx[1] * v_cp
@@ -625,7 +634,7 @@ def fuse_and_filter_camera(
                         sy1 += v_bx[3] * v_cp
                     cl["avg"] = (sx0 / w_sum, sy0 / w_sum, sx1 / w_sum, sy1 / w_sum)
                 else:
-                    clusters.append({"models": {mid: (bx, clid, cp, rc, isf)}, "avg": bx})
+                    clusters.append({"models": {mid: (bx, clid, cp, rc, isf, i3w)}, "avg": bx})
 
             clusters.sort(key=lambda c: len(c["models"]) + max(v[2] for v in c["models"].values()), reverse=True)
             dedup: list[dict[str, Any]] = []
@@ -663,8 +672,11 @@ def fuse_and_filter_camera(
                 ell = L0
                 cls_scores = [0.0, 0.0, 0.0, 0.0]
                 fams_in_cl: set[int] = set()
-                for mid, (bx, clid, cp, rc, isf) in mods.items():
+                has_3w = False
+                for mid, (bx, clid, cp, rc, isf, i3w) in mods.items():
                     fams_in_cl.add(model_fam_map.get(mid, FAM_COCO))
+                    if i3w:
+                        has_3w = True
                     w_mc = w_lut[mid, clid]
                     ell += w_mc * (_logit(cp) - L0)
                     cls_scores[clid] += w_mc * cp
@@ -672,11 +684,12 @@ def fuse_and_filter_camera(
 
                 if n_m >= 2:
                     has_anchor = bool(fams_in_cl & {FAM_COCO, FAM_VISDRONE, FAM_UVH26})
-                    thr_p = (0.25 if is_eve else 0.28) if has_anchor else (0.38 if is_eve else 0.42)
+                    # Calibrated to L0 = logit(0.15) with keep>=0.16 (strictly positive corroboration)
+                    thr_p = (0.27 if is_eve else 0.42) if has_anchor else (0.37 if is_eve else 0.50)
                     if p_fused < thr_p:
                         continue
                 else:
-                    solo_mid, (bx, clid, cp, rc, isf) = next(iter(mods.items()))
+                    solo_mid, (bx, clid, cp, rc, isf, i3w) = next(iter(mods.items()))
                     solo_fam = model_fam_map.get(solo_mid, FAM_COCO)
                     if solo_fam in (FAM_RTDETR, FAM_STUDENT):
                         continue
@@ -688,14 +701,14 @@ def fuse_and_filter_camera(
                             if (ab[3] - ab[1]) < 8.0 or rc < (0.48 if is_eve else 0.56):
                                 continue
                         else:
-                            # Allow high-confidence solo VisDrone far-field cars (restores distant queue recall)
-                            if clid != 0 or (ab[3] - ab[1]) < 7.0 or rc < (0.46 if is_eve else 0.52):
+                            # Keep solo VisDrone cars strict at night (>=0.56) so wet-road reflections never inflate evening curve
+                            if clid != 0 or (ab[3] - ab[1]) < 7.0 or rc < (0.56 if is_eve else 0.52):
                                 continue
                     elif solo_fam == FAM_UVH26:
                         if is_2w:
                             if (ab[3] - ab[1]) < 8.0 or rc < (0.48 if is_eve else 0.56):
                                 continue
-                        elif not (isf == 1 and clid == 0 and rc >= (0.52 if is_eve else 0.58)):
+                        elif not (isf == 1 and clid == 0 and rc >= (0.56 if is_eve else 0.58)):
                             continue
                     else:  # FAM_COCO
                         if isf != 1 or rc < (0.58 if is_2w else 0.68):
@@ -716,7 +729,7 @@ def fuse_and_filter_camera(
                 ew, eh, e_area = expected_car_size(law, ab[3])
 
                 if best_clid == 0:
-                    if ab[3] >= 0.35 * fh and bw < 0.52 * ew and b_area < 0.42 * e_area and (bh / bw) >= 1.40:
+                    if (not has_3w) and ab[3] >= 0.35 * fh and bw < 0.52 * ew and b_area < 0.42 * e_area and (bh / bw) >= 1.40:
                         max_c = max(v[3] for v in mods.values())
                         if max_c < 0.65:
                             best_clid = 1
@@ -739,37 +752,47 @@ def fuse_and_filter_camera(
                         cam_stats["truck_to_car"] += 1
 
                 fused_dets.append((best_clid, ab, round(p_fused, 3)))
+                n_kept_total += 1
+                if n_m >= 2:
+                    n_kept_multi += 1
 
-        # Stage 3A: Unified Strict Containment Pruning (4W vs 2W + Heavy-vehicle sub-parts)
+        # Stage 3A: Unified Strict Containment Pruning (4W vs 2W + Heavy-vehicle sub-parts + post-reclass 2W)
         fused_dets, n_pruned = _prune_strict_containment(fused_dets)
         if n_pruned:
             cam_stats["containment_pruned"] = cam_stats.get("containment_pruned", 0) + n_pruned
         per_frame_boxes.append(fused_dets)
+        if out_frame_consensus is not None:
+            out_frame_consensus.append(round(float(n_kept_multi / n_kept_total), 4) if n_kept_total > 0 else 1.0)
 
-    # Zero-cost per-camera OSD mask from BG plate (if available)
+    # Zero-cost per-camera OSD mask from BG plate (supports independent bg_day & bg_night paths)
     bg_day_bgr = cv2.imread(bg_day_str, cv2.IMREAD_COLOR) if (bg_day_str and os.path.isfile(bg_day_str)) else None
-    bg_night_path = bg_day_str.replace("_bg.jpg", "_bg_night.jpg") if bg_day_str else ""
+    bg_night_path = bg_night_str or (bg_day_str.replace("_bg.jpg", "_bg_night.jpg") if bg_day_str else "")
     bg_night_bgr = cv2.imread(bg_night_path, cv2.IMREAD_COLOR) if (bg_night_path and os.path.isfile(bg_night_path)) else None
     osd_mask = build_auto_osd_mask(bg_day_bgr, bg_night_bgr, fw_0, fh_0)
     has_osd = bool(osd_mask.any())
 
-    # Stage 4: Two-Timescale Static Filter (Macro >= 25% + Micro with Camera-Relative P85 Jam Guard)
-    day_idxs = [i for i, hr in enumerate(hours_arr) if 6 <= hr <= 17]
-    traps: list[tuple[float, float, float, float]] = []
-    if len(day_idxs) >= 12:
-        min_hits = max(6, int(round(0.25 * len(day_idxs))))
+    # Stage 4: Two-Timescale Static Filter (Day Macro >= 25%, Night Macro >= 30% + Micro with P85 Jam Guard)
+    def _build_macro_traps(frame_idxs: list[int], min_frac: float, min_abs: int) -> list[tuple[float, float, float, float]]:
+        if len(frame_idxs) < max(8, min_abs):
+            return []
+        min_hits = max(min_abs, int(round(min_frac * len(frame_idxs))))
         clusters_t: list[dict[str, Any]] = []
-        for fi in day_idxs:
-            for _, bx, _ in per_frame_boxes[fi]:
+        for fi_t in frame_idxs:
+            for _, bx_t, _ in per_frame_boxes[fi_t]:
                 matched = False
                 for cl in clusters_t:
-                    if _iou_tuple(bx, cl["proto"]) >= 0.68:
-                        cl["frames"].add(fi)
+                    if _iou_tuple(bx_t, cl["proto"]) >= 0.68:
+                        cl["frames"].add(fi_t)
                         matched = True
                         break
                 if not matched:
-                    clusters_t.append({"proto": bx, "frames": {fi}})
-        traps = [cl["proto"] for cl in clusters_t if len(cl["frames"]) >= min_hits]
+                    clusters_t.append({"proto": bx_t, "frames": {fi_t}})
+        return [cl["proto"] for cl in clusters_t if len(cl["frames"]) >= min_hits]
+
+    day_idxs = [i for i, hr in enumerate(hours_arr) if 6 <= hr <= 17]
+    night_idxs = [i for i, hr in enumerate(hours_arr) if hr >= 18]
+    traps = _build_macro_traps(day_idxs, min_frac=0.25, min_abs=6)
+    night_traps = _build_macro_traps(night_idxs, min_frac=0.30, min_abs=4)
 
     n_frames = len(ts_list)
     frame_counts = np.array([len(b) for b in per_frame_boxes], dtype=np.float32) if n_frames else np.zeros(1, dtype=np.float32)
@@ -781,6 +804,8 @@ def fuse_and_filter_camera(
     for fi in range(n_frames):
         dets_f = per_frame_boxes[fi]
         is_jam = len(dets_f) > p85_jam_thr
+        is_night_f = hours_arr[fi] >= 18
+        active_traps = (traps + night_traps) if is_night_f else traps
         lbls = ["active"] * len(dets_f)
         for di, (clid, bx, _) in enumerate(dets_f):
             bh_box = bx[3] - bx[1]
@@ -790,7 +815,7 @@ def fuse_and_filter_camera(
                 if ox2 > ox1 and oy2 > oy1 and float(osd_mask[oy1:oy2, ox1:ox2].mean()) >= 0.22:
                     lbls[di] = "static_trap"
                     continue
-            if traps and any(_iou_tuple(bx, tb) >= 0.65 for tb in traps):
+            if active_traps and any(_iou_tuple(bx, tb) >= 0.65 for tb in active_traps):
                 lbls[di] = "static_trap"
                 continue
             if clid == 1:
@@ -799,6 +824,8 @@ def fuse_and_filter_camera(
             # P85 Jam Guard protects active road lanes only; curbside parked cars are still evaluated during jams
             if is_jam and (not is_curb):
                 continue
+            # Bus-stop guard: buses (clid==2) require 3-frame persistence (>=30 min) even at curbside
+            eff_curb = is_curb and (clid != 2)
             prev_matches: list[int] = []
             next_matches: list[int] = []
             if fi > 0 and (ts_list[fi] - ts_list[fi - 1]) <= 1_500_000_000:
@@ -810,7 +837,7 @@ def fuse_and_filter_camera(
                     if n_cl != 1 and _iou_tuple(bx, n_bx) >= 0.74:
                         next_matches.append(ni)
 
-            if is_curb:
+            if eff_curb:
                 if prev_matches or next_matches:
                     cand_pairs.append((fi, di, bx, True, prev_matches, next_matches))
                     needed_frame_idxs.add(fi)
@@ -938,6 +965,7 @@ def _process_one_camera(
         images_dir_str,
         images_zip_str,
         bg_day_str,
+        bg_night_str,
         cam_fname_map,
         collect_sqlite,
         collect_active,
@@ -947,11 +975,13 @@ def _process_one_camera(
         arr_mid,
         arr_cid,
         arr_full,
+        arr_is3w,
         arr_rawc,
         arr_calp,
         arr_xyxy,
     ) = task
 
+    frame_consensus: list[float] = []
     per_frame_boxes, det_labels, cam_stats, rmask, road_area, fw_0, fh_0 = fuse_and_filter_camera(
         cid=cid,
         ts_list=ts_list,
@@ -972,6 +1002,9 @@ def _process_one_camera(
         images_zip_str=images_zip_str,
         bg_day_str=bg_day_str,
         cam_fname_map=cam_fname_map,
+        bg_night_str=bg_night_str,
+        arr_is3w=arr_is3w,
+        out_frame_consensus=frame_consensus,
     )
 
     out_rows: list[dict[str, Any]] = []
@@ -1056,6 +1089,7 @@ def _process_one_camera(
                 "timestamp": ts_pd,
                 "curbside_parked_count": np.int64(parked_cnt),
                 "static_trap_count": np.int64(trap_cnt),
+                "frame_consensus_score": float(frame_consensus[fi]) if fi < len(frame_consensus) else 1.0,
             }
         )
         if collect_sqlite:
@@ -1265,6 +1299,7 @@ def run_all(args: argparse.Namespace) -> None:
     g_fam = comb["fam_id"].to_numpy(dtype=np.int8)
     g_cid = comb["cls_id"].to_numpy(dtype=np.int8)
     g_full = comb["is_full"].to_numpy(dtype=np.int8)
+    g_is3w = comb["is_3w"].to_numpy(dtype=np.int8)
     g_rawc = comb["conf"].to_numpy(dtype=np.float32)
     g_calp = comb["cal_p"].to_numpy(dtype=np.float32)
     g_xyxy = comb[["x1", "y1", "x2", "y2"]].to_numpy(dtype=np.float32)
@@ -1303,6 +1338,8 @@ def run_all(args: argparse.Namespace) -> None:
             )
         bg_path = args.bg_dir / f"{cid_i}_bg.jpg" if args.bg_dir else None
         bg_str = str(bg_path) if (bg_path and bg_path.exists()) else ""
+        bg_n_path = args.bg_dir / f"{cid_i}_bg_night.jpg" if args.bg_dir else None
+        bg_n_str = str(bg_n_path) if (bg_n_path and bg_n_path.exists()) else ""
         tasks.append(
             (
                 cid_i,
@@ -1315,6 +1352,7 @@ def run_all(args: argparse.Namespace) -> None:
                 images_dir_str,
                 images_zip_str,
                 bg_str,
+                bg_n_str,
                 fname_map_by_cam.get(cid_i, {}),
                 collect_sqlite,
                 collect_active,
@@ -1324,6 +1362,7 @@ def run_all(args: argparse.Namespace) -> None:
                 g_mid[s_i:e_i],
                 g_cid[s_i:e_i],
                 g_full[s_i:e_i],
+                g_is3w[s_i:e_i],
                 g_rawc[s_i:e_i],
                 g_calp[s_i:e_i],
                 g_xyxy[s_i:e_i],
@@ -1436,7 +1475,7 @@ def run_all(args: argparse.Namespace) -> None:
     cmp_df["delta_truck"] = cmp_df["truck_count_old"] - cmp_df["truck_count_v3"]
     _atomic_to_csv(cmp_df, track_b_fin / "student_vs_friend_full_diff.csv")
 
-    # Build zero-null full_60029_verification_diff.parquet (merging Cleanlab quality scores & curbside parked counts)
+    # Build zero-null full_60029_verification_diff.parquet (using real frame_consensus_score when Cleanlab skipped)
     prev_diff_path = track_a_dir / "full_60029_verification_diff.parquet"
     if prev_diff_path.exists():
         prev_diff = pd.read_parquet(prev_diff_path)[["cam_id", "timestamp", "cleanlab_quality_score"]].copy()
@@ -1444,7 +1483,9 @@ def run_all(args: argparse.Namespace) -> None:
         if wanted_c is not None:
             prev_diff = prev_diff[prev_diff["cam_id"].isin(wanted_c)]
     else:
-        prev_diff = pd.DataFrame({"cam_id": friend_df["cam_id"], "timestamp": friend_df["timestamp"], "cleanlab_quality_score": 1.0})
+        prev_diff = parked_df[["cam_id", "timestamp", "frame_consensus_score"]].rename(
+            columns={"frame_consensus_score": "cleanlab_quality_score"}
+        )
 
     f = (
         friend_df.merge(

@@ -174,9 +174,32 @@ def select_stratified_distill_frames(
         for sub, k in ((day, take_day), (twi, take_twi), (ngt, take_ngt)):
             if k <= 0 or sub.empty:
                 continue
-            pool_top = sub.head(min(len(sub), k * 2))
-            idxs = rng.choice(pool_top.index.to_numpy(), size=min(k, len(pool_top)), replace=False)
-            picks.append(base.loc[idxs])
+            # Density-stratified sampling (Low/Med/High incl. 0-3 quiet/empty frames) so Student learns clean negatives
+            cnt_col = "ver_total" if ("ver_total" in sub.columns and sub["ver_total"].notna().any()) else "total_vehicle_count"
+            vals = sub[cnt_col].fillna(0.0).to_numpy(dtype=float)
+            q33, q67 = float(np.percentile(vals, 33)), float(np.percentile(vals, 67))
+            low_sub = sub[vals <= max(3.0, q33)]
+            mid_sub = sub[(vals > max(3.0, q33)) & (vals <= max(q33 + 1.0, q67))]
+            high_sub = sub[vals > max(q33 + 1.0, q67)]
+
+            k_low = max(1, int(round(0.25 * k))) if (k >= 3 and not low_sub.empty) else 0
+            k_high = max(1, int(round(0.45 * k))) if (not high_sub.empty) else 0
+            k_mid = max(0, k - k_low - k_high)
+            chosen_idx: list[int] = []
+            for b_sub, kb in ((low_sub, k_low), (mid_sub, k_mid), (high_sub, k_high)):
+                if kb <= 0 or b_sub.empty:
+                    continue
+                pool_b = b_sub.sort_values("sample_priority", ascending=False).head(min(len(b_sub), kb * 3))
+                got = rng.choice(pool_b.index.to_numpy(), size=min(kb, len(pool_b)), replace=False).tolist()
+                chosen_idx.extend(got)
+            if len(chosen_idx) < min(k, len(sub)):
+                rem = sub.loc[~sub.index.isin(chosen_idx)]
+                need = min(k, len(sub)) - len(chosen_idx)
+                if not rem.empty and need > 0:
+                    extra = rng.choice(rem.index.to_numpy(), size=min(need, len(rem)), replace=False).tolist()
+                    chosen_idx.extend(extra)
+            if chosen_idx:
+                picks.append(base.loc[chosen_idx])
         if picks:
             selected.append(pd.concat(picks, ignore_index=True))
 
@@ -800,11 +823,15 @@ def infer_all_with_student(args: argparse.Namespace, student_pt: Path) -> None:
             ts = pd.to_datetime(fn.split("_", 1)[1].rsplit(".", 1)[0], format="%Y%m%d_%H%M%S")
             tiles = [("full", 0, 0, fw, fh, bgr)]
             if args.infer_tiles >= 2:
-                x0, y0, x1, y1 = int(0.08 * fw), int(0.02 * fh), int(0.92 * fw), int(0.65 * fh)
-                if x1 > x0 + 16 and y1 > y0 + 16:
-                    tiles.append(("far_mid", x0, y0, x1, y1, bgr[y0:y1, x0:x1]))
-                if float(bgr.mean()) < 88.0:
-                    tiles.append(("night_lags", 0, 0, fw, fh, make_night_lags_view(bgr)))
+                gray_l = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+                is_dark = (int(ts.hour) >= 18) or (float(bgr.mean()) < 90.0) or (float((gray_l > 235).mean()) > 0.04)
+                lags_b = make_night_lags_view(bgr) if is_dark else None
+                y1 = max(16, int(0.55 * fh))
+                if fw > 16 and y1 > 16:
+                    src_f = lags_b if lags_b is not None else bgr
+                    tiles.append(("far_mid", 0, 0, fw, y1, src_f[0:y1, 0:fw]))
+                if lags_b is not None:
+                    tiles.append(("night_lags", 0, 0, fw, fh, lags_b))
             return cid, ts, fn, fw, fh, tiles
 
         def _decode_cam(d_pool: ThreadPoolExecutor, items):

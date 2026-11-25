@@ -93,6 +93,28 @@ FNAME_RE = re.compile(r"^(\d+)_(\d{8})_(\d{6})\.(?:jpg|jpeg|png)$", re.IGNORECAS
 _TLS = threading.local()
 
 
+def _empty_raw_df() -> pd.DataFrame:
+    """Return a strictly typed empty raw-boxes DataFrame so Polars concat/sink never hits null/string schema drift."""
+    return pd.DataFrame(
+        {
+            "cam_id": pd.Series(dtype="int64"),
+            "timestamp": pd.Series(dtype="datetime64[us]"),
+            "filename": pd.Series(dtype="string"),
+            "img_w": pd.Series(dtype="int32"),
+            "img_h": pd.Series(dtype="int32"),
+            "model": pd.Series(dtype="string"),
+            "tile": pd.Series(dtype="string"),
+            "raw_cls": pd.Series(dtype="string"),
+            "canon_cls": pd.Series(dtype="string"),
+            "conf": pd.Series(dtype="float32"),
+            "x1": pd.Series(dtype="float32"),
+            "y1": pd.Series(dtype="float32"),
+            "x2": pd.Series(dtype="float32"),
+            "y2": pd.Series(dtype="float32"),
+        }
+    )
+
+
 def _atomic_to_parquet(df: pd.DataFrame, dst: Path) -> None:
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.parent / f".{dst.name}.tmp"
@@ -270,11 +292,11 @@ def make_night_lags_view(bgr: np.ndarray) -> np.ndarray:
     y_u8, cr, cb = cv2.split(ycrcb)
     y_eq = clahe.apply(y_u8).astype(np.float32)
     y_f = y_u8.astype(np.float32)
-    # Soft-knee highlight compression above luma 205 suppresses headlight bloom
-    over = np.maximum(0.0, y_f - 205.0)
+    # Soft-knee highlight compression above luma 185 suppresses wet-road headlight bloom
+    over = np.maximum(0.0, y_f - 185.0)
     y_sup = y_f - 0.55 * over
     # Apply shadow boost ONLY on dark/mid pixels; preserve suppressed highlights
-    dark_gate = np.clip((185.0 - y_f) / 110.0, 0.0, 1.0)
+    dark_gate = np.clip((175.0 - y_f) / 105.0, 0.0, 1.0)
     y_out = np.clip((1.0 - 0.65 * dark_gate) * y_sup + (0.65 * dark_gate) * y_eq, 0.0, 255.0).astype(np.uint8)
     return cv2.cvtColor(cv2.merge([y_out, cr, cb]), cv2.COLOR_YCrCb2BGR)
 
@@ -326,19 +348,21 @@ def decode_frame_tiles(args: tuple[dict[str, Any], int, np.ndarray | None, bool,
         return None
     h, w = bgr.shape[:2]
     raw_tiles = [("full", 0, 0, w, h, bgr)]
-    if n_tiles >= 2:
-        # Camera-invariant upper_half perspective tile (captures horizon vehicles without hardcoded camera margins)
-        y1 = max(16, int(0.55 * h))
-        if w > 16 and y1 > 16:
-            raw_tiles.append(("far_mid", 0, 0, w, y1, bgr[0:y1, 0:w]))
     mean_luma = float(bgr.mean())
     gray_luma = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
     glare_ratio = float((gray_luma > 235).mean())
     ts_rec = rec.get("timestamp")
     hr = int(ts_rec.hour) if ts_rec is not None and hasattr(ts_rec, "hour") else 12
     is_dark = (hr >= 18) or (mean_luma < 90.0) or (glare_ratio > 0.04)
-    if use_night_lags and is_dark and n_tiles >= 2:
-        raw_tiles.append(("night_lags", 0, 0, w, h, make_night_lags_view(bgr)))
+    lags_bgr = make_night_lags_view(bgr) if (use_night_lags and is_dark and n_tiles >= 2) else None
+    if n_tiles >= 2:
+        # Camera-invariant upper_half perspective tile (uses glare-suppressed LAGS view on dark/rainy frames at 0 extra tile cost)
+        y1 = max(16, int(0.55 * h))
+        if w > 16 and y1 > 16:
+            src_far = lags_bgr if lags_bgr is not None else bgr
+            raw_tiles.append(("far_mid", 0, 0, w, y1, src_far[0:y1, 0:w]))
+    if lags_bgr is not None:
+        raw_tiles.append(("night_lags", 0, 0, w, h, lags_bgr))
     elif (n_tiles >= 3 or use_adaptive) and roi_mask is not None:
         from physics_night_light_and_morphology import compute_hit_adaptive_groups, compute_yola_shape_change
 
@@ -1039,7 +1063,7 @@ def main() -> None:
                     shared_tensor_state=shared_state,
                 )
                 if cam_df.empty:
-                    cam_df = pd.DataFrame(columns=RAW_COLS)
+                    cam_df = _empty_raw_df()
                 _atomic_to_parquet(cam_df, ckpt_pq)
                 if drv_ckpt is not None:
                     drive_futs.append(drive_pool.submit(_safe_copy_retry, ckpt_pq, drv_ckpt / ckpt_pq.name))
@@ -1075,12 +1099,18 @@ def main() -> None:
     if part_paths and args.skip_post:
         try:
             import polars as pl
+            import pyarrow.parquet as pq_meta
 
-            tmp_pq = raw_pq.parent / f".{raw_pq.name}.tmp"
-            pl.concat([pl.scan_parquet(str(p)) for p in part_paths], how="vertical_relaxed").sink_parquet(str(tmp_pq))
-            os.replace(tmp_pq, raw_pq)
-            n_rows_pl = int(pl.scan_parquet(str(raw_pq)).select(pl.len()).collect().item())
-            print(f"[RAW-POLARS] Stream-merged {len(part_paths)} cams ({n_rows_pl:,} raw boxes) -> {raw_pq}", flush=True)
+            non_empty_paths = [p for p in part_paths if pq_meta.read_metadata(str(p)).num_rows > 0]
+            if not non_empty_paths:
+                _atomic_to_parquet(_empty_raw_df(), raw_pq)
+                print(f"[RAW-POLARS] All {len(part_paths)} cam checkpoints empty; wrote typed empty -> {raw_pq}", flush=True)
+            else:
+                tmp_pq = raw_pq.parent / f".{raw_pq.name}.tmp"
+                pl.concat([pl.scan_parquet(str(p)) for p in non_empty_paths], how="vertical_relaxed").sink_parquet(str(tmp_pq))
+                os.replace(tmp_pq, raw_pq)
+                n_rows_pl = int(pl.scan_parquet(str(raw_pq)).select(pl.len()).collect().item())
+                print(f"[RAW-POLARS] Stream-merged {len(non_empty_paths)}/{len(part_paths)} non-empty cams ({n_rows_pl:,} raw boxes) -> {raw_pq}", flush=True)
             merged_polars = True
         except Exception as exc_pl:
             print(f"[WARN] Polars streaming merge fallback ({exc_pl}); using Pandas concat.", flush=True)
@@ -1088,7 +1118,7 @@ def main() -> None:
     if not merged_polars:
         raw_parts = [pd.read_parquet(p) for p in part_paths]
         non_empty = [df for df in raw_parts if not df.empty]
-        raw_all = pd.concat(non_empty, ignore_index=True) if non_empty else pd.DataFrame(columns=RAW_COLS)
+        raw_all = pd.concat(non_empty, ignore_index=True) if non_empty else _empty_raw_df()
         _atomic_to_parquet(raw_all, raw_pq)
         print(f"[RAW] Saved {len(raw_all):,} raw boxes -> {raw_pq}", flush=True)
         if not args.skip_post:
