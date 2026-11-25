@@ -34,7 +34,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>BKK-Pulse V3.4 — Friend vs V3.4 Visual Comparison</title>
+<title>BKK-Pulse — Friend vs Lean V3.5+ Visual Comparison</title>
 <style>
   :root {
     --bg: #0b1020; --panel: #131a2e; --panel2: #1a233d; --border: #2a375e;
@@ -134,7 +134,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <body>
 <header>
   <div>
-    <h1>BKK-Pulse V3.4 — เทียบภาพผลลัพธ์ ของเพื่อน vs ของคุณ (Modal A100)</h1>
+    <h1 id="pageTitle">BKK-Pulse Lean V3.5+ — เทียบภาพผลลัพธ์ ของเพื่อน vs ของคุณ (Modal A100)</h1>
     <div class="sub" id="datasetInfo">กำลังโหลดข้อมูล...</div>
   </div>
   <div class="sub">คีย์ลัด: <b>← / →</b> เปลี่ยนภาพ • <b>B</b> เปิด/ปิดกรอบรถ • <b>R</b> เปิด/ปิดเส้นถนน ROI</div>
@@ -147,7 +147,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <option value="disputed">เรียงตามจุดที่ต่างกันมากสุด (Disputed)</option>
     <option value="truck_swap">แก้กระบะเป็นรถบรรทุก (Truck Swap)</option>
     <option value="missing">ของเพื่อนตกหล่นเยอะ (Missing Vehicles)</option>
-    <option value="vlm">เฟรมที่มี Qwen2.5-VL Judge ตรวจแล้ว</option>
+    <option value="vlm">เฟรมที่มี VLM Judge ตรวจแล้ว</option>
     <option value="night">กลางคืน (19:00–21:59)</option>
     <option value="twilight">ช่วงพลบค่ำ 18:00 (Twilight)</option>
     <option value="all">ทั้งหมด (เรียงตามเวลา)</option>
@@ -157,7 +157,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <span class="nav-info" id="navInfo">0 / 0</span>
   <button id="nextBtn" class="primary">ถัดไป ▶</button>
   <div class="toggle-group">
-    <label><input type="checkbox" id="chkBoxes" checked /> กรอบรถ V3.4</label>
+    <label><input type="checkbox" id="chkBoxes" checked /> กรอบรถ V3.5+</label>
     <label><input type="checkbox" id="chkLabels" checked /> ชื่อคลาส+Conf</label>
     <label><input type="checkbox" id="chkRoi" checked /> ขอบถนน ROI</label>
   </div>
@@ -174,13 +174,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <div class="canvas-wrap"><canvas id="cvLeft"></canvas></div>
     <div class="stats-grid" id="statsLeft"></div>
     <div class="legend">
-      <span><i class="dot" style="background:#94a3b8"></i> ภาพต้นฉบับจาก CCTV (ใช้เทียบกับจำนวนที่ของเพื่อนรายงาน)</span>
+      <span><i class="dot" style="background:#94a3b8"></i> ภาพกรอบจริงจากของเพื่อน (all_annotated_frames.zip)</span>
     </div>
   </div>
 
   <div class="card">
     <div class="card-head">
-      <h2>ฝั่งขวา: ของคุณ (BKK-Pulse V3.4 — 5 Experts + ProbEn + Student)</h2>
+      <h2 id="rightTitle">ฝั่งขวา: ของคุณ (BKK-Pulse Lean V3.5+ — 5 Experts + ProbEn + Containment)</h2>
       <span class="sub" id="rightSub"></span>
     </div>
     <div class="canvas-wrap"><canvas id="cvRight"></canvas></div>
@@ -196,7 +196,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 </div>
 
 <div class="vlm-bar" id="vlmBar"></div>
-<div class="hint">หมายเหตุ: กรอบสีฝั่งขวาคือ ProbEn Active Teacher Boxes (หลัง Cal-DETR + SAHI-IOS + NWD + Perspective Law) ส่วนตัวเลขฝั่งขวาคือผลสุดท้ายหลังรวม Joint Student V3.4</div>
+<div class="hint">หมายเหตุ: กรอบสีฝั่งขวาคือ ProbEn Active Boxes (หลัง Cal-DETR + NWD/IoS + Containment Pruning + Two-Timescale Static + Self-Calibrated Truck Sanity)</div>
 
 <script>
 const CLS_COLORS = { car: '#38bdf8', motorcycle: '#facc15', bus: '#e879f9', truck: '#fb923c' };
@@ -219,8 +219,13 @@ function fmtDelta(v) {
 }
 
 function renderSummary(s) {
+  const pv = s.pipeline_version || 'V3.5+';
+  const verTag = pv.includes('3.5') ? 'Lean V3.5+' : 'V3.4';
+  document.title = `BKK-Pulse ${verTag} — Friend vs ${verTag} Visual Comparison`;
+  document.getElementById('pageTitle').textContent = `BKK-Pulse ${verTag} — เทียบภาพผลลัพธ์ ของเพื่อน vs ของคุณ (${s.out_dir_name || ''})`;
+  document.getElementById('rightTitle').textContent = `ฝั่งขวา: ของคุณ (BKK-Pulse ${verTag} — ${pv})`;
   document.getElementById('datasetInfo').textContent =
-    `Dataset: ${s.rows.toLocaleString()} เฟรม (${s.n_cams} กล้อง) • VLM ตรวจแล้ว ${s.n_vlm} เฟรม • 18:00 FG: ${s.hour_18_fg_old} → ${s.hour_18_fg_v3}`;
+    `Pipeline: ${pv} • Dataset: ${s.rows.toLocaleString()} เฟรม (${s.n_cams} กล้อง) • VLM ตรวจแล้ว ${s.n_vlm} เฟรม • 18:00 FG: ${s.hour_18_fg_old} → ${s.hour_18_fg_v3}`;
   const t = s.totals;
   const truckPct = t.truck_count.old > 0 ? (((t.truck_count.v3 - t.truck_count.old) / t.truck_count.old) * 100).toFixed(1) : '0.0';
   document.getElementById('kpiBar').innerHTML = `
@@ -486,6 +491,7 @@ class CompareDataStore:
         self.summary["cams"] = sorted(int(c) for c in m["cam_id"].unique())
         self.summary["n_cams"] = len(self.summary["cams"])
         self.summary["n_vlm"] = len(self.vlm_map)
+        self.summary["out_dir_name"] = out_dir.name
 
     def read_image_bytes(self, cam_id: int, ts_str: str) -> bytes | None:
         ts_clean = ts_str.replace("-", "").replace(":", "").replace(" ", "_")
