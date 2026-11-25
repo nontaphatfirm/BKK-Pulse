@@ -102,6 +102,10 @@ def run_bkk_pulse_v34(dry_run: bool = False, skip_vlm: bool = False, force_rerun
         shutil.rmtree(suite_dir)
     suite_dir.mkdir(parents=True, exist_ok=True)
     shutil.unpack_archive(str(suite_zip), str(suite_dir))
+    if not (suite_dir / "colab_fast_verify_60k.py").exists():
+        nested = next(suite_dir.rglob("colab_fast_verify_60k.py"), None)
+        if nested is not None:
+            suite_dir = nested.parent
 
     data_dir.mkdir(parents=True, exist_ok=True)
     if not (data_dir / ".unpacked.ok").exists():
