@@ -1,0 +1,19 @@
+{
+  "source_rows": 73769,
+  "frames": 4728,
+  "pairs_ios_gt_065_before": 3236,
+  "pairs_ios_gt_065_after": 721,
+  "removed_by_rule": 2311,
+  "remaining_boxes": 71458,
+  "self_check": "pass",
+  "cam_ids": [
+    26,
+    126,
+    136,
+    395,
+    432,
+    595,
+    599,
+    1815
+  ]
+}

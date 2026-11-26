@@ -1,0 +1,24 @@
+{
+  "gpu": "NVIDIA L40S",
+  "det_winner": "rfdetr:large",
+  "dev_cams": [
+    26,
+    136
+  ],
+  "blind_cams": [
+    1815,
+    599,
+    432,
+    595,
+    395,
+    126
+  ],
+  "n_blind6_imgs": 3552,
+  "n_all8_imgs": 4759,
+  "t_blind6_gpu_s": 428.61,
+  "t_post8_s": 28.22,
+  "blind6_img_per_s": 8.29,
+  "projected_60029_gpu_min": 120.73,
+  "projected_60029_gpu_cost_usd_l40s_195hr": 3.92,
+  "raw_all8_rows": 1567124
+}

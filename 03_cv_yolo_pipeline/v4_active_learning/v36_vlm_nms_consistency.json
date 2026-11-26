@@ -1,0 +1,13 @@
+{
+  "matched_frames": 48,
+  "consistent_frames_including_zero": 39,
+  "consistent_nonzero_frames": 28,
+  "before_mae_vlm_consistent_including_zero": 8.435897435897436,
+  "after_mae_vlm_consistent_including_zero": 8.025641025641026,
+  "before_mae_vlm_consistent": 6.25,
+  "after_mae_vlm_consistent": 6.035714285714286,
+  "before_mae_all48": 10.541666666666666,
+  "after_mae_all48": 10.291666666666666,
+  "mean_boxes_removed_per_frame": 0.75,
+  "note": "VLM judgments are not ground truth; this is a consistency proxy only."
+}

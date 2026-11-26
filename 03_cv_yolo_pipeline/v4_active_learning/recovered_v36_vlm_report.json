@@ -1,0 +1,59 @@
+{
+  "vlm_model": "Qwen/Qwen3-VL-8B-Instruct",
+  "n_vlm_verified": 48,
+  "n_vlm_consistent": 39,
+  "inconsistent_count": 9,
+  "parse_fail_count": 0,
+  "missing_img_count": 0,
+  "friend_vs_vlm_mae": 7.256,
+  "friend_vs_vlm_mae_ci95": [
+    4.845,
+    9.823
+  ],
+  "friend_within_3_pct": 48.72,
+  "verifier_vs_vlm_mae": null,
+  "verifier_vs_vlm_mae_ci95": null,
+  "verifier_within_3_pct": null,
+  "friend_truck_sum": 13,
+  "vlm_truck_sum": 4,
+  "by_stratum": {
+    "BLIND_DAY": {
+      "n": 10,
+      "friend_mae": 11.8,
+      "verifier_mae": null,
+      "verifier_within_3_pct": null
+    },
+    "BLIND_NIGHT_CLEAR": {
+      "n": 11,
+      "friend_mae": 6.182,
+      "verifier_mae": null,
+      "verifier_within_3_pct": null
+    },
+    "BLIND_NIGHT_RAIN": {
+      "n": 9,
+      "friend_mae": 5.889,
+      "verifier_mae": null,
+      "verifier_within_3_pct": null
+    },
+    "DEV_DAY": {
+      "n": 3,
+      "friend_mae": 1.0,
+      "verifier_mae": null,
+      "verifier_within_3_pct": null
+    },
+    "DEV_NIGHT": {
+      "n": 6,
+      "friend_mae": 6.833,
+      "verifier_mae": null,
+      "verifier_within_3_pct": null
+    }
+  },
+  "v36_joint_n_matched": 39,
+  "v36_joint_vs_vlm_mae": 8.436,
+  "v36_joint_vs_vlm_mae_ci95": [
+    6.011,
+    11.142
+  ],
+  "v36_joint_within_3_pct": 30.77,
+  "v36_joint_truck_sum": 8
+}
