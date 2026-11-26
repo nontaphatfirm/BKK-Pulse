@@ -15,5 +15,7 @@
   "inference_seconds": 351.16,
   "manifest_sha256": "ee7302f409c9b07fbace4fb36cd4a212a9f7b6b82ac41a61da3364f8f67c58e1",
   "source_zip_sha256": "96261e15d00d452cad3d5693024c6ae122438d0cfe6e5af26f49b6d621cd30a6",
-  "proposal_semantics": "V3.6 raw detections fused by class/model for human review; not labels or accuracy ground truth"
+  "proposal_semantics": "V3.6 raw detections fused by class/model for human review; not labels or accuracy ground truth",
+  "manifest_csv_clean_sha256": "a670cc0433bd24e7f835895588def3656d199786f28a4e5743513b9c1b96eec2",
+  "manifest_csv_note": "Regenerated selected_frames.csv from selected_frames.parquet with LF line endings (eliminated 964 blank CRLF lines). Original manifest_sha256 preserved."
 }

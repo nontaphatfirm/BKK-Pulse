@@ -1,0 +1,39 @@
+{
+  "frames_total": 964,
+  "frames_with_boxes": 948,
+  "include_outside_roi": false,
+  "raw_boxes": 35540,
+  "kept_boxes": 9449,
+  "mean_boxes_per_frame": 9.8,
+  "same_class_ios_gt_065_after": 35,
+  "class_counts": {
+    "car": 6680,
+    "bus": 236,
+    "motorcycle": 1836,
+    "truck": 697
+  },
+  "class_pct": {
+    "car": 70.7,
+    "bus": 2.5,
+    "motorcycle": 19.43,
+    "truck": 7.38
+  },
+  "mean_by_sampling_reason": {
+    "day_clean_stratified": 10.35,
+    "night_hard_failure_signal": 8.12,
+    "validation_stratified": 7.71,
+    "heldout_test_stratified": 10.46
+  },
+  "filter_breakdown": {
+    "raw": 35540,
+    "conf_or_heavy_rejected": 5497,
+    "conf_rejected": 18504,
+    "cross_4w_removed": 910,
+    "same_class_nms_removed": 243,
+    "kept": 9449,
+    "roi_rejected": 794,
+    "outside_roi_giant_or_heavy_rejected": 87,
+    "cross_2w4w_removed": 55,
+    "invalid_tiny": 1
+  }
+}

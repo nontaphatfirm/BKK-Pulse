@@ -204,12 +204,13 @@ def main():
     if a.emit_stdout:
         print('@@SPLITS@@'+json.dumps(splits))
         print('@@CSV@@')
-        print(selected.to_csv(index=False))
+        print(selected.to_csv(index=False, lineterminator='\n'), end='')
         audit=m.copy(); audit['night_hard']=audit.is_night | (audit.brightness_mean<65) | (audit.glare_ratio>.04)
         report=['# Friend 60K Failure-Signal Audit','',f'- Rows joined to valid, non-excluded manifest frames: {len(m):,}',f'- Cameras: {m.cam_id.nunique()}',f'- Frames flagged night/dark/glare: {int(audit.night_hard.sum()):,}',f'- High foreground/occupancy mismatch (top 1%): {int((audit.failure_score>=audit.failure_score.quantile(.99)).sum()):,}','', 'Weak-label sampling signals only; these are not verified detector errors or ground truth.']
         print('@@REPORT@@'+'\\n'.join(report))
         return
     selected.to_parquet(a.out_dir/'selected_frames.parquet',index=False)
+    (a.out_dir/'selected_frames.csv').write_text(selected.to_csv(index=False, lineterminator='\n'), encoding='utf-8')
     (a.out_dir/'camera_split.json').write_text(json.dumps(splits,indent=2),encoding='utf-8')
     audit=m.copy(); audit['night_hard']=audit.is_night | (audit.brightness_mean<65) | (audit.glare_ratio>.04)
     report=['# Friend 60K Failure-Signal Audit','',f'- Rows joined to valid, non-excluded manifest frames: {len(m):,}',f'- Cameras: {m.cam_id.nunique()}',f'- Frames flagged night/dark/glare: {int(audit.night_hard.sum()):,}',f'- High foreground/occupancy mismatch (top 1%): {int((audit.failure_score>=audit.failure_score.quantile(.99)).sum()):,}','', 'These are weak-label sampling signals from the existing counts, not verified detector errors or ground truth. Inspect source frames before making accuracy claims.','', '## Selected sample sizes','',json.dumps(splits['counts'],indent=2)]

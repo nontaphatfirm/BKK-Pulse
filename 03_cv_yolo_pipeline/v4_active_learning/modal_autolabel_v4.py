@@ -232,18 +232,38 @@ def run_selected_autolabel():
     if not raw_path.is_file():
         raise FileNotFoundError(raw_path)
     raw = pd.read_parquet(raw_path)
-    proposals, stats = _fuse_proposals(raw, rows)
+    proposals_raw, stats = _fuse_proposals(raw, rows)
     output_dir = Path(MOUNT) / "outputs_v4_autolabel"
     output_dir.mkdir(parents=True, exist_ok=True)
-    proposals_path = output_dir / "v4_proposals.json"
-    proposals_path.write_text(json.dumps(proposals, ensure_ascii=False), encoding="utf-8")
+    (output_dir / "v4_proposals_raw.json").write_text(
+        json.dumps(proposals_raw, ensure_ascii=False), encoding="utf-8"
+    )
+    # Apply CPU confidence, ROI/border-aware, and Foot-Point NMS filter before saving clean review proposals.
+    filter_script = inputs / "v4" / "filter_v4_proposals.py"
+    if filter_script.is_file():
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("filter_v4_proposals", filter_script)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        rois_obj = json.loads(roi_path.read_text(encoding="utf-8")).get("cameras", {})
+        cleaned, clean_report = mod.filter_all_proposals(proposals_raw, rows, rois_obj)
+    else:
+        cleaned = {
+            k: [b for b in v if float(b.get("p", 0.0)) >= (0.44 if len(b.get("support_models", [])) <= 1 else 0.22)]
+            for k, v in proposals_raw.items()
+        }
+        clean_report = {"kept_boxes": sum(map(len, cleaned.values())), "filter_mode": "inline_fallback"}
+    (output_dir / "v4_proposals_clean.json").write_text(json.dumps(cleaned, ensure_ascii=False), encoding="utf-8")
+    (output_dir / "v4_proposals_clean_report.json").write_text(json.dumps(clean_report, indent=2), encoding="utf-8")
+    (output_dir / "v4_proposals.json").write_text(json.dumps(cleaned, ensure_ascii=False), encoding="utf-8")
     stats.update({
         "selected_frames": len(rows), "cameras": len(camera_ids), "raw_boxes": len(raw),
+        "clean_proposal_boxes": clean_report.get("kept_boxes"),
         "gpu": torch.cuda.get_device_name(0), "models": models,
         "inference_seconds": round(time.perf_counter() - start, 2),
         "manifest_sha256": hashlib.sha256(manifest_path.read_bytes()).hexdigest(),
         "source_zip_sha256": hashlib.sha256(clean_zip.read_bytes()).hexdigest(),
-        "proposal_semantics": "V3.6 raw detections fused by class/model for human review; not labels or accuracy ground truth",
+        "proposal_semantics": "V3.6 raw detections fused and filtered by confidence/ROI/Foot-Point NMS for human review; not labels or accuracy ground truth",
     })
     (output_dir / "v4_autolabel_timing.json").write_text(json.dumps(stats, indent=2), encoding="utf-8")
     VOLUME.commit()
