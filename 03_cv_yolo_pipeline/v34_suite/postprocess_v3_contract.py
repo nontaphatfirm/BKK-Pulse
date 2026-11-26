@@ -24,7 +24,10 @@ from pathlib import Path
 import time
 from typing import Any
 
-import cv2
+try:
+    import cv2
+except ImportError:
+    cv2 = None  # type: ignore[assignment]
 import numpy as np
 import pandas as pd
 
@@ -59,6 +62,27 @@ def load_rois(rois_path: Path) -> dict[int, dict[str, Any]]:
 
 
 def build_roi_mask(roi_info: dict[str, Any] | None, w: int, h: int) -> np.ndarray:
+    if cv2 is None:
+        from PIL import Image, ImageDraw
+
+        img = Image.new("L", (w, h), 0)
+        dr = ImageDraw.Draw(img)
+        if roi_info:
+            for poly in roi_info.get("polygons_norm") or []:
+                pts = [
+                    (
+                        max(0, min(w - 1, int(round(px * w)))),
+                        max(0, min(h - 1, int(round(py * h)))),
+                    )
+                    for px, py in poly
+                ]
+                if len(pts) >= 3:
+                    dr.polygon(pts, fill=255)
+        mask = np.asarray(img, dtype=np.uint8)
+        if not mask.any():
+            mask[:, :] = 255
+        return mask > 0
+
     mask = np.zeros((h, w), dtype=np.uint8)
     if roi_info:
         for poly in roi_info.get("polygons_norm") or []:

@@ -18,7 +18,10 @@ from __future__ import annotations
 
 from typing import Any
 
-import cv2
+try:
+    import cv2
+except ImportError:
+    cv2 = None  # type: ignore[assignment]
 import numpy as np
 import pandas as pd
 

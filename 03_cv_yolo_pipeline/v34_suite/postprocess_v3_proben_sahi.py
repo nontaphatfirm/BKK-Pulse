@@ -25,7 +25,10 @@ import time
 from typing import Any
 from zipfile import ZipFile
 
-import cv2
+try:
+    import cv2
+except ImportError:
+    cv2 = None  # type: ignore[assignment]
 import numpy as np
 import pandas as pd
 
@@ -67,6 +70,8 @@ FAM_UVH26 = 2
 FAM_BDD100K = 3
 FAM_RTDETR = 4
 FAM_STUDENT = 5
+FAM_V4_RFDETR = 6
+FAM_V4_YOLO = 7
 
 FAMILY_WEIGHTS: dict[int, dict[str, float]] = {
     FAM_COCO: {"car": 1.15, "motorcycle": 1.05, "bus": 1.25, "truck": 1.25},
@@ -75,10 +80,141 @@ FAMILY_WEIGHTS: dict[int, dict[str, float]] = {
     FAM_BDD100K: {"car": 1.05, "motorcycle": 0.96, "bus": 0.98, "truck": 0.85},
     FAM_RTDETR: {"car": 0.72, "motorcycle": 0.65, "bus": 0.78, "truck": 0.68},
     FAM_STUDENT: {"car": 0.95, "motorcycle": 0.95, "bus": 0.92, "truck": 0.85},
+    FAM_V4_RFDETR: {"car": 1.00, "motorcycle": 1.00, "bus": 1.00, "truck": 1.00},
+    FAM_V4_YOLO: {"car": 1.00, "motorcycle": 1.00, "bus": 1.00, "truck": 1.00},
 }
 
 CLS_TO_ID = {c: i for i, c in enumerate(CANONICAL_CLASSES)}
 ID_TO_CLS = {i: c for i, c in enumerate(CANONICAL_CLASSES)}
+
+
+def align_rider_bike_boxes(
+    moto_boxes: list[dict[str, Any]],
+    rider_boxes: list[dict[str, Any]],
+    four_w_boxes: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Align COCO-schema rider auxiliaries with motorcycle detections before clustering.
+
+    Riders are never emitted as standalone vehicles; only riders strictly above a motorcycle
+    with x_IoS >= 0.45 and 4W overlap IoS < 0.65 are unioned into the motorcycle box.
+    """
+    four_w = four_w_boxes or []
+    aligned_motos: list[dict[str, Any]] = []
+    valid_riders: list[tuple[dict[str, Any], tuple[float, float, float, float]]] = []
+    for r in rider_boxes:
+        rx = tuple(float(v) for v in r["xyxy"])
+        if rx[2] <= rx[0] or rx[3] <= rx[1]:
+            continue
+        max_4w_ios = max((_ios_tuple(rx, tuple(float(v) for v in fw["xyxy"])) for fw in four_w), default=0.0)
+        if max_4w_ios < 0.65:
+            valid_riders.append((r, rx))
+
+    for m in moto_boxes:
+        mx = tuple(float(v) for v in m["xyxy"])
+        mw = max(1.0, mx[2] - mx[0])
+        mh = max(1.0, mx[3] - mx[1])
+        best_r = None
+        best_rx = None
+        best_xios = 0.0
+        for r, rx in valid_riders:
+            rw = max(1.0, rx[2] - rx[0])
+            x_inter = max(0.0, min(mx[2], rx[2]) - max(mx[0], rx[0]))
+            x_ios = x_inter / max(1.0, min(mw, rw))
+            if (
+                x_ios >= 0.45
+                and rx[1] < mx[1]
+                and (mx[1] - 0.25 * mh) <= rx[3] <= (mx[3] + 0.15 * mh)
+                and x_ios > best_xios
+            ):
+                best_xios = x_ios
+                best_r = r
+                best_rx = rx
+        out_m = dict(m)
+        if best_rx is not None and best_r is not None:
+            out_m["xyxy"] = (
+                min(mx[0], best_rx[0]),
+                min(mx[1], best_rx[1]),
+                max(mx[2], best_rx[2]),
+                max(mx[3], best_rx[3]),
+            )
+            out_m["aligned_rider"] = True
+            out_m["source_boxes"] = [mx, best_rx]
+        else:
+            out_m["aligned_rider"] = False
+            out_m["source_boxes"] = [mx]
+        aligned_motos.append(out_m)
+    return aligned_motos
+
+
+def box_in_roi_v4(
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    roi_mask: np.ndarray,
+    e_area: float = 0.0,
+    n_m: int = 1,
+    p_fused: float = 0.0,
+    include_outside_roi: bool = False,
+) -> bool:
+    """V4 ROI gate with border-truncation relaxation and optional training-crop passthrough."""
+    if include_outside_roi:
+        return True
+    if box_in_roi(x1, y1, x2, y2, roi_mask):
+        return True
+    fh, fw = roi_mask.shape[:2]
+    touches_border = (x1 <= 0.01 * fw) or (x2 >= 0.99 * fw) or (y2 >= 0.99 * fh)
+    if not touches_border or n_m < 2 or p_fused < 0.55:
+        return False
+    b_area = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+    if e_area > 0.0 and b_area > 1.50 * e_area:
+        return False
+    ix1, iy1 = max(0, min(fw - 1, int(round(x1)))), max(0, min(fh - 1, int(round(y1))))
+    ix2, iy2 = max(ix1 + 1, min(fw, int(round(x2)))), max(iy1 + 1, min(fh, int(round(y2))))
+    roi_frac = float(roi_mask[iy1:iy2, ix1:ix2].mean())
+    return roi_frac >= 0.18
+
+
+def prune_v4_footpoint_nms(
+    dets: list[tuple[int, tuple[float, float, float, float], float]],
+) -> tuple[list[tuple[int, tuple[float, float, float, float], float]], int]:
+    """Apply V4 same-class Foot-Point NMS (2W vertical/foot containment, 4W nested sub-box)."""
+    if len(dets) <= 1:
+        return dets, 0
+    ordered = sorted(dets, key=lambda d: float(d[2]), reverse=True)
+    kept: list[tuple[int, tuple[float, float, float, float], float]] = []
+    removed = 0
+    for cls_b, bx, p_b in ordered:
+        bw = max(1.0, bx[2] - bx[0])
+        bh = max(1.0, bx[3] - bx[1])
+        cxb = 0.5 * (bx[0] + bx[2])
+        db = math.hypot(bw, bh)
+        ab = bw * bh
+        drop = False
+        for cls_a, ax, _ in kept:
+            if cls_a != cls_b:
+                continue
+            ov = _ios_tuple(ax, bx)
+            aw = max(1.0, ax[2] - ax[0])
+            ah = max(1.0, ax[3] - ax[1])
+            aa = aw * ah
+            if cls_b == 1:
+                cxa = 0.5 * (ax[0] + ax[2])
+                da = math.hypot(aw, ah)
+                xios = max(0.0, min(ax[2], bx[2]) - max(ax[0], bx[0])) / max(1.0, min(aw, bw))
+                foot_norm = math.hypot(cxa - cxb, ax[3] - bx[3]) / max(1e-6, min(da, db))
+                aligned = abs(ax[3] - bx[3]) <= 0.25 * max(ah, bh)
+                dup = (ov >= 0.68 and xios >= 0.65 and aligned) or (ov >= 0.78 and foot_norm <= 0.38) or (ov >= 0.85)
+            else:
+                dup = (ov >= 0.75 and min(aa, ab) < 0.55 * max(aa, ab)) or (ov >= 0.84)
+            if dup:
+                drop = True
+                break
+        if drop:
+            removed += 1
+        else:
+            kept.append((cls_b, bx, p_b))
+    return kept, removed
 
 
 def _atomic_to_parquet(df: pd.DataFrame, dst: Path) -> None:
@@ -102,8 +238,18 @@ def _atomic_write_text(text: str, dst: Path) -> None:
     os.replace(tmp, dst)
 
 
-def classify_model_family(model_name: str) -> int:
+def classify_model_family(model_name: str, profile: str = "v35_5teacher") -> int:
     s = str(model_name).lower()
+    if any(k in s for k in ("bkk_rfdetr", "bkk-rfdetr", "v4_rfdetr", "v4-rfdetr")):
+        return FAM_V4_RFDETR
+    if any(k in s for k in ("bkk_uvh", "bkk-uvh", "v4_uvh", "v4_yolo", "v4-yolo")):
+        return FAM_V4_YOLO
+    if profile == "v4_adapted":
+        if any(k in s for k in ("rtdetr", "rt-detr", "dfine", "rfdetr")):
+            return FAM_V4_RFDETR
+        if "visdrone" in s:
+            return FAM_VISDRONE
+        return FAM_V4_YOLO
     if "student" in s:
         return FAM_STUDENT
     if any(k in s for k in ("rtdetr", "rt-detr", "dfine", "rfdetr")):
@@ -184,7 +330,9 @@ def _nwd_tuple(a: tuple[float, float, float, float], b: tuple[float, float, floa
     return math.exp(-math.sqrt(w2_sq) / c_px)
 
 
-def calibrate_boxes_vectorized(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int], dict[int, int]]:
+def calibrate_boxes_vectorized(
+    df: pd.DataFrame, profile: str = "v35_5teacher"
+) -> tuple[pd.DataFrame, dict[str, int], dict[int, int]]:
     """Apply Cal-DETR per-family, per-class logit shift and temperature scaling via vectorized NumPy."""
     if df.empty:
         out = df.copy()
@@ -197,32 +345,33 @@ def calibrate_boxes_vectorized(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str
 
     m_names = sorted(df["model"].astype(str).unique().tolist())
     model_id_map = {m: idx for idx, m in enumerate(m_names)}
-    model_fam_map = {idx: classify_model_family(m) for m, idx in model_id_map.items()}
-    fam_by_name = {m: classify_model_family(m) for m in m_names}
+    model_fam_map = {idx: classify_model_family(m, profile=profile) for m, idx in model_id_map.items()}
+    fam_by_name = {m: classify_model_family(m, profile=profile) for m in m_names}
 
     m_idx = df["model"].astype(str).map(model_id_map).to_numpy(dtype=np.int16)
     f_arr = df["model"].astype(str).map(fam_by_name).to_numpy(dtype=np.int8)
     c_arr = df["canon_cls"].to_numpy()
 
     shift = np.zeros(len(df), dtype=np.float64)
-    temp = np.full(len(df), 1.05, dtype=np.float64)
+    temp = np.full(len(df), 1.0 if profile == "v4_adapted" else 1.05, dtype=np.float64)
 
-    is_vis = f_arr == FAM_VISDRONE
-    is_uvh = f_arr == FAM_UVH26
-    is_bdd = f_arr == FAM_BDD100K
-    is_rtdetr = f_arr == FAM_RTDETR
-    is_student = f_arr == FAM_STUDENT
+    if profile != "v4_adapted":
+        is_vis = f_arr == FAM_VISDRONE
+        is_uvh = f_arr == FAM_UVH26
+        is_bdd = f_arr == FAM_BDD100K
+        is_rtdetr = f_arr == FAM_RTDETR
+        is_student = f_arr == FAM_STUDENT
 
-    is_heavy = (c_arr == "truck") | (c_arr == "bus")
-    is_moto = c_arr == "motorcycle"
+        is_heavy = (c_arr == "truck") | (c_arr == "bus")
+        is_moto = c_arr == "motorcycle"
 
-    # Cal-DETR logit calibration across all 6 detector families
-    shift[is_rtdetr] = np.where(is_heavy[is_rtdetr], 0.72, np.where(is_moto[is_rtdetr], 0.58, 0.52))
-    shift[is_student] = np.where(is_heavy[is_student], 0.45, 0.35)
-    temp[is_student] = 1.35
-    shift[is_vis] = np.where(c_arr[is_vis] == "truck", 0.30, np.where(c_arr[is_vis] == "bus", 0.25, np.where(is_moto[is_vis], -0.05, 0.05)))
-    shift[is_uvh] = np.where(c_arr[is_uvh] == "truck", 0.15, np.where(c_arr[is_uvh] == "bus", 0.10, -0.04))
-    shift[is_bdd] = np.where(c_arr[is_bdd] == "truck", 0.20, np.where(c_arr[is_bdd] == "bus", 0.10, 0.05))
+        # Cal-DETR logit calibration across all 6 detector families (zero-shot V3.5/V3.6)
+        shift[is_rtdetr] = np.where(is_heavy[is_rtdetr], 0.72, np.where(is_moto[is_rtdetr], 0.58, 0.52))
+        shift[is_student] = np.where(is_heavy[is_student], 0.45, 0.35)
+        temp[is_student] = 1.35
+        shift[is_vis] = np.where(c_arr[is_vis] == "truck", 0.30, np.where(c_arr[is_vis] == "bus", 0.25, np.where(is_moto[is_vis], -0.05, 0.05)))
+        shift[is_uvh] = np.where(c_arr[is_uvh] == "truck", 0.15, np.where(c_arr[is_uvh] == "bus", 0.10, -0.04))
+        shift[is_bdd] = np.where(c_arr[is_bdd] == "truck", 0.20, np.where(c_arr[is_bdd] == "bus", 0.10, 0.05))
 
     cal_z = np.clip((z - shift) / temp, -20.0, 20.0)
     cal_p = 1.0 / (1.0 + np.exp(-cal_z))
@@ -485,6 +634,8 @@ def fuse_and_filter_camera(
     bg_night_str: str = "",
     arr_is3w: np.ndarray | None = None,
     out_frame_consensus: list[float] | None = None,
+    profile: str = "v35_5teacher",
+    include_outside_roi: bool = False,
 ) -> tuple[
     list[list[tuple[int, tuple[float, float, float, float], float]]],
     list[list[str]],
@@ -665,7 +816,7 @@ def fuse_and_filter_camera(
 
             for cl in dedup:
                 ab = cl["avg"]
-                if not box_in_roi(ab[0], ab[1], ab[2], ab[3], rmask_f):
+                if profile != "v4_adapted" and not box_in_roi(ab[0], ab[1], ab[2], ab[3], rmask_f):
                     continue
                 mods = cl["models"]
                 n_m = len(mods)
@@ -682,31 +833,52 @@ def fuse_and_filter_camera(
                     cls_scores[clid] += w_mc * cp
                 p_fused = _sigmoid(ell)
 
+                area_scale = (fw * fh) / (352.0 * 288.0)
+                len_scale = math.sqrt(max(0.1, area_scale))
+                min_h_2w = 8.0 * len_scale
+                min_h_4w = 7.0 * len_scale
+
                 if n_m >= 2:
-                    has_anchor = bool(fams_in_cl & {FAM_COCO, FAM_VISDRONE, FAM_UVH26})
-                    # Calibrated to L0 = logit(0.15) with keep>=0.16 (strictly positive corroboration)
-                    thr_p = (0.27 if is_eve else 0.42) if has_anchor else (0.37 if is_eve else 0.50)
+                    if profile == "v4_adapted":
+                        has_anchor = bool(fams_in_cl & {FAM_COCO, FAM_VISDRONE, FAM_UVH26, FAM_V4_RFDETR, FAM_V4_YOLO})
+                        thr_p = (0.27 if is_eve else 0.38) if has_anchor else (0.35 if is_eve else 0.45)
+                    else:
+                        has_anchor = bool(fams_in_cl & {FAM_COCO, FAM_VISDRONE, FAM_UVH26})
+                        # Calibrated to L0 = logit(0.15) with keep>=0.16 (strictly positive corroboration)
+                        thr_p = (0.27 if is_eve else 0.42) if has_anchor else (0.37 if is_eve else 0.50)
                     if p_fused < thr_p:
                         continue
                 else:
                     solo_mid, (bx, clid, cp, rc, isf, i3w) = next(iter(mods.items()))
                     solo_fam = model_fam_map.get(solo_mid, FAM_COCO)
-                    if solo_fam in (FAM_RTDETR, FAM_STUDENT):
-                        continue
-                    if solo_fam == FAM_BDD100K:
+                    if solo_fam in (FAM_V4_RFDETR, FAM_V4_YOLO):
+                        if is_2w:
+                            if (ab[3] - ab[1]) < min_h_2w or rc < (0.45 if is_eve else 0.50):
+                                continue
+                        elif (ab[3] - ab[1]) < min_h_4w or rc < (0.48 if is_eve else 0.52):
+                            continue
+                    elif solo_fam in (FAM_RTDETR, FAM_STUDENT):
+                        if profile == "v4_adapted" and solo_fam == FAM_RTDETR:
+                            if is_2w and ((ab[3] - ab[1]) < min_h_2w or rc < (0.45 if is_eve else 0.50)):
+                                continue
+                            if (not is_2w) and ((ab[3] - ab[1]) < min_h_4w or rc < (0.48 if is_eve else 0.52)):
+                                continue
+                        else:
+                            continue
+                    elif solo_fam == FAM_BDD100K:
                         if not (is_eve and isf == 1 and rc >= 0.65 and not is_2w):
                             continue
                     elif solo_fam == FAM_VISDRONE:
                         if is_2w:
-                            if (ab[3] - ab[1]) < 8.0 or rc < (0.48 if is_eve else 0.56):
+                            if (ab[3] - ab[1]) < min_h_2w or rc < (0.48 if is_eve else 0.56):
                                 continue
                         else:
                             # Keep solo VisDrone cars strict at night (>=0.56) so wet-road reflections never inflate evening curve
-                            if clid != 0 or (ab[3] - ab[1]) < 7.0 or rc < (0.56 if is_eve else 0.52):
+                            if clid != 0 or (ab[3] - ab[1]) < min_h_4w or rc < (0.56 if is_eve else 0.52):
                                 continue
                     elif solo_fam == FAM_UVH26:
                         if is_2w:
-                            if (ab[3] - ab[1]) < 8.0 or rc < (0.48 if is_eve else 0.56):
+                            if (ab[3] - ab[1]) < min_h_2w or rc < (0.48 if is_eve else 0.56):
                                 continue
                         elif not (isf == 1 and clid == 0 and rc >= (0.56 if is_eve else 0.58)):
                             continue
@@ -728,6 +900,11 @@ def fuse_and_filter_camera(
                 b_area = bw * bh
                 ew, eh, e_area = expected_car_size(law, ab[3])
 
+                if profile == "v4_adapted" and not box_in_roi_v4(
+                    ab[0], ab[1], ab[2], ab[3], rmask_f, e_area=e_area, n_m=n_m, p_fused=p_fused, include_outside_roi=include_outside_roi
+                ):
+                    continue
+
                 if best_clid == 0:
                     if (not has_3w) and ab[3] >= 0.35 * fh and bw < 0.52 * ew and b_area < 0.42 * e_area and (bh / bw) >= 1.40:
                         max_c = max(v[3] for v in mods.values())
@@ -735,18 +912,20 @@ def fuse_and_filter_camera(
                             best_clid = 1
                             cam_stats["car_to_moto"] += 1
                 elif best_clid in (2, 3):
-                    # Stage 3B: Per-camera self-calibrated sanity floor (removed fixed 0.014*W*H floor)
+                    # Stage 3B: Per-camera self-calibrated sanity floor (scale-invariant)
                     has_heavy_anchor = any(
                         (
                             (model_fam_map.get(mid, FAM_COCO) == FAM_COCO and v[1] == best_clid and v[3] >= 0.38)
                             or (model_fam_map.get(mid, FAM_COCO) == FAM_UVH26 and v[4] == 1 and v[1] == best_clid and v[3] >= 0.45)
                             or (model_fam_map.get(mid, FAM_COCO) == FAM_BDD100K and v[1] == best_clid and v[3] >= 0.40)
+                            or (model_fam_map.get(mid, FAM_COCO) in (FAM_V4_RFDETR, FAM_V4_YOLO) and v[1] == best_clid and v[3] >= 0.42)
+                            or (profile == "v4_adapted" and model_fam_map.get(mid, FAM_COCO) == FAM_RTDETR and v[1] == best_clid and v[3] >= 0.42)
                         )
                         for mid, v in mods.items()
                     )
                     same_cnt = sum(1 for v in mods.values() if v[1] == best_clid)
                     multi_same = (same_cnt >= 2) and (b_area >= 1.35 * e_area)
-                    min_heavy_area = max(80.0, 1.15 * e_area)
+                    min_heavy_area = max(80.0 * area_scale, 1.15 * e_area)
                     if not (has_heavy_anchor or multi_same) or b_area < min_heavy_area:
                         best_clid = 0
                         cam_stats["truck_to_car"] += 1
@@ -756,8 +935,11 @@ def fuse_and_filter_camera(
                 if n_m >= 2:
                     n_kept_multi += 1
 
-        # Stage 3A: Unified Strict Containment Pruning (4W vs 2W + Heavy-vehicle sub-parts + post-reclass 2W)
+        # Stage 3A: Unified Strict Containment Pruning + V4 Same-Class Foot-Point NMS
         fused_dets, n_pruned = _prune_strict_containment(fused_dets)
+        if profile == "v4_adapted":
+            fused_dets, n_fp_pruned = prune_v4_footpoint_nms(fused_dets)
+            n_pruned += n_fp_pruned
         if n_pruned:
             cam_stats["containment_pruned"] = cam_stats.get("containment_pruned", 0) + n_pruned
         per_frame_boxes.append(fused_dets)
@@ -953,7 +1135,8 @@ def _process_one_camera(
     dict[str, int],
 ]:
     """Run Cal-DETR + SAHI-IOS + NWD + ProbEn + Perspective + 4-Gate Parked Separation on one camera."""
-    cv2.setNumThreads(0)
+    if cv2 is not None:
+        cv2.setNumThreads(0)
     (
         cid,
         ts_list,
@@ -979,6 +1162,8 @@ def _process_one_camera(
         arr_rawc,
         arr_calp,
         arr_xyxy,
+        profile,
+        include_outside_roi,
     ) = task
 
     frame_consensus: list[float] = []
@@ -1005,6 +1190,8 @@ def _process_one_camera(
         bg_night_str=bg_night_str,
         arr_is3w=arr_is3w,
         out_frame_consensus=frame_consensus,
+        profile=profile,
+        include_outside_roi=include_outside_roi,
     )
 
     out_rows: list[dict[str, Any]] = []
@@ -1185,8 +1372,11 @@ def _compute_fg_fallback(
 
 
 def run_all(args: argparse.Namespace) -> None:
-    cv2.setNumThreads(0)
+    if cv2 is not None:
+        cv2.setNumThreads(0)
     t0 = time.perf_counter()
+    profile = getattr(args, "profile", "v35_5teacher")
+    include_outside_roi = bool(getattr(args, "include_outside_roi", False))
     rois = load_rois(args.rois)
     man = pd.read_parquet(args.manifest)
     if "is_valid" in man.columns:
@@ -1274,7 +1464,7 @@ def run_all(args: argparse.Namespace) -> None:
         )
         n_before = len(comb)
 
-    comb, model_id_map, model_fam_map = calibrate_boxes_vectorized(comb)
+    comb, model_id_map, model_fam_map = calibrate_boxes_vectorized(comb, profile=profile)
     comb["ts_int"] = comb["timestamp"].astype("int64")
     comb = comb.sort_values(["cam_id", "ts_int"], kind="mergesort")
     print(
@@ -1366,6 +1556,8 @@ def run_all(args: argparse.Namespace) -> None:
                 g_rawc[s_i:e_i],
                 g_calp[s_i:e_i],
                 g_xyxy[s_i:e_i],
+                profile,
+                include_outside_roi,
             )
         )
 
@@ -1689,6 +1881,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--top-vlm", type=int, default=2500)
     p.add_argument("--out-root", type=Path, default=out_def)
     p.add_argument("--workers", type=int, default=12)
+    p.add_argument("--profile", choices=["v35_5teacher", "v4_adapted"], default="v35_5teacher")
+    p.add_argument("--include-outside-roi", action="store_true")
     return p.parse_args()
 
 
