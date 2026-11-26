@@ -1,0 +1,19 @@
+{
+  "frames_with_proposals": 962,
+  "proposal_boxes": 35540,
+  "selected_frames": 964,
+  "cameras": 100,
+  "raw_boxes": 231253,
+  "gpu": "NVIDIA L40S",
+  "models": [
+    "/tmp/bkk_v4_autolabel/data/models/yolo26x.pt",
+    "/tmp/bkk_v4_autolabel/data/models/dronefreak--visdrone-yolo11x/best.pt",
+    "/tmp/bkk_v4_autolabel/data/models/iisc-aim--UVH-26/UVH-26-MV-YOLOv11-X.pt",
+    "/tmp/bkk_v4_autolabel/data/models/dronefreak--bdd100k-yolo26m/best.pt",
+    "rfdetr:large"
+  ],
+  "inference_seconds": 351.16,
+  "manifest_sha256": "ee7302f409c9b07fbace4fb36cd4a212a9f7b6b82ac41a61da3364f8f67c58e1",
+  "source_zip_sha256": "96261e15d00d452cad3d5693024c6ae122438d0cfe6e5af26f49b6d621cd30a6",
+  "proposal_semantics": "V3.6 raw detections fused by class/model for human review; not labels or accuracy ground truth"
+}
