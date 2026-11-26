@@ -1,0 +1,1110 @@
+{
+  "model": "Qwen/Qwen3-VL-8B-Instruct",
+  "frames_completed": 10,
+  "expected_frames": 184,
+  "seconds": 440.46,
+  "results": [
+    {
+      "manifest_index": 940,
+      "cam_id": 26,
+      "timestamp": "2026-08-25 20:30:42",
+      "split": "test",
+      "sampling_reason": "heldout_test_stratified",
+      "image": "26_20260825_203042.jpg",
+      "width": 352,
+      "height": 288,
+      "model": "Qwen/Qwen3-VL-8B-Instruct",
+      "input_view": "LAB luminance CLAHE, no ROI overlay",
+      "parse_status": "ok",
+      "raw_response": "{\"boxes\": [{\"bbox_1000_xyxy\": [48, 690, 325, 997], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [17, 406, 175, 656], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [17, 247, 102, 356], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [175, 194, 234, 256], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [375, 306, 444, 406], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [594, 106, 634, 156], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [625, 106, 661, 156], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [175, 256, 312, 394], \"class\": \"truck\"}]}",
+      "boxes": [
+        {
+          "x1": 16.9,
+          "y1": 198.72,
+          "x2": 114.4,
+          "y2": 287.14,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 5.98,
+          "y1": 116.93,
+          "x2": 61.6,
+          "y2": 188.93,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 5.98,
+          "y1": 71.14,
+          "x2": 35.9,
+          "y2": 102.53,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 61.6,
+          "y1": 55.87,
+          "x2": 82.37,
+          "y2": 73.73,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 132.0,
+          "y1": 88.13,
+          "x2": 156.29,
+          "y2": 116.93,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 209.09,
+          "y1": 30.53,
+          "x2": 223.17,
+          "y2": 44.93,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 220.0,
+          "y1": 30.53,
+          "x2": 232.67,
+          "y2": 44.93,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 61.6,
+          "y1": 73.73,
+          "x2": 109.82,
+          "y2": 113.47,
+          "cls": 3,
+          "class": "truck",
+          "source": "vlm_rescue_candidate"
+        }
+      ],
+      "semantics": "unverified proposals only; never ground truth"
+    },
+    {
+      "manifest_index": 943,
+      "cam_id": 126,
+      "timestamp": "2026-08-25 10:30:00",
+      "split": "test",
+      "sampling_reason": "heldout_test_stratified",
+      "image": "126_20260825_103000.jpg",
+      "width": 352,
+      "height": 288,
+      "model": "Qwen/Qwen3-VL-8B-Instruct",
+      "input_view": "LAB luminance CLAHE, no ROI overlay",
+      "parse_status": "ok",
+      "raw_response": "{\"boxes\": [{\"bbox_1000_xyxy\": [453, 731, 562, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [645, 925, 750, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [295, 475, 395, 687], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [345, 262, 412, 387], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [403, 125, 445, 187], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [462, 100, 492, 144], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [500, 100, 525, 144], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [545, 125, 583, 187], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [588, 344, 653, 462], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [488, 212, 525, 275], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [538, 256, 570, 312], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [525, 387, 562, 475], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [545, 275, 570, 337], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [492, 231, 512, 275], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [192, 200, 212, 256], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [92, 306, 117, 375], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [238, 150, 256, 200], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [275, 125, 295, 175], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [295, 100, 312, 144], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [312, 81, 330, 112], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [330, 62, 345, 94], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [345, 44, 362, 75], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [362, 25, 375, 56], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [488, 12, 500, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [500, 12, 512, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [512, 12, 525, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [525, 12, 538, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [538, 12, 550, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [550, 12, 562, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [562, 12, 575, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [575, 12, 588, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [588, 12, 600, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [600, 12, 612, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [612, 12, 625, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [625, 12, 638, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [638, 12, 650, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [650, 12, 662, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [662, 12, 675, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [675, 12, 688, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [688, 12, 700, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [700, 12, 712, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [712, 12, 725, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [725, 12, 738, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [738, 12, 750, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [750, 12, 762, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [762, 12, 775, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [775, 12, 788, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [788, 12, 800, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [800, 12, 812, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [812, 12, 825, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [825, 12, 838, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [838, 12, 850, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [850, 12, 862, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [862, 12, 875, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [875, 12, 888, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [888, 12, 900, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [900, 12, 912, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [912, 12, 925, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [925, 12, 938, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [938, 12, 950, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [950, 12, 962, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [962, 12, 975, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [975, 12, 988, 44], \"class\": \"motorcycle\"}, {\"bbox_1000_xyxy\": [988, 12, 1000, 44], \"class\": \"motorcycle\"}]}",
+      "boxes": [
+        {
+          "x1": 159.46,
+          "y1": 210.53,
+          "x2": 197.82,
+          "y2": 288.0,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 227.04,
+          "y1": 266.4,
+          "x2": 264.0,
+          "y2": 288.0,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 103.84,
+          "y1": 136.8,
+          "x2": 139.04,
+          "y2": 197.86,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 121.44,
+          "y1": 75.46,
+          "x2": 145.02,
+          "y2": 111.46,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 141.86,
+          "y1": 36.0,
+          "x2": 156.64,
+          "y2": 53.86,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 162.62,
+          "y1": 28.8,
+          "x2": 173.18,
+          "y2": 41.47,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 176.0,
+          "y1": 28.8,
+          "x2": 184.8,
+          "y2": 41.47,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 191.84,
+          "y1": 36.0,
+          "x2": 205.22,
+          "y2": 53.86,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 206.98,
+          "y1": 99.07,
+          "x2": 229.86,
+          "y2": 133.06,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 171.78,
+          "y1": 61.06,
+          "x2": 184.8,
+          "y2": 79.2,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 189.38,
+          "y1": 73.73,
+          "x2": 200.64,
+          "y2": 89.86,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 184.8,
+          "y1": 111.46,
+          "x2": 197.82,
+          "y2": 136.8,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 191.84,
+          "y1": 79.2,
+          "x2": 200.64,
+          "y2": 97.06,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 173.18,
+          "y1": 66.53,
+          "x2": 180.22,
+          "y2": 79.2,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 67.58,
+          "y1": 57.6,
+          "x2": 74.62,
+          "y2": 73.73,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 32.38,
+          "y1": 88.13,
+          "x2": 41.18,
+          "y2": 108.0,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 83.78,
+          "y1": 43.2,
+          "x2": 90.11,
+          "y2": 57.6,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 96.8,
+          "y1": 36.0,
+          "x2": 103.84,
+          "y2": 50.4,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 103.84,
+          "y1": 28.8,
+          "x2": 109.82,
+          "y2": 41.47,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 109.82,
+          "y1": 23.33,
+          "x2": 116.16,
+          "y2": 32.26,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 116.16,
+          "y1": 17.86,
+          "x2": 121.44,
+          "y2": 27.07,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 121.44,
+          "y1": 12.67,
+          "x2": 127.42,
+          "y2": 21.6,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 127.42,
+          "y1": 7.2,
+          "x2": 132.0,
+          "y2": 16.13,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 171.78,
+          "y1": 3.46,
+          "x2": 176.0,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 176.0,
+          "y1": 3.46,
+          "x2": 180.22,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 180.22,
+          "y1": 3.46,
+          "x2": 184.8,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 184.8,
+          "y1": 3.46,
+          "x2": 189.38,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 189.38,
+          "y1": 3.46,
+          "x2": 193.6,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 193.6,
+          "y1": 3.46,
+          "x2": 197.82,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 197.82,
+          "y1": 3.46,
+          "x2": 202.4,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 202.4,
+          "y1": 3.46,
+          "x2": 206.98,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 206.98,
+          "y1": 3.46,
+          "x2": 211.2,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 211.2,
+          "y1": 3.46,
+          "x2": 215.42,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 215.42,
+          "y1": 3.46,
+          "x2": 220.0,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 220.0,
+          "y1": 3.46,
+          "x2": 224.58,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 224.58,
+          "y1": 3.46,
+          "x2": 228.8,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 228.8,
+          "y1": 3.46,
+          "x2": 233.02,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 233.02,
+          "y1": 3.46,
+          "x2": 237.6,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 237.6,
+          "y1": 3.46,
+          "x2": 242.18,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 242.18,
+          "y1": 3.46,
+          "x2": 246.4,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 246.4,
+          "y1": 3.46,
+          "x2": 250.62,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 250.62,
+          "y1": 3.46,
+          "x2": 255.2,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 255.2,
+          "y1": 3.46,
+          "x2": 259.78,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 259.78,
+          "y1": 3.46,
+          "x2": 264.0,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 264.0,
+          "y1": 3.46,
+          "x2": 268.22,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 268.22,
+          "y1": 3.46,
+          "x2": 272.8,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 272.8,
+          "y1": 3.46,
+          "x2": 277.38,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 277.38,
+          "y1": 3.46,
+          "x2": 281.6,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 281.6,
+          "y1": 3.46,
+          "x2": 285.82,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 285.82,
+          "y1": 3.46,
+          "x2": 290.4,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 290.4,
+          "y1": 3.46,
+          "x2": 294.98,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 294.98,
+          "y1": 3.46,
+          "x2": 299.2,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 299.2,
+          "y1": 3.46,
+          "x2": 303.42,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 303.42,
+          "y1": 3.46,
+          "x2": 308.0,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 308.0,
+          "y1": 3.46,
+          "x2": 312.58,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 312.58,
+          "y1": 3.46,
+          "x2": 316.8,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 316.8,
+          "y1": 3.46,
+          "x2": 321.02,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 321.02,
+          "y1": 3.46,
+          "x2": 325.6,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 325.6,
+          "y1": 3.46,
+          "x2": 330.18,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 330.18,
+          "y1": 3.46,
+          "x2": 334.4,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 334.4,
+          "y1": 3.46,
+          "x2": 338.62,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 338.62,
+          "y1": 3.46,
+          "x2": 343.2,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 343.2,
+          "y1": 3.46,
+          "x2": 347.78,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 347.78,
+          "y1": 3.46,
+          "x2": 352.0,
+          "y2": 12.67,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        }
+      ],
+      "semantics": "unverified proposals only; never ground truth"
+    },
+    {
+      "manifest_index": 720,
+      "cam_id": 178,
+      "timestamp": "2026-08-30 18:21:14",
+      "split": "train",
+      "sampling_reason": "night_hard_failure_signal",
+      "image": "178_20260830_182114.jpg",
+      "width": 352,
+      "height": 288,
+      "model": "Qwen/Qwen3-VL-8B-Instruct",
+      "input_view": "LAB luminance CLAHE, no ROI overlay",
+      "parse_status": "ok",
+      "raw_response": "{\"boxes\": [{\"bbox_1000_xyxy\": [350, 575, 444, 762], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [500, 431, 562, 575], \"class\": \"car\"}, {\"bbox_100\": [550, 200, 594, 288], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [550, 181, 594, 250], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [225, 344, 262, 428], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [275, 175, 312, 231], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [294, 156, 330, 200], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [300, 134, 338, 175], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [312, 112, 350, 156], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [325, 93, 362, 134], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [338, 75, 375, 112], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [350, 56, 388, 93], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [362, 38, 400, 75], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [375, 20, 412, 56], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [388, 5, 425, 41], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [400, 0, 438, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [412, 0, 450, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [425, 0, 462, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [438, 0, 475, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [450, 0, 488, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [462, 0, 500, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [475, 0, 512, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [488, 0, 525, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [500, 0, 538, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [512, 0, 550, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [525, 0, 562, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [538, 0, 575, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [550, 0, 588, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [562, 0, 600, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [575, 0, 612, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [588, 0, 625, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [600, 0, 638, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [612, 0, 650, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [625, 0, 662, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [638, 0, 675, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [650, 0, 688, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [662, 0, 700, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [675, 0, 712, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [688, 0, 725, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [700, 0, 738, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [712, 0, 750, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [725, 0, 762, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [738, 0, 775, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [750, 0, 788, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [762, 0, 800, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [775, 0, 812, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [788, 0, 825, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [800, 0, 838, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [812, 0, 850, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [825, 0, 862, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [838, 0, 875, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [850, 0, 888, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [862, 0, 900, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [875, 0, 912, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [888, 0, 925, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [900, 0, 938, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [912, 0, 950, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [925, 0, 962, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [938, 0, 975, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [950, 0, 988, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [962, 0, 1000, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 444, 94, 562], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 412, 75, 500], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 381, 50, 462], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 350, 38, 428], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 319, 25, 381], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 288, 12, 350], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 256, 12, 319], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 225, 12, 288], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 194, 12, 256], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 162, 12, 225], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 131, 12, 194], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 100, 12, 162], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 69, 12, 131], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 38, 12, 100], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 69], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 38], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12, 0], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 0, 12,",
+      "boxes": [],
+      "semantics": "unverified proposals only; never ground truth"
+    },
+    {
+      "manifest_index": 721,
+      "cam_id": 68,
+      "timestamp": "2026-08-28 11:11:28",
+      "split": "train",
+      "sampling_reason": "night_hard_failure_signal",
+      "image": "68_20260828_111128.jpg",
+      "width": 352,
+      "height": 288,
+      "model": "Qwen/Qwen3-VL-8B-Instruct",
+      "input_view": "LAB luminance CLAHE, no ROI overlay",
+      "parse_status": "ok",
+      "raw_response": "{\"boxes\": [{\"bbox_1000_xyxy\": [536, 450, 721, 688], \"class\": \"car\"}, {\"bbox_100\": [768, 111, 810, 166], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [771, 125, 810, 175], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [821, 111, 856, 166], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [856, 111, 888, 166], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [888, 111, 921, 166], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [906, 250, 971, 350], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [856, 838, 1000, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [31, 611, 421, 997], \"class\": \"truck\"}]}",
+      "boxes": [
+        {
+          "x1": 188.67,
+          "y1": 129.6,
+          "x2": 253.79,
+          "y2": 198.14,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 271.39,
+          "y1": 36.0,
+          "x2": 285.12,
+          "y2": 50.4,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 288.99,
+          "y1": 31.97,
+          "x2": 301.31,
+          "y2": 47.81,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 301.31,
+          "y1": 31.97,
+          "x2": 312.58,
+          "y2": 47.81,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 312.58,
+          "y1": 31.97,
+          "x2": 324.19,
+          "y2": 47.81,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 318.91,
+          "y1": 72.0,
+          "x2": 341.79,
+          "y2": 100.8,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 301.31,
+          "y1": 241.34,
+          "x2": 352.0,
+          "y2": 288.0,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 10.91,
+          "y1": 175.97,
+          "x2": 148.19,
+          "y2": 287.14,
+          "cls": 3,
+          "class": "truck",
+          "source": "vlm_rescue_candidate"
+        }
+      ],
+      "semantics": "unverified proposals only; never ground truth"
+    },
+    {
+      "manifest_index": 722,
+      "cam_id": 123,
+      "timestamp": "2026-08-26 10:30:52",
+      "split": "train",
+      "sampling_reason": "night_hard_failure_signal",
+      "image": "123_20260826_103052.jpg",
+      "width": 352,
+      "height": 288,
+      "model": "Qwen/Qwen3-VL-8B-Instruct",
+      "input_view": "LAB luminance CLAHE, no ROI overlay",
+      "parse_status": "ok",
+      "raw_response": "{\"boxes\": [{\"bbox_1000_xyxy\": [388, 394, 588, 997], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [125, 444, 375, 997], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [238, 166, 394, 444], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [325, 0, 462, 208], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [0, 194, 188, 644], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [75, 0, 238, 308], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [188, 0, 308, 166], \"class\": \"car\"}]}",
+      "boxes": [
+        {
+          "x1": 136.58,
+          "y1": 113.47,
+          "x2": 206.98,
+          "y2": 287.14,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 44.0,
+          "y1": 127.87,
+          "x2": 132.0,
+          "y2": 287.14,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 83.78,
+          "y1": 47.81,
+          "x2": 138.69,
+          "y2": 127.87,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 114.4,
+          "y1": 0.0,
+          "x2": 162.62,
+          "y2": 59.9,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 0.0,
+          "y1": 55.87,
+          "x2": 66.18,
+          "y2": 185.47,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 26.4,
+          "y1": 0.0,
+          "x2": 83.78,
+          "y2": 88.7,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 66.18,
+          "y1": 0.0,
+          "x2": 108.42,
+          "y2": 47.81,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        }
+      ],
+      "semantics": "unverified proposals only; never ground truth"
+    },
+    {
+      "manifest_index": 723,
+      "cam_id": 556,
+      "timestamp": "2026-08-28 20:35:52",
+      "split": "train",
+      "sampling_reason": "night_hard_failure_signal",
+      "image": "556_20260828_203552.jpg",
+      "width": 352,
+      "height": 288,
+      "model": "Qwen/Qwen3-VL-8B-Instruct",
+      "input_view": "LAB luminance CLAHE, no ROI overlay",
+      "parse_status": "ok",
+      "raw_response": "{\"boxes\":[]}",
+      "boxes": [],
+      "semantics": "unverified proposals only; never ground truth"
+    },
+    {
+      "manifest_index": 724,
+      "cam_id": 604,
+      "timestamp": "2026-08-25 18:20:57",
+      "split": "train",
+      "sampling_reason": "night_hard_failure_signal",
+      "image": "604_20260825_182057.jpg",
+      "width": 352,
+      "height": 288,
+      "model": "Qwen/Qwen3-VL-8B-Instruct",
+      "input_view": "LAB luminance CLAHE, no ROI overlay",
+      "parse_status": "ok",
+      "raw_response": "{\"boxes\": [{\"bbox_1000_xyxy\": [270, 156, 298, 192], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [298, 148, 320, 178], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [250, 136, 270, 164], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [238, 125, 256, 151], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [225, 114, 242, 136], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [212, 103, 230, 125], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [200, 92, 218, 114], \"class\": \"car\"}, {\"bbox_1100_xyxy\": [592, 278, 630, 325], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [630, 278, 670, 325], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [670, 278, 710, 325], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [710, 278, 750, 325], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [750, 278, 790, 325], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [790, 278, 830, 325], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [830, 278, 870, 325], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [870, 278, 910, 325], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [910, 278, 950, 325], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [660, 436, 730, 512], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [750, 444, 820, 520], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [820, 478, 890, 554], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [870, 500, 950, 600], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 700, 1000, 850], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 600, 1000, 700], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 500, 1000, 600], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 400, 1000, 500], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 300, 1000, 400], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 200, 1000, 300], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 100, 1000, 200], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 0, 1000, 100], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 100, 1000, 200], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 200, 1000, 300], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 300, 1000, 400], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 400, 1000, 500], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 500, 1000, 600], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 600, 1000, 700], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 700, 1000, 850], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 800, 1000, 950], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 900, 1000, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 1000, 1000, 1100], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 1100, 1000, 1200], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 1200, 1000, 1300], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 1300, 1000, 1400], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 1400, 1000, 1500], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 1500, 1000, 1600], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 1600, 1000, 1700], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 1700, 1000, 1800], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 1800, 1000, 1900], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 1900, 1000, 2000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 2000, 1000, 2100], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 2100, 1000, 2200], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 2200, 1000, 2300], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 2300, 1000, 2400], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 2400, 1000, 2500], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 2500, 1000, 2600], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 2600, 1000, 2700], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 2700, 1000, 2800], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 2800, 1000, 2900], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 2900, 1000, 3000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 3000, 1000, 3100], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 3100, 1000, 3200], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 3200, 1000, 3300], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 3300, 1000, 3400], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 3400, 1000, 3500], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 3500, 1000, 3600], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 3600, 1000, 3700], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 3700, 1000, 3800], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 3800, 1000, 3900], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 3900, 1000, 4000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 4000, 1000, 4100], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 4100, 1000, 4200], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 4200, 1000, 4300], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 4300, 1000, 4400], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 4400, 1000, 4500], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 4500, 1000, 4600], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 4600, 1000, 4700], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 4700, 1000, 4800], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 4800, 1000, 4900], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 4900, 1000, 5000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 5000, 1000, 5100], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 5100, 1000, 5200], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 5200, 1000, 5300], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 5300, 1000, 5400], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 5400, 1000, 5500], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 5500, 1000, 5600], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 5600, 1000, 5700], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 5700, 1000, 5800], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 5800, 1000, 5900], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 5900, 1000, 6000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 6000, 1000, 6100], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 6100, 1000, 6200], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 6200, 1000, 6300], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 6300, 1000, 6400], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 6400, 1000, 6500], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 6500, 1000, 6600], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 6600, 1000, 6700], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 6700, 1000, 6800], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 6800, 1000, 6900], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 6900, 1000, 7000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 7000, 1000, 7100], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 7100, 1000, 7200], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 7200, 1000, 7300], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 7300, 1000, 7400], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 7400, 1000, 7500], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 7500, 1000, 7600], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 7600, 1000, 7700], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 7700, 1000, 7800], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 7800, 1000, 7900], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, 7900, 1000, 8000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [970, ",
+      "boxes": [],
+      "semantics": "unverified proposals only; never ground truth"
+    },
+    {
+      "manifest_index": 725,
+      "cam_id": 177,
+      "timestamp": "2026-08-28 16:21:20",
+      "split": "train",
+      "sampling_reason": "night_hard_failure_signal",
+      "image": "177_20260828_162120.jpg",
+      "width": 352,
+      "height": 288,
+      "model": "Qwen/Qwen3-VL-8B-Instruct",
+      "input_view": "LAB luminance CLAHE, no ROI overlay",
+      "parse_status": "ok",
+      "raw_response": "{\"boxes\": [{\"class\": \"bus\", \"bbox_1000_xyxy\": [620, 250, 953, 856]}, {\"class\": \"car\", \"bbox_1000_xyxy\": [775, 225, 912, 437], \"label\": \"car\"}, {\"class\": \"car\", \"bbox_1000_xyxy\": [714, 81, 825, 225], \"label\": \"car\"}, {\"class\": \"car\", \"bbox_1000_xyxy\": [662, 0, 725, 81], \"label\": \"car\"}, {\"class\": \"car\", \"bbox_1000_xyxy\": [575, 0, 656, 106], \"label\": \"car\"}, {\"class\": \"car\", \"bbox_1000_xyxy\": [925, 450, 1000, 750], \"label\": \"car\"}, {\"class\": \"motorcycle\", \"bbox_1000_xyxy\": [375, 31, 406, 131], \"label\": \"motorcycle\"}, {\"class\": \"motorcycle\", \"bbox_1000_xyxy\": [412, 856, 484, 997], \"label\": \"motorcycle\"}, {\"class\": \"motorcycle\", \"bbox_1000_xyxy\": [75, 31, 134, 131], \"label\": \"motorcycle\"}]}",
+      "boxes": [
+        {
+          "x1": 218.24,
+          "y1": 72.0,
+          "x2": 335.46,
+          "y2": 246.53,
+          "cls": 2,
+          "class": "bus",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 272.8,
+          "y1": 64.8,
+          "x2": 321.02,
+          "y2": 125.86,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 251.33,
+          "y1": 23.33,
+          "x2": 290.4,
+          "y2": 64.8,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 233.02,
+          "y1": 0.0,
+          "x2": 255.2,
+          "y2": 23.33,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 202.4,
+          "y1": 0.0,
+          "x2": 230.91,
+          "y2": 30.53,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 325.6,
+          "y1": 129.6,
+          "x2": 352.0,
+          "y2": 216.0,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 132.0,
+          "y1": 8.93,
+          "x2": 142.91,
+          "y2": 37.73,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 145.02,
+          "y1": 246.53,
+          "x2": 170.37,
+          "y2": 287.14,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 26.4,
+          "y1": 8.93,
+          "x2": 47.17,
+          "y2": 37.73,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        }
+      ],
+      "semantics": "unverified proposals only; never ground truth"
+    },
+    {
+      "manifest_index": 726,
+      "cam_id": 70,
+      "timestamp": "2026-08-29 08:16:26",
+      "split": "train",
+      "sampling_reason": "night_hard_failure_signal",
+      "image": "70_20260829_081626.jpg",
+      "width": 352,
+      "height": 288,
+      "model": "Qwen/Qwen3-VL-8B-Instruct",
+      "input_view": "LAB luminance CLAHE, no ROI overlay",
+      "parse_status": "ok",
+      "raw_response": "{\"boxes\": [{\"bbox_1000_xyxy\": [494, 597, 680, 987], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [500, 350, 630, 575], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [494, 225, 575, 387], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [500, 137, 562, 234], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [500, 100, 550, 156], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [500, 37, 544, 97], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [500, 0, 544, 47], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [375, 531, 462, 725], \"class\": \"motorcycle\"}]}",
+      "boxes": [
+        {
+          "x1": 173.89,
+          "y1": 171.94,
+          "x2": 239.36,
+          "y2": 284.26,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 176.0,
+          "y1": 100.8,
+          "x2": 221.76,
+          "y2": 165.6,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 173.89,
+          "y1": 64.8,
+          "x2": 202.4,
+          "y2": 111.46,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 176.0,
+          "y1": 39.46,
+          "x2": 197.82,
+          "y2": 67.39,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 176.0,
+          "y1": 28.8,
+          "x2": 193.6,
+          "y2": 44.93,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 176.0,
+          "y1": 10.66,
+          "x2": 191.49,
+          "y2": 27.94,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 176.0,
+          "y1": 0.0,
+          "x2": 191.49,
+          "y2": 13.54,
+          "cls": 0,
+          "class": "car",
+          "source": "vlm_rescue_candidate"
+        },
+        {
+          "x1": 132.0,
+          "y1": 152.93,
+          "x2": 162.62,
+          "y2": 208.8,
+          "cls": 1,
+          "class": "motorcycle",
+          "source": "vlm_rescue_candidate"
+        }
+      ],
+      "semantics": "unverified proposals only; never ground truth"
+    },
+    {
+      "manifest_index": 727,
+      "cam_id": 120,
+      "timestamp": "2026-08-26 19:20:50",
+      "split": "train",
+      "sampling_reason": "night_hard_failure_signal",
+      "image": "120_20260826_192050.jpg",
+      "width": 352,
+      "height": 288,
+      "model": "Qwen/Qwen3-VL-8B-Instruct",
+      "input_view": "LAB luminance CLAHE, no ROI overlay",
+      "parse_status": "ok",
+      "raw_response": "{\"boxes\": [{\"bbox_1000_xyxy\": [427, 131, 494, 231], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [531, 192, 644, 312], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [531, 131, 594, 206], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [494, 100, 531, 156], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [500, 131, 531, 187], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 275, 166, 442], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 125, 156, 225], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 100, 156, 156], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 156, 156, 206], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 206, 156, 256], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 256, 156, 306], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 306, 156, 356], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 356, 156, 406], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 406, 156, 456], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 456, 156, 506], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 506, 156, 556], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 556, 156, 606], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 606, 156, 656], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 656, 156, 706], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 706, 156, 756], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 756, 156, 806], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 806, 156, 856], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 856, 156, 906], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 906, 156, 956], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 956, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000], \"class\": \"car\"}, {\"bbox_1000_xyxy\": [43, 1000, 156, 1000",
+      "boxes": [],
+      "semantics": "unverified proposals only; never ground truth"
+    }
+  ]
+}
