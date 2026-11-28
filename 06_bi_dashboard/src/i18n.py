@@ -91,3 +91,54 @@ def pick_many(widget: Callable[..., Any], label: str, options: Sequence[Any], *,
     value = widget(label, opts, default=list(default), key=_lang_key(key), **kwargs)
     store[key] = list(value)
     return value
+
+
+# ── Names that come from the data (English only) → readable EN / TH labels ───────────────────────────
+ROAD_NAMES: dict[str, tuple[str, str]] = {
+    "Chakkraphatdiphong Road": ("Chakkraphatdiphong Rd", "ถ.จักรพรรดิพงษ์"),
+    "East Bangkok (Ramkhamhaeng - On Nut)": ("East Bangkok (Ramkhamhaeng–On Nut)", "กรุงเทพฯ ตะวันออก (รามคำแหง–อ่อนนุช)"),
+    "Naradhiwas Ratchanakharin Road": ("Naradhiwas Rd area (Sathorn–Silom)", "ย่าน ถ.นราธิวาสฯ (สาทร–สีลม)"),
+    "Old Town - Dusit - Rama 5": ("Old Town & Dusit", "เมืองเก่า–ดุสิต"),
+    "Phahon Yothin": ("Phahon Yothin Rd", "ถ.พหลโยธิน"),
+    "Phetchaburi Road": ("Phetchaburi Rd", "ถ.เพชรบุรี"),
+    "Rama 5 Road": ("Rama 5 Rd", "ถ.พระราม 5"),
+    "Ratchadaphisek": ("Ratchadaphisek Rd", "ถ.รัชดาภิเษก"),
+    "Samsen Road": ("Samsen Rd", "ถ.สามเสน"),
+    "Thon Buri - Charoen Nakhon - Borommaratchachonnani": ("Thonburi side (Charoen Nakhon–Borommaratchachonnani)", "ฝั่งธนฯ (เจริญนคร–บรมราชชนนี)"),
+}
+
+ROAD_TYPE_NAMES: dict[str, tuple[str, str]] = {
+    "Central Motorcycle Intersections": ("Inner-city motorbike junctions", "แยกใจกลางเมือง มอเตอร์ไซค์เยอะ"),
+    "All-Day Heavy Traffic": ("Busy all day", "ติดเกือบทั้งวัน"),
+    "Weekday Evening Outbound": ("Evening rush out of town", "ติดขาออกเมืองช่วงเย็น"),
+    "Outer Freight & Weekend Roads": ("Outer roads: trucks & weekends", "ถนนรอบนอก รถบรรทุกเยอะ วันหยุดก็แน่น"),
+}
+
+PAIR_NAMES: dict[str, tuple[str, str]] = {
+    "FB_01_LatPhrao_BigC": ("Lat Phrao (Big C)", "ลาดพร้าว (บิ๊กซี)"),
+    "FB_02_Phyathai2": ("Phyathai 2 Hospital", "รพ.พญาไท 2"),
+    "FB_03_Ratchada30": ("Ratchada Soi 30", "รัชดาฯ ซอย 30"),
+    "FB_04_CriminalCourt": ("Criminal Court", "ศาลอาญา"),
+    "FB_05_ChatuchakPark": ("Chatuchak Park", "สวนจตุจักร"),
+    "FB_06_WatSuwan": ("Wat Suwan", "วัดสุวรรณ"),
+}
+
+
+def _named(table: dict[str, tuple[str, str]], raw: Any) -> str:
+    pair = table.get(str(raw))
+    return tr(*pair) if pair else str(raw)
+
+
+def road_name(raw: Any) -> str:
+    """Readable road / zone name for a corridor key from the data."""
+    return _named(ROAD_NAMES, raw)
+
+
+def road_type_name(raw: Any) -> str:
+    """Readable name for a road-type (cluster) label from the data."""
+    return _named(ROAD_TYPE_NAMES, raw)
+
+
+def pair_name(raw: Any) -> str:
+    """Readable place name for a footbridge camera-pair id."""
+    return _named(PAIR_NAMES, raw)

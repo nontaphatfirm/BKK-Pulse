@@ -223,6 +223,13 @@ html {scroll-behavior: smooth;}
   height: calc(100vh - 76px) !important; max-height: none !important; overflow: visible !important;
 }
 body.bkk-fs-lock {overflow: hidden;}
+/* Road-type cards */
+.bkk-type {background: #2C2C2E; border: 1px solid rgba(255,255,255,.08); border-radius: 22px; padding: 1rem 1.15rem 1.05rem; height: 100%; margin-bottom: 1rem;}
+.bkk-type-name {display: flex; gap: .5rem; align-items: flex-start; font-weight: 600; font-size: 1rem; line-height: 1.35; min-height: 2.7em;}
+.bkk-type-dot {flex: none; width: .7rem; height: .7rem; border-radius: 50%; background: var(--tone); margin-top: .35rem;}
+.bkk-type-n {font-size: 2.2rem; font-weight: 700; line-height: 1.15; margin-top: .4rem;}
+.bkk-type-n small {font-size: .95rem; font-weight: 500; opacity: .65;}
+.bkk-type-desc {font-size: .88rem; opacity: .65; margin-top: .2rem;}
 /* "All cameras" section */
 .st-key-allcams {gap: 1.1rem !important; padding-top: .3rem;}
 /* Camera detail */
@@ -274,7 +281,7 @@ h3 {margin-top: .6rem;}
   [data-testid="stVerticalBlock"], [data-testid="stMetric"], [data-testid="stAlertContainer"],
   [data-testid="stExpander"] details, [data-testid="stDataFrameResizable"],
   [data-testid="stPlotlyChart"], [data-testid="stImage"] img,
-  [data-testid="stMarkdownContainer"] div[style*="border-radius"], .bkk-tile, .bkk-kpi, .bkk-stat, .bkk-ranks,
+  [data-testid="stMarkdownContainer"] div[style*="border-radius"], .bkk-tile, .bkk-kpi, .bkk-stat, .bkk-ranks, .bkk-type,
   .st-key-campick, .st-key-campanel, .st-key-sec-ai, .st-key-sec-traffy {
     corner-shape: squircle; border-radius: 24px !important;
   }
@@ -489,9 +496,9 @@ def main() -> None:
             page(lambda: render_live_map(*base), tr("Live map", "แผนที่จราจร"), "live", default=True),
             page(lambda: render_trip_planner(*base, future_bundle=future_bundle), tr("Trip planner", "วางแผนเดินทาง"), "trip"),
         ],
-        tr("Corridors", "ถนนสายหลัก"): [
-            page(lambda: render_corridor_waves(t4), tr("Corridor waves", "คลื่นรถติด"), "corridors"),
-            page(lambda: render_tidal_flow(t4), tr("Tidal flow", "เลนสวน"), "tidal"),
+        tr("Main roads", "ถนนสายหลัก"): [
+            page(lambda: render_corridor_waves(t4), tr("Rush hours", "ช่วงเวลารถติด"), "corridors"),
+            page(lambda: render_tidal_flow(t4), tr("In & out of town", "ขาเข้า–ขาออกเมือง"), "tidal"),
             page(lambda: render_road_types(t4), tr("Road types", "ประเภทถนน"), "road-types"),
         ],
         tr("Rain & AI", "ฝนและ AI"): [

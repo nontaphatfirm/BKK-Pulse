@@ -17,7 +17,7 @@ from data_loader import (
     resolve_frame_image_path,
     resolve_median_bg_path,
 )
-from i18n import force_choice, get_lang, pick, status_label, tr
+from i18n import force_choice, get_lang, pick, road_name, status_label, tr
 from routing_engine import (
     ci_to_traffic_color,
     compute_corridor_summary,
@@ -84,7 +84,7 @@ def _build_corridor_keys(meta_df: pd.DataFrame, all_first: bool = True) -> tuple
 def _format_corridor_option(cor_key: str, cam_counts: dict[str, int]) -> str:
     if cor_key == "ALL":
         return tr(f"All Bangkok ({cam_counts.get('ALL', 100)})", f"ทั่ว กทม. ({cam_counts.get('ALL', 100)})")
-    return f"{cor_key} ({cam_counts.get(cor_key, 0)})"
+    return f"{road_name(cor_key)} ({cam_counts.get(cor_key, 0)})"
 
 
 _TRAFFY_TYPE_EN: dict[str, str] = {
@@ -713,7 +713,7 @@ def _render_observed_7day_explorer(
                 _section_title(tr("By road", "รายถนน"), tr(f"{len(cor_board)} roads", f"{len(cor_board)} สาย"))
                 board = pd.DataFrame(
                     {
-                        tr("Road / zone", "ถนน / โซน"): cor_board["corridor"],
+                        tr("Road / area", "ถนน / ย่าน"): cor_board["corridor"].map(road_name),
                         tr("Traffic Score", "คะแนนรถติด"): cor_board["mean_ci"].round().astype(int),
                         tr("Level", "ระดับ"): cor_board["mean_ci"].map(lambda v: ci_badge(float(v))),
                         tr("Gridlock spots", "จุดติดวิกฤต"): cor_board["gridlock_cams"],
@@ -785,7 +785,7 @@ def _render_trip_advisor(
         c1, c2, c3 = st.columns([1.4, 1.15, 1.15])
         corridor_key = pick(
             c1.selectbox,
-            tr("Corridor", "เส้นทาง"),
+            tr("Road", "ถนน"),
             cor_keys,
             index=def_cor_idx,
             format_func=lambda k: adv_cor_labels.get(k, str(k)),
