@@ -24,7 +24,7 @@ Executed via [`src/clean_dataset_v1.py`](src/clean_dataset_v1.py) and logged in 
 | Stage | Quality Status (`status`) | Detection Rule & Technical Fingerprint | Frames Filtered |
 | :---: | :--- | :--- | :---: |
 | **Gate 1** | `white_error` | `file_size < 2,000 bytes` OR `brightness_mean >= 254.5` (blank white HTTP placeholder images during stream timeouts) | **504** |
-| **Gate 2** | `no_signal_error` | `file_size == 8,782 bytes` OR (`8,700 <= file_size <= 8,900` with `127.5 <= brightness_mean <= 128.5` and `contrast_std >= 111.0`), capturing `gst-launch-0.10` rainbow test bars on Cameras `432` (17 frames) and `1804` (16 frames) | **33** |
+| **Gate 2** | `no_signal_error` | `file_size == 8,782 bytes` guarded by `127.0 <= brightness_mean <= 129.0 and contrast_std >= 100.0`, OR (`8,700 <= file_size <= 8,900` with `127.5 <= brightness_mean <= 128.5` and `contrast_std >= 111.0`), capturing `gst-launch-0.10` rainbow test bars on Cameras `432` (17 frames) and `1804` (16 frames) | **33** |
 | **Gate 3** | `corrupt_color` | **Gray P-Frame:** `127.0 <= brightness_mean <= 132.0` and `contrast_std < 16.0` (11 frames); **Green Screen (YUV Drop):** `g_mean - r_mean > 40.0` and `g_mean - b_mean > 40.0` (8 frames). *(All 32 original `quality_warning` frames excluded cleanly by `V2.0`; `0` warnings remain)* | **19** |
 | **Gate 4** | `frozen` | Pixel-wise Mean Absolute Difference `mad_from_prev == 0.0` against the preceding valid frame of the same camera (e.g., Cam `150`: 124 frozen frames; Cam `938`: 98; Cam `939`: 95; Cam `206`: 95; Cam `395`: 72) | **553** |
 | **Peer QA** | `manual_excluded` | Explicit filename exclusions in `MANUAL_EXCLUDED_IMAGES` (`V1.1` + `V2.0` surgical `cam_id=500` sweep across Batches 2–6) | **181** |
@@ -46,7 +46,7 @@ The raw `Dataset/cctv_info.csv` contained severe row-shift errors and truncated 
    - `Sathon - Naradhiwas - Rama 3` (10 cameras)
    - `East Bangkok (Ramkhamhaeng - On Nut)` (3 cameras)
 3. **Directional & Pair Classification (`pair_id`, `pair_type`, `direction`):**
-   - Classifies flow orientation into `Inbound` (24 cameras), `Outbound` (18 cameras), and `None` (58 bidirectional/intersection-box cameras) in `V2.1` *(after moving undivided/multi-directional junction cameras to `"None"` in `V1.1` and `PR #12` / `V2.1`)*.
+   - Classifies flow orientation into `Inbound` (23 cameras), `Outbound` (18 cameras), and `None` (59 bidirectional/intersection-box cameras) in `V2.1` *(after moving undivided/multi-directional junction cameras to `"None"` in `V1.1`, `PR #12` / `V2.1`, and `CHG-B4-14`)*.
    - Identifies **6 True Bidirectional Footbridge Pairs (`footbridge_bidirectional`)** (`136/137`, `178/179`, `126/127`, `224/225`, `176/177`, `1132/1078`) for reversible-lane tidal analysis in Task 04.
 
 ---
@@ -86,4 +86,4 @@ To audit metadata and image accuracy (completed for `V2.0` -> `V2.1` Final Lock)
 - [x] Generate `cctv_info_cleaned.parquet` and `image_quality_manifest.parquet`.
 - [x] Document `V1.0` cleaning rules, team audit guide, and version changelog in [`Dataset_Clean_V1/README.md`](../Dataset_Clean_V1/README.md) and [`Dataset_Clean_V1/CLEANING_CHANGELOG.md`](../Dataset_Clean_V1/CLEANING_CHANGELOG.md).
 - [x] Batches 1–6 peer audit PRs (`#2, #4, #6, #7, #8, #9`), `cam_id=225` visual sweep (`100/100` `[x]`), and `CHG-B4-02` resolution (`500`: `-78` corrupt frames, `1188`: `607` kept) consolidated into `main`, locking `V2.0` (`60,029` valid images, `0` warnings).
-- [x] `V2.1` metadata polish (`PR #12` / `CHG-B6-02`) refined `30` camera descriptions/directions/coords (`Inbound: 24`, `Outbound: 18`, `"None": 58`; `411–414` coords) and rebuilt `cctv_info_cleaned` (`0` image changes, `60,029` valid frames).
+- [x] `V2.1` metadata polish (`PR #12` / `CHG-B6-02` + `CHG-B4-14`) refined camera descriptions/directions/coords (`Inbound: 23`, `Outbound: 18`, `"None": 59`; `411–414` coords) and rebuilt `cctv_info_cleaned` (`0` image changes, `60,029` valid frames).

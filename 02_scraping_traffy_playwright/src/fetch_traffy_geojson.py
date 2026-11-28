@@ -54,7 +54,7 @@ MATCH_RADIUS_M = 1000.0
 DEFAULT_START = "2026-05-01"
 DEFAULT_END = "2026-10-31"
 WEEK_START = "2026-08-25"
-WEEK_END = "2026-08-31 23:59:59"
+WEEK_END_EXCLUSIVE = "2026-09-01"
 
 _TYPE_MAP = json.loads(CATEGORY_MAP_PATH.read_text(encoding="utf-8"))
 _TAG_BUCKETS: dict[str, str] = _TYPE_MAP["tags"]
@@ -241,6 +241,9 @@ def fetch_complaints(
     dropped["null_timestamp"] = int(frame["timestamp"].isna().sum())
     dropped["null_coords"] = int(frame[["lat", "lon"]].isna().any(axis=1).sum())
     frame = frame.dropna(subset=["timestamp", "lat", "lon"]).copy()
+    lower = pd.Timestamp(start)
+    upper = pd.Timestamp(end) + pd.Timedelta(days=1)
+    frame = frame[(frame["timestamp"] >= lower) & (frame["timestamp"] < upper)].copy()
     frame["problem_type"] = frame["type_raw"].map(classify)
     frame["timestamp"] = frame["timestamp"].astype("datetime64[us]")
     report = {
@@ -504,7 +507,7 @@ def _nearest_camera(frame: pd.DataFrame, cameras: pd.DataFrame) -> pd.DataFrame:
         dphi = p2 - p1
         dlambda = np.radians(cam_lon[None, :] - lon)
         h = np.sin(dphi / 2.0) ** 2 + np.cos(p1) * np.cos(p2) * np.sin(dlambda / 2.0) ** 2
-        distances = 2.0 * 6_371_000.0 * np.arcsin(np.sqrt(h))
+        distances = 2.0 * 6_371_000.0 * np.arcsin(np.sqrt(np.clip(h, 0.0, 1.0)))
         best = distances.argmin(axis=1)
         nearest_id[begin : begin + len(part)] = cam_id[best]
         nearest_m[begin : begin + len(part)] = distances[np.arange(len(part)), best]
@@ -585,46 +588,58 @@ def build_outputs(
     incidents = incidents.sort_values(["nearest_cam_id", "timestamp"]).reset_index(drop=True)
 
     def counts_for(subset: pd.DataFrame) -> pd.DataFrame:
+        """Count all complaints within MATCH_RADIUS_M of each camera (no pair starvation)."""
         base = cameras[["cam_id"]].copy()
         if subset.empty:
             base["traffy_flood_count"] = 0
             base["traffy_traffic_count"] = 0
             base["traffy_complaint_count"] = 0
-            return base
-        pivot = (
-            subset.pivot_table(
-                index="nearest_cam_id",
-                columns="problem_type",
-                values="ticket_id",
-                aggfunc="count",
-                fill_value=0,
-            )
-            .reindex(columns=["flood", "traffic", "other"], fill_value=0)
-            .rename(
-                columns={
-                    "flood": "traffy_flood_count",
-                    "traffic": "traffy_traffic_count",
-                    "other": "_other",
-                }
-            )
+            return base.astype("int64")
+
+        cam_lat = cameras["lat"].to_numpy(dtype=float)
+        cam_lon = cameras["lon"].to_numpy(dtype=float)
+        cam_ids = cameras["cam_id"].to_numpy(dtype=np.int64)
+        n_cams = len(cam_ids)
+
+        flood_counts = np.zeros(n_cams, dtype=np.int64)
+        traffic_counts = np.zeros(n_cams, dtype=np.int64)
+        other_counts = np.zeros(n_cams, dtype=np.int64)
+
+        ptypes = subset["problem_type"].to_numpy(dtype=object)
+        sub_lat = subset["lat"].to_numpy(dtype=float)
+        sub_lon = subset["lon"].to_numpy(dtype=float)
+        chunk = 20_000
+        for begin in range(0, len(subset), chunk):
+            end_i = min(len(subset), begin + chunk)
+            p1 = np.radians(sub_lat[begin:end_i])[:, None]
+            p2 = np.radians(cam_lat[None, :])
+            dphi = p2 - p1
+            dlambda = np.radians(cam_lon[None, :] - sub_lon[begin:end_i][:, None])
+            h = np.sin(dphi / 2.0) ** 2 + np.cos(p1) * np.cos(p2) * np.sin(dlambda / 2.0) ** 2
+            dists = 2.0 * 6_371_000.0 * np.arcsin(np.sqrt(np.clip(h, 0.0, 1.0)))
+            within = dists <= MATCH_RADIUS_M
+            pt_chunk = ptypes[begin:end_i]
+            is_f = (pt_chunk == "flood")[:, None]
+            is_t = (pt_chunk == "traffic")[:, None]
+            is_o = (~(is_f | is_t))
+            flood_counts += (within & is_f).sum(axis=0)
+            traffic_counts += (within & is_t).sum(axis=0)
+            other_counts += (within & is_o).sum(axis=0)
+
+        frame = pd.DataFrame(
+            {
+                "cam_id": cam_ids,
+                "traffy_flood_count": flood_counts,
+                "traffy_traffic_count": traffic_counts,
+                "traffy_complaint_count": flood_counts + traffic_counts + other_counts,
+            }
         )
-        frame = base.merge(pivot, left_on="cam_id", right_index=True, how="left").fillna(0)
-        frame["traffy_complaint_count"] = (
-            frame["traffy_flood_count"] + frame["traffy_traffic_count"] + frame["_other"]
-        )
-        frame = frame.drop(columns="_other")
-        for column in [
-            "traffy_complaint_count",
-            "traffy_flood_count",
-            "traffy_traffic_count",
-        ]:
-            frame[column] = frame[column].astype("int64")
         return frame
 
     counts = counts_for(matched)
     week = matched[
         (matched["timestamp"] >= pd.Timestamp(WEEK_START))
-        & (matched["timestamp"] <= pd.Timestamp(WEEK_END))
+        & (matched["timestamp"] < pd.Timestamp(WEEK_END_EXCLUSIVE))
     ]
     week_counts = counts_for(week).rename(
         columns={

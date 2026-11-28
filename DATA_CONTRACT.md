@@ -46,7 +46,7 @@
 | `corridor` | `string` | Major arterial corridor grouping (7 corridors) | `"Phahon Yothin - Lat Phrao"` |
 | `pair_id` | `string` | Paired camera group identifier (`"None"` if unpaired) | `"FB_01_LatPhrao_BigC"` |
 | `pair_type` | `string` | Pair relationship (`"footbridge_bidirectional"`, `"opposite_intersection_arm"`, `"perpendicular_junction"`, `"two_way_no_median"`, `"overlapping_junction"`, `"None"`) | `"footbridge_bidirectional"` |
-| `direction` | `string` | Traffic flow orientation (`"Inbound"`: 24, `"Outbound"`: 18, `"None"`: 58 in `V2.1`) | `"Outbound"` |
+| `direction` | `string` | Traffic flow orientation (`"Inbound"`: 23, `"Outbound"`: 18, `"None"`: 59 in `V2.1`) | `"Outbound"` |
 | `ip_address` | `string` | Camera RTSP/HTTP stream IP address | `"10.130.129.125"` |
 | `ip_subnet` | `string` | Class B `/16` subnet group (`10.xxx.x.x`) for network reliability auditing | `"10.130.x.x"` |
 | `raw_info_image_count` | `int64` | Original image count reported in raw `cctv_info.csv` | `614` |
@@ -58,7 +58,8 @@
 | `no_signal_error_count` | `int64` | Count of Gate 2 rainbow `gst-launch-0.10` test pattern frames | `0` |
 | `corrupt_color_count` | `int64` | Count of Gate 3 YUV green-screen or gray P-frame corruptions | `0` |
 | `frozen_image_count` | `int64` | Count of Gate 4 frozen duplicate frames (`MAD == 0.0`) | `0` |
-| `error_image_count` | `int64` | Total rejected frames across all error gates | `6` |
+| `manual_excluded_count` | `int64` | Count of Peer QA manual visual exclusions (`MANUAL_EXCLUDED_IMAGES`) | `0` |
+| `error_image_count` | `int64` | Total rejected frames across all error gates (`sum` of all 5 failure categories) | `6` |
 | `valid_rate_pct` | `float64` | Percentage of valid frames (`0.00-100.00`) | `99.02` |
 
 ---
@@ -109,15 +110,15 @@
 | `bus_count` | `int64` | Count of buses / public transit vans | `1` |
 | `truck_count` | `int64` | Count of commercial trucks | `2` |
 | `total_vehicle_count` | `int64` | Total dynamic motorized vehicles (`car + motorcycle + bus + truck`) | `25` |
-| `pcu_score` | `float64` | Passenger Car Unit score: `1.0*car + 0.33*motorcycle + 2.5*bus + 2.5*truck` | `24.14` |
-| `bbox_total_area` | `float64` | Union pixel area of dynamic vehicle bounding boxes in current frame | `18450.0` |
+| `pcu_score` | `float64` | Passenger Car Unit score: `1.0*car + 0.33*motorcycle + 2.5*bus + 1.5*truck` | `22.14` |
+| `bbox_total_area` | `float64` | Union pixel area of dynamic vehicle bounding boxes intersected with `roi_mask` | `18450.0` |
 | `road_roi_area` | `float64` | Active road surface area in pixels for this camera (`>= 15%` of frame area) | `42500.0` |
-| `road_occupancy_ratio` | `float64` | Spatial occupancy ratio (`bbox_total_area / road_roi_area`) | `0.4341` |
-| `foreground_ratio` | `float64` | Pixel foreground ratio relative to clean-road Median Background | `0.3812` |
+| `road_occupancy_ratio` | `float64` | Spatial occupancy ratio clipped to `[0.0, 1.0]` (`min(1.0, bbox_total_area / road_roi_area)`) | `0.4341` |
+| `foreground_ratio` | `float64` | Pixel foreground ratio relative to clean-road Median Background | `0.1319` |
 | `filtered_static_boxes` | `int64` | Number of static / off-background / OSD / glare false-positive boxes suppressed in current frame | `1` |
 
 > [!NOTE]
-> **Downstream Formula Flexibility (Task 04):** `total_vehicle_count`, `pcu_score`, and `road_occupancy_ratio` are baseline derived columns, while all four disaggregated class counts (`car_count`, `motorcycle_count`, `bus_count`, `truck_count`) and raw spatial metrics (`bbox_total_area`, `road_roi_area`, `foreground_ratio`) are preserved in `data/vehicle_counts.parquet`. Task `04_ds_traffic_analytics` can recompute custom PCU weights (e.g., differentiating `truck` vs. `bus` equivalents), custom vehicle totals, or clipped occupancy ratios (`10 / 60,029` frames exceed `1.0`, max `1.2703`, when tall vehicle boxes extend above the road polygon) without re-running Task `03` YOLO inference.
+> **Uniform Urban PCU & Bounded Occupancy:** All four disaggregated class counts (`car_count`, `motorcycle_count`, `bus_count`, `truck_count`) and spatial metrics are preserved in `data/vehicle_counts.parquet`. Because YOLO's `truck` class merges urban pickup trucks and light commercial vehicles in Bangkok traffic, both Table `3` and Task `04` consistently use `PCU_WEIGHT_TRUCK = 1.5`, and `bbox_total_area` is intersected with `roi_mask` so `road_occupancy_ratio` is strictly bounded in `[0.0, 1.0]`.
 
 ---
 
@@ -142,12 +143,12 @@
 | `nearby_mall_count` | `int64` | Count of malls, department stores & markets within 500m radius (OSM Overpass `nwr` + 150m dedupe) | Task 01 |
 | `nearby_hospital_count` | `int64` | Count of hospitals & clinics within 500m radius (OSM Overpass `nwr` + 150m dedupe) | Task 01 |
 | `poi_total_count` | `int64` | Total POI count across all 4 categories within 500m radius | Task 01 |
-| `traffy_complaint_count` | `int64` | BMA Traffy Fondue complaints (all categories) assigned to nearest camera (`<= 1 km`) in the trailing 7 days ending at `timestamp` *(as-of, never later)* | Task 02 |
-| `traffy_flood_count` | `int64` | Subset of trailing 7-day complaints bucketed `flood` (`น้ำท่วม`, `น้ำท่วมขัง`, `ท่อระบายน้ำ`, `อุทกภัย`) *(sparse in target week -- see note below)* | Task 02 |
-| `traffy_traffic_count` | `int64` | Subset of trailing 7-day complaints bucketed `traffic` -- primarily traffic violations / illegal parking (`ผิดกฎจราจร`) and road-surface reports (`ถนน`), plus accidents & hazards; *not* a direct congestion measure | Task 02 |
+| `traffy_complaint_count` | `int64` | BMA Traffy Fondue complaints (all categories) within `<= 1 km` of the camera in the trailing 7 days ending at `timestamp` *(as-of, never later)* | Task 02 |
+| `traffy_flood_count` | `int64` | Subset of trailing 7-day within-1km complaints bucketed `flood` (`น้ำท่วม`, `น้ำท่วมขัง`, `ท่อระบายน้ำ`, `อุทกภัย`) | Task 02 |
+| `traffy_traffic_count` | `int64` | Subset of trailing 7-day within-1km complaints bucketed `traffic` -- primarily traffic violations / illegal parking (`ผิดกฎจราจร`) and road-surface reports (`ถนน`), plus accidents & hazards; *not* a direct congestion measure | Task 02 |
 
-- **Traffy time semantics (Zero Future Leakage):** The three Traffy columns in Table 4 are trailing 7-day as-of totals (`timestamp > row.timestamp - 7 days` and `<= row.timestamp`), so no row can see complaints filed after its hour. Six-month lifetime totals remain in `data/traffy_camera_counts.parquet` for consumers wanting a time-free structural indicator.
-- **Nearest-camera assignment:** Each complaint is assigned to its single nearest camera (Haversine `<= 1,000 m`), not every camera within 1 km. Closely spaced or identical-coordinate pairs (e.g., cameras `411`/`412` sharing identical `V2.1` coordinates) split or collapse shared complaints onto one camera (`412` receives `0`).
+- **Traffy time semantics (Zero Future Leakage):** The three Traffy columns in Table 4 are trailing 7-day as-of totals (`timestamp > row.timestamp - 7 days` and `<= row.timestamp`), so no row can see complaints filed after its hour. Six-month lifetime totals remain in `data/traffy_camera_counts.parquet` (`100` rows, within `<= 1,000 m`) for structural flood exposure priors.
+- **All-within-1km spatial matching:** Both Table 4 and `data/traffy_camera_counts.parquet` match every complaint within Haversine `<= 1,000 m` of each camera (`100 / 100` cameras populated, and co-located pairs such as `411`/`412` share consistent neighborhood exposure instead of arbitrary tie-breaking starvation).
 - **Flood sparsity note:** During the target week (`2026-08-25`..`08-31`), `traffy_flood_count` is sparse across camera-hours (`mean = 0.1767`, `max = 3`, `2,470 / 16,800` non-zero rows). Downstream tasks (`04`, `05`) seeking structural flood vulnerability should join `data/traffy_camera_counts.parquet` on `cam_id`.
 - **Weather / air-quality spatial resolution:** Open-Meteo is queried across `55` rounded coordinate cells (`round(lat, 2), round(lon, 2)`), returning coarse reanalysis series (`10` distinct weather series and `8` distinct air-quality series across the 100 cameras). These columns provide city/regional temporal context rather than intersection-level spatial variation.
 
@@ -159,12 +160,16 @@ All derived Parquet tables below must preserve `cam_id` (`int64`) and timezone-n
 
 | File Path | Owner(s) | Primary Key | Key Columns Required Downstream |
 | :--- | :---: | :--- | :--- |
-| `data/analytics_traffic_metrics.parquet` | **สอง** | `(cam_id, timestamp)` | `pcu_score`, `composite_density`, `congestion_index` (`0-100`), `low_visibility_flag` (`bool`), `visual_rain_flag` (`bool`), `wet_road_flag` (`bool`), `rain_severity_score` (`float64`, `0-100`) |
-| `data/footbridge_tidal_flow.parquet` | **สอง** | `(pair_id, timestamp)` | `pair_id`, `timestamp`, `congestion_inbound`, `congestion_outbound`, `tidal_imbalance` |
-| `data/rain_resilience_ranking.parquet` | **สอง** | `cam_id` | `cam_id`, `mu_dry`, `delta_congestion_rain`, `tau_recovery_min`, `traffy_flood_count`, `resilience_rank` |
+| `data/analytics_traffic_metrics.parquet` | **สอง** | `(cam_id, timestamp)` | `pcu_score`, `composite_density`, `congestion_index` (`0-100`), `congestion_index_smooth`, `low_visibility_flag` (`bool`), `visual_rain_flag` (`bool`), `wet_road_flag` (`bool`), `rain_severity_score` (`float64`, `0-100`) |
+| `data/footbridge_tidal_flow.parquet` | **สอง** | `(pair_id, timestamp)` | `pair_id`, `timestamp`, `congestion_inbound`, `congestion_outbound`, `tidal_imbalance`, `pcu_imbalance`, `is_congested_reversible_candidate`, `recommended_direction` |
+| `data/rain_resilience_ranking.parquet` | **สอง** | `cam_id` | `cam_id`, `mu_dry`, `delta_congestion_rain`, `delta_pcu_rain`, `tau_recovery_min`, `delta_ci_p_value`, `delta_ci_q_value`, `censored_event_count`, `traffy_flood_count`, `resilience_rank` |
 | `data/camera_clusters_pca.parquet` | **สอง** | `cam_id` | `cam_id`, `cluster_id` (`0-3`), `archetype_label`, `pca_1`, `pca_2`, 6 behavioral features |
-| `data/ml_forecast_predictions.parquet` | **สอง, เฟิร์ม** | `(cam_id, timestamp)` | `cam_id`, `timestamp`, `congestion_t0`, `y_true`, `y_pred_lgbm`, `y_pred_naive`, `delta_30m_pred`, `traffic_alert_level` |
-| `data/ml_shap_importance.parquet` | **สอง, เฟิร์ม** | `feature` | `feature`, `mean_abs_shap` |
+| `data/ml_forecast_predictions.parquet` | **สอง, เฟิร์ม** | `(cam_id, timestamp)` | `cam_id`, `timestamp`, `congestion_t0`, `y_true`, `y_pred_lgbm`, `y_pred_ensemble`, `y_pred_naive`, `delta_30m_pred`, `traffic_alert_level` |
+| `data/ml_shap_importance.parquet` | **สอง, เฟิร์ม** | `feature` | `feature`, `mean_abs_shap`, `pct_importance` |
+| `data/ml_future_planner_oof.parquet` | **สอง, เฟิร์ม** | `(cam_id, timestamp)` | `cam_id`, `timestamp`, `oof_pred_ci`, `oof_pred_p80`, `oof_pred_dry_ci`, `oof_pred_dry_p80` |
+
+> [!NOTE]
+> **Option A Rain Strategy (Analytics Truth vs. Real-Time ML):** `visual_rain_flag`, `wet_road_flag`, and `rain_severity_score` in `analytics_traffic_metrics.parquet` are derived from `699 / 699` human-verified camera-day intervals (`range_labels.json`) for retrospective Module `04` rain resilience analysis and are intentionally **excluded** from Module `05` forecasting features and Module `06` real-time What-If simulation, which rely strictly on real-time API precipitation (`rain_mm`) and live camera optical telemetry (`brightness_mean`, `contrast_std`, `glare_ratio`).
 
 ---
 

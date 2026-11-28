@@ -96,7 +96,7 @@ Model-domain quirks handled explicitly at extraction & corroboration time:
 - Loads cached `bg_day`, `bg_night`, active `roi_mask`, and adjacent frames (`prev_img`, `next_img`). Adjacent temporal filtering is activated only against neighbors exhibiting real traffic movement (`MAD >= 2.5`) so brief camera stalls never erase stopped vehicles.
 
 ### Stage 2: Optical Profiling & Conditional Enhancement (`build_optical_views`)
-Computes `brightness_mean`, `contrast_std`, `glare_ratio = mean(gray > 240)`, and `laplacian_var = var(Laplacian(gray))`:
+Computes `brightness_mean`, `contrast_std`, `glare_ratio = mean(gray > 245)`, and `laplacian_var = var(Laplacian(gray))`:
 - **Regime Triggers:**
   - `is_night_or_glare = (hour >= 18) or (brightness_mean < 90.0) or (glare_ratio > 0.045)`
   - `is_low_contrast_or_rain = contrast_std < 34.0`
@@ -136,7 +136,7 @@ Computes `brightness_mean`, `contrast_std`, `glare_ratio = mean(gray > 240)`, an
 
 ### Stage 8: Active Road ROI Ground-Contact Filter & Metrics
 - **`RoadRoiProvider.box_in_roi`:** Retains a vehicle if its ground-contact anchor `(0.5*(x1+x2), 0.85*y2 + 0.15*y1)` falls inside `roi_mask` **or** `>= 35%` of its bounding-box pixels overlap `roi_mask` — ensuring tall foreground buses/trucks extending upward past the horizon ROI boundary remain counted.
-- **Canonical Metrics:** Computes pixel-exact union `bbox_total_area` (no overlap double-counting), `road_roi_area = max(sum(roi_mask > 0), 0.15 * W * H)`, `road_occupancy_ratio = round(bbox_total_area / road_roi_area, 4)`, `foreground_ratio = round(((|gray - gray_bg_active| > 25) & (roi_mask > 0) & ~osd).sum() / road_roi_area, 4)`, and `pcu_score = 1.0*car + 0.33*motorcycle + 2.5*bus + 2.5*truck`.
+- **Canonical Metrics:** Computes pixel-exact union `bbox_total_area` intersected with `roi_mask` (no overlap double-counting and strictly inside ROI), `road_roi_area = max(sum(roi_mask > 0), 0.15 * W * H)`, `road_occupancy_ratio = round(min(1.0, bbox_total_area / road_roi_area), 4)`, `foreground_ratio = round(((|gray - gray_bg_active| > 25) & (roi_mask > 0) & ~osd).sum() / road_roi_area, 4)`, and `pcu_score = 1.0*car + 0.33*motorcycle + 2.5*bus + 1.5*truck`.
 
 ---
 
@@ -152,8 +152,8 @@ Computes `brightness_mean`, `contrast_std`, `glare_ratio = mean(gray > 240)`, an
 
 ## 5. Verified Quantitative Benchmarks & Full Production Results
 
-### 5.1 100-Camera Stratified Edge-Case Benchmark ([`evaluate_edge_cases.py`](src/evaluate_edge_cases.py))
-Evaluated across `203` challenging frames covering all `100 / 100` cameras (`481.23s` total on RTX 3050 Ti 4GB):
+### 5.1 100-Camera Stratified Edge-Case Benchmark ([`evaluate_edge_cases.py`](src/evaluate_edge_cases.py)) & Manual GT Audit ([`prepare_gt_audit.py`](src/prepare_gt_audit.py))
+Evaluated automated multi-model agreement & suppression diagnostics across `203` challenging frames covering all `100 / 100` cameras (`481.23s` total on RTX 3050 Ti 4GB); `prepare_gt_audit.py` also generates a `40`-frame stratified template (`workspace/gt_audit_template.csv`) for human-counted precision/recall/MAE validation:
 
 | Edge-Case Category | Frames | Unique Cams | Mean Vehicles / Frame | Static Suppressed | Off-ROI Suppressed | Mean Occupancy | Multi-Model Agreement |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -170,14 +170,14 @@ Evaluated across `203` challenging frames covering all `100 / 100` cameras (`481
 - **Contract & Integrity (`python run_pipeline.py --check-contract` → `[PASS]`):**
   - `data/vehicle_counts.parquet`: `60,029` rows × `13` cols (`100` cameras, `501–613` frames/cam), `0` missing/extra `(cam_id, timestamp)` keys vs. `image_quality_manifest.parquet[is_valid]`, `0` nulls, `0` negatives, `0` infinities, `max_pcu_diff = 0.0`, `max_occ_diff = 0.0`, `0` cameras below `15%` ROI floor.
   - `data/vehicle_counts_sample.parquet`: `2,929` rows × `13` cols across `[26, 136, 137, 150, 546]`, exact subset match (`equals == True`).
-- **Aggregate Production Totals (`60,029` frames):** **`631,524`** dynamic vehicles (`438,832` `car`, `146,695` `motorcycle`, `9,444` `bus`, `36,553` `truck`), **`1,993,934`** suppressed static/noise boxes, `1,503` zero-vehicle frames (`2.50%`), mean `10.52` vehicles/frame (max `69`), mean `10.03` PCU, mean `road_occupancy_ratio = 0.1780` (`q50=0.1291`, `q95=0.5293`, `max=1.2703`), mean `foreground_ratio = 0.2888` (`q50=0.2369`, `q95=0.7093`, `max=0.9978`).
+- **Aggregate Production Totals (`60,029` frames):** **`633,196`** dynamic vehicles (`439,740` `car`, `147,641` `motorcycle`, `9,334` `bus`, `36,481` `truck`), **`1,972,219`** suppressed static/noise boxes, `1,503` zero-vehicle frames (`2.50%`), mean `10.55` vehicles/frame (max `69`), mean `9.44` PCU (`max=67.48`, uniform `truck=1.5`), `road_occupancy_ratio` strictly bounded in `[0.0, 1.0]`, mean `foreground_ratio = 0.1319`.
 
 **Daytime vs. Nighttime Breakdown:**
 
-| Regime | Frames | Mean Veh | Mean PCU | Mean Occupancy | Mean FG Ratio | Mean Static Suppressed | `car` Sum | `motorcycle` Sum | `bus` Sum | `truck` Sum |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| Daytime (`hour < 18`) | `47,302` | `11.017` | `10.550` | `0.182` | `0.277` | `32.930` | `352,234` | `126,951` | `7,793` | `34,171` |
-| Nighttime (`hour >= 18`) | `12,727` | `8.673` | `8.108` | `0.164` | `0.332` | `34.279` | `86,598` | `19,744` | `1,651` | `2,382` |
+| Regime | Frames | Mean Veh | Mean PCU | Mean Occupancy | `car` Sum | `motorcycle` Sum | `bus` Sum | `truck` Sum |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| Daytime (`hour < 18`) | `47,302` | `11.050` | `9.848` | `0.182` | `353,168` | `127,649` | `7,762` | `34,099` |
+| Nighttime (`hour >= 18`) | `12,727` | `8.684` | `7.910` | `0.166` | `86,572` | `19,992` | `1,572` | `2,382` |
 
 **Urban Corridor Traffic Summary (`7` Corridors):**
 

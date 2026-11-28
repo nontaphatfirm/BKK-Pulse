@@ -7,9 +7,9 @@
   "end": "2026-08-31 23:00:00",
   "nulls": 0,
   "poi_columns": {
-    "transit": 31,
+    "transit": 30,
     "school": 16,
     "mall": 20,
-    "hospital": 13
+    "hospital": 12
   }
 }

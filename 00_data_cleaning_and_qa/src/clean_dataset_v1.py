@@ -32,12 +32,16 @@ FILENAME_TS_PATTERN = re.compile(r"_(\d{8})_(\d{6})\.jpg$", re.IGNORECASE)
 
 # Gate 1: Blank White Error Frames
 WHITE_MAX_BYTES = 2000
-WHITE_BRIGHTNESS_EXACT = 255.0
+WHITE_BRIGHTNESS_MIN = 254.5
 
 # Gate 2: Rainbow No Signal Frames (gst-launch-0.10 test pattern)
 # Cam 432 uses 8,782 bytes and Cam 1804 uses 8,783 bytes; both share exact stats
-# (mean ≈ 128.07, std ≈ 112.20). We match 8,782 bytes OR the exact rainbow fingerprint.
+# (mean ≈ 128.07, std ≈ 112.20). Guard exact byte check with optical range so valid
+# frames cannot be dropped solely by byte count.
 RAINBOW_EXACT_BYTES = 8782
+RAINBOW_EXACT_MEAN_MIN = 127.0
+RAINBOW_EXACT_MEAN_MAX = 129.0
+RAINBOW_EXACT_STD_MIN = 100.0
 RAINBOW_SIZE_MIN = 8700
 RAINBOW_SIZE_MAX = 8900
 RAINBOW_MEAN_MIN = 127.5
@@ -1476,12 +1480,16 @@ def evaluate_single_frame_metrics(filepath: Path) -> dict[str, Any]:
 
     # Gate 1: Blank White Error Frames
     is_white_error = (file_size < WHITE_MAX_BYTES) or (
-        brightness_mean == WHITE_BRIGHTNESS_EXACT
+        brightness_mean >= WHITE_BRIGHTNESS_MIN
     )
 
     # Gate 2: Rainbow No Signal (gst-launch-0.10 test pattern)
     is_no_signal_error = (not is_white_error) and (
-        (file_size == RAINBOW_EXACT_BYTES)
+        (
+            file_size == RAINBOW_EXACT_BYTES
+            and RAINBOW_EXACT_MEAN_MIN <= brightness_mean <= RAINBOW_EXACT_MEAN_MAX
+            and contrast_std >= RAINBOW_EXACT_STD_MIN
+        )
         or (
             RAINBOW_SIZE_MIN <= file_size <= RAINBOW_SIZE_MAX
             and RAINBOW_MEAN_MIN <= brightness_mean <= RAINBOW_MEAN_MAX
@@ -1705,6 +1713,7 @@ def build_cleaned_metadata(
             no_signal_error_count=("is_no_signal_error", "sum"),
             corrupt_color_count=("is_corrupt_color", "sum"),
             frozen_image_count=("is_frozen", "sum"),
+            manual_excluded_count=("is_manual_excluded", "sum"),
         )
     )
     valid_dims = (
@@ -1782,6 +1791,7 @@ def write_summary_and_readme(
             no_signal_error=("is_no_signal_error", "sum"),
             corrupt_color=("is_corrupt_color", "sum"),
             frozen=("is_frozen", "sum"),
+            manual_excluded=("is_manual_excluded", "sum"),
         )
         .to_dict(orient="records")
     )
@@ -1800,6 +1810,7 @@ def write_summary_and_readme(
                 "no_signal_error_count",
                 "corrupt_color_count",
                 "frozen_image_count",
+                "manual_excluded_count",
                 "valid_rate_pct",
             ]
         ]
@@ -1826,10 +1837,10 @@ def write_summary_and_readme(
         "daily_breakdown": daily_stats,
         "top_10_faulty_cameras": top_faulty_cams,
         "rules_applied": {
-            "gate_1_white_error": "file_size < 2000 or brightness_mean == 255.0",
+            "gate_1_white_error": f"file_size < {WHITE_MAX_BYTES} or brightness_mean >= {WHITE_BRIGHTNESS_MIN}",
             "gate_2_no_signal_error": (
-                "file_size == 8782 or (8700 <= file_size <= 8900 and "
-                "127.5 <= brightness_mean <= 128.5 and contrast_std >= 111.0)"
+                f"(file_size == {RAINBOW_EXACT_BYTES} and 127.0 <= brightness_mean <= 129.0 and contrast_std >= 100.0) "
+                "or (8700 <= file_size <= 8900 and 127.5 <= brightness_mean <= 128.5 and contrast_std >= 111.0)"
             ),
             "gate_3_gray_pframe": "127.0 <= brightness_mean <= 132.0 and contrast_std < 16.0",
             "gate_3_green_screen": "(g_mean - r_mean > 40.0) and (g_mean - b_mean > 40.0)",
@@ -1956,7 +1967,7 @@ def main() -> None:
         clean_images_root.mkdir(parents=True, exist_ok=True)
 
     cam_dirs = sorted(
-        [d for d in raw_images_root.iterdir() if d.is_dir()],
+        [d for d in raw_images_root.iterdir() if d.is_dir() and d.name.isdigit()],
         key=lambda p: int(p.name),
     )
     print(f"Found {len(cam_dirs)} camera folders in {raw_images_root}")
@@ -1984,6 +1995,12 @@ def main() -> None:
         .sort_values(["cam_id", "timestamp"])
         .reset_index(drop=True)
     )
+    matched_manual = int(manifest_df["is_manual_excluded"].sum())
+    if matched_manual != len(MANUAL_EXCLUDED_IMAGES):
+        print(
+            f"  [WARN] MANUAL_EXCLUDED_IMAGES has {len(MANUAL_EXCLUDED_IMAGES)} entries, "
+            f"but matched {matched_manual} frames."
+        )
 
     manifest_parquet_path = args.out_dir / "image_quality_manifest.parquet"
     manifest_csv_path = args.out_dir / "image_quality_manifest.csv"

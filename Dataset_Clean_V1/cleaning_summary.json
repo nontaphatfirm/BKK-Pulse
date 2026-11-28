@@ -1,6 +1,6 @@
 {
-  "generated_at": "2026-11-24T13:14:25",
-  "elapsed_seconds": 161.15,
+  "generated_at": "2026-11-26T23:03:40",
+  "elapsed_seconds": 209.59,
   "total_cameras": 100,
   "total_raw_images": 61319,
   "total_valid_images": 60029,
@@ -44,7 +44,8 @@
       "white_error": 15,
       "no_signal_error": 0,
       "corrupt_color": 1,
-      "frozen": 94
+      "frozen": 94,
+      "manual_excluded": 39
     },
     {
       "date": "2026-08-26",
@@ -53,7 +54,8 @@
       "white_error": 111,
       "no_signal_error": 0,
       "corrupt_color": 2,
-      "frozen": 120
+      "frozen": 120,
+      "manual_excluded": 24
     },
     {
       "date": "2026-08-27",
@@ -62,7 +64,8 @@
       "white_error": 71,
       "no_signal_error": 33,
       "corrupt_color": 6,
-      "frozen": 99
+      "frozen": 99,
+      "manual_excluded": 23
     },
     {
       "date": "2026-08-28",
@@ -71,7 +74,8 @@
       "white_error": 108,
       "no_signal_error": 0,
       "corrupt_color": 2,
-      "frozen": 99
+      "frozen": 99,
+      "manual_excluded": 20
     },
     {
       "date": "2026-08-29",
@@ -80,7 +84,8 @@
       "white_error": 64,
       "no_signal_error": 0,
       "corrupt_color": 2,
-      "frozen": 67
+      "frozen": 67,
+      "manual_excluded": 17
     },
     {
       "date": "2026-08-30",
@@ -89,7 +94,8 @@
       "white_error": 73,
       "no_signal_error": 0,
       "corrupt_color": 1,
-      "frozen": 44
+      "frozen": 44,
+      "manual_excluded": 15
     },
     {
       "date": "2026-08-31",
@@ -98,7 +104,8 @@
       "white_error": 62,
       "no_signal_error": 0,
       "corrupt_color": 5,
-      "frozen": 30
+      "frozen": 30,
+      "manual_excluded": 43
     }
   ],
   "top_10_faulty_cameras": [
@@ -113,6 +120,7 @@
       "no_signal_error_count": 0,
       "corrupt_color_count": 0,
       "frozen_image_count": 124,
+      "manual_excluded_count": 0,
       "valid_rate_pct": 79.71
     },
     {
@@ -126,6 +134,7 @@
       "no_signal_error_count": 0,
       "corrupt_color_count": 4,
       "frozen_image_count": 95,
+      "manual_excluded_count": 6,
       "valid_rate_pct": 82.13
     },
     {
@@ -139,6 +148,7 @@
       "no_signal_error_count": 0,
       "corrupt_color_count": 0,
       "frozen_image_count": 98,
+      "manual_excluded_count": 0,
       "valid_rate_pct": 82.84
     },
     {
@@ -152,6 +162,7 @@
       "no_signal_error_count": 0,
       "corrupt_color_count": 0,
       "frozen_image_count": 95,
+      "manual_excluded_count": 0,
       "valid_rate_pct": 82.87
     },
     {
@@ -165,6 +176,7 @@
       "no_signal_error_count": 0,
       "corrupt_color_count": 6,
       "frozen_image_count": 0,
+      "manual_excluded_count": 78,
       "valid_rate_pct": 85.15
     },
     {
@@ -178,6 +190,7 @@
       "no_signal_error_count": 0,
       "corrupt_color_count": 0,
       "frozen_image_count": 72,
+      "manual_excluded_count": 0,
       "valid_rate_pct": 87.3
     },
     {
@@ -191,6 +204,7 @@
       "no_signal_error_count": 0,
       "corrupt_color_count": 0,
       "frozen_image_count": 0,
+      "manual_excluded_count": 25,
       "valid_rate_pct": 94.77
     },
     {
@@ -204,6 +218,7 @@
       "no_signal_error_count": 0,
       "corrupt_color_count": 7,
       "frozen_image_count": 0,
+      "manual_excluded_count": 20,
       "valid_rate_pct": 94.91
     },
     {
@@ -217,6 +232,7 @@
       "no_signal_error_count": 16,
       "corrupt_color_count": 0,
       "frozen_image_count": 4,
+      "manual_excluded_count": 0,
       "valid_rate_pct": 96.03
     },
     {
@@ -230,12 +246,13 @@
       "no_signal_error_count": 17,
       "corrupt_color_count": 0,
       "frozen_image_count": 0,
+      "manual_excluded_count": 0,
       "valid_rate_pct": 96.33
     }
   ],
   "rules_applied": {
-    "gate_1_white_error": "file_size < 2000 or brightness_mean == 255.0",
-    "gate_2_no_signal_error": "file_size == 8782 or (8700 <= file_size <= 8900 and 127.5 <= brightness_mean <= 128.5 and contrast_std >= 111.0)",
+    "gate_1_white_error": "file_size < 2000 or brightness_mean >= 254.5",
+    "gate_2_no_signal_error": "(file_size == 8782 and 127.0 <= brightness_mean <= 129.0 and contrast_std >= 100.0) or (8700 <= file_size <= 8900 and 127.5 <= brightness_mean <= 128.5 and contrast_std >= 111.0)",
     "gate_3_gray_pframe": "127.0 <= brightness_mean <= 132.0 and contrast_std < 16.0",
     "gate_3_green_screen": "(g_mean - r_mean > 40.0) and (g_mean - b_mean > 40.0)",
     "gate_4_frozen": "MAD == 0.0 compared against previous non-error frame of same cam_id",

@@ -25,6 +25,7 @@ import sys
 import time
 from typing import Sequence
 
+import numpy as np
 import pandas as pd
 
 
@@ -70,6 +71,7 @@ CONTRACT_TABLES: tuple[ContractSpec, ...] = (
             "no_signal_error_count",
             "corrupt_color_count",
             "frozen_image_count",
+            "manual_excluded_count",
             "error_image_count",
             "valid_rate_pct",
         ),
@@ -172,6 +174,100 @@ CONTRACT_TABLES: tuple[ContractSpec, ...] = (
         ),
         expected_min_rows=16800,
     ),
+    ContractSpec(
+        name="Table 5: Traffic & Weather Analytics Metrics",
+        rel_path="data/analytics_traffic_metrics.parquet",
+        required_for_phase0=False,
+        primary_keys=("cam_id", "timestamp"),
+        required_columns=(
+            "cam_id",
+            "timestamp",
+            "pcu_score",
+            "composite_density",
+            "congestion_index",
+            "congestion_index_smooth",
+            "low_visibility_flag",
+            "visual_rain_flag",
+            "wet_road_flag",
+            "rain_severity_score",
+        ),
+        expected_min_rows=60029,
+    ),
+    ContractSpec(
+        name="Table 6: Footbridge Bidirectional Tidal Flow",
+        rel_path="data/footbridge_tidal_flow.parquet",
+        required_for_phase0=False,
+        primary_keys=("pair_id", "timestamp"),
+        required_columns=(
+            "pair_id",
+            "timestamp",
+            "congestion_inbound",
+            "congestion_outbound",
+            "tidal_imbalance",
+            "is_congested_reversible_candidate",
+            "recommended_direction",
+        ),
+        expected_min_rows=3500,
+    ),
+    ContractSpec(
+        name="Table 7: Rain Resilience Ranking",
+        rel_path="data/rain_resilience_ranking.parquet",
+        required_for_phase0=False,
+        primary_keys=("cam_id",),
+        required_columns=(
+            "cam_id",
+            "resilience_rank",
+            "vulnerability_score",
+            "mu_dry",
+            "delta_congestion_rain",
+            "delta_pcu_rain",
+            "tau_recovery_min",
+            "delta_ci_p_value",
+            "traffy_flood_count",
+        ),
+        expected_min_rows=100,
+    ),
+    ContractSpec(
+        name="Table 8: Camera Road Archetypes (K-Means + PCA)",
+        rel_path="data/camera_clusters_pca.parquet",
+        required_for_phase0=False,
+        primary_keys=("cam_id",),
+        required_columns=("cam_id", "cluster_id", "archetype_label", "pca_1", "pca_2"),
+        expected_min_rows=100,
+    ),
+    ContractSpec(
+        name="Table 9: ML 30-Min Forecast Predictions",
+        rel_path="data/ml_forecast_predictions.parquet",
+        required_for_phase0=False,
+        primary_keys=("cam_id", "timestamp"),
+        required_columns=(
+            "cam_id",
+            "timestamp",
+            "congestion_t0",
+            "y_true",
+            "y_pred_lgbm",
+            "y_pred_ensemble",
+            "y_pred_naive",
+            "traffic_alert_level",
+        ),
+        expected_min_rows=16000,
+    ),
+    ContractSpec(
+        name="Table 10: ML TreeSHAP Global Importance",
+        rel_path="data/ml_shap_importance.parquet",
+        required_for_phase0=False,
+        primary_keys=("feature",),
+        required_columns=("feature", "mean_abs_shap", "pct_importance"),
+        expected_min_rows=30,
+    ),
+    ContractSpec(
+        name="Table 11: Future Traffic Radar LODO OOF",
+        rel_path="data/ml_future_planner_oof.parquet",
+        required_for_phase0=False,
+        primary_keys=("cam_id", "timestamp"),
+        required_columns=("cam_id", "timestamp", "oof_pred_ci", "oof_pred_p80", "oof_pred_dry_ci"),
+        expected_min_rows=60029,
+    ),
 )
 
 
@@ -227,11 +323,12 @@ PIPELINE_STAGES: tuple[PipelineStage, ...] = (
     ),
     PipelineStage(
         stage_id="05",
-        title="Task 05: LightGBM 30-Min Traffic Forecasting & SHAP Attribution",
+        title="Task 05: LightGBM 30-Min Traffic Forecasting, Future Planner & SHAP",
         module_dir="05_ds_ml_forecasting",
         candidate_scripts=(
             "05_ds_ml_forecasting/src/build_lag_dataset.py",
             "05_ds_ml_forecasting/src/train_lgbm_forecaster.py",
+            "05_ds_ml_forecasting/src/train_future_planner_model.py",
             "05_ds_ml_forecasting/src/compute_shap_explanations.py",
         ),
     ),
@@ -328,11 +425,73 @@ def validate_contract(strict_all: bool = False) -> bool:
     if not check_traffy_provenance(strict_all=strict_all):
         all_passed = False
 
+    # Semantic & formula invariants across canonical outputs
+    meta_p = PROJECT_ROOT / "Dataset_Clean_V1" / "cctv_info_cleaned.parquet"
+    if meta_p.exists():
+        mdf = pd.read_parquet(meta_p)
+        if "manual_excluded_count" in mdf.columns:
+            err_sum = (
+                mdf["white_error_count"]
+                + mdf["no_signal_error_count"]
+                + mdf["corrupt_color_count"]
+                + mdf["frozen_image_count"]
+                + mdf["manual_excluded_count"]
+            )
+            if not (err_sum == mdf["error_image_count"]).all():
+                print("[FAIL] Invariant -> cctv_info_cleaned error sub-counts do not sum to error_image_count")
+                all_passed = False
+            else:
+                print("[PASS] Invariant -> cctv_info_cleaned error accounting reconciles (100/100 cams)")
+
+    veh_p = PROJECT_ROOT / "data" / "vehicle_counts.parquet"
+    if veh_p.exists():
+        vdf = pd.read_parquet(veh_p)
+        expected_pcu = (
+            1.0 * vdf["car_count"]
+            + 0.33 * vdf["motorcycle_count"]
+            + 2.5 * vdf["bus_count"]
+            + 1.5 * vdf["truck_count"]
+        )
+        max_pcu_diff = float(np.abs(vdf["pcu_score"] - expected_pcu).max())
+        max_occ = float(vdf["road_occupancy_ratio"].max())
+        min_occ = float(vdf["road_occupancy_ratio"].min())
+        if max_pcu_diff > 1e-3 or min_occ < 0.0 or max_occ > 1.0:
+            print(f"[FAIL] Invariant -> vehicle_counts max_pcu_diff={max_pcu_diff:.4f}, occ=[{min_occ},{max_occ}]")
+            all_passed = False
+        else:
+            print(f"[PASS] Invariant -> vehicle_counts uniform PCU (max_diff={max_pcu_diff:.2e}) & occupancy <= 1.0")
+
+    tidal_p = PROJECT_ROOT / "data" / "footbridge_tidal_flow.parquet"
+    if tidal_p.exists():
+        tdf = pd.read_parquet(tidal_p)
+        bad_rec = int((~tdf["is_congested_reversible_candidate"] & (tdf["recommended_direction"] != "Balanced")).sum())
+        if bad_rec > 0:
+            print(f"[FAIL] Invariant -> footbridge_tidal_flow has {bad_rec} uncongested Borrow recommendations")
+            all_passed = False
+        else:
+            print("[PASS] Invariant -> footbridge_tidal_flow recommendations gated on max_cong >= 40")
+
+    clu_p = PROJECT_ROOT / "data" / "camera_clusters_pca.parquet"
+    if clu_p.exists():
+        cdf = pd.read_parquet(clu_p)
+        prof = cdf.groupby("archetype_label")[
+            ["morning_rush_score", "midday_score", "evening_rush_score", "motorcycle_share", "heavy_vehicle_share"]
+        ].mean()
+        prof["overall_ci"] = prof[["morning_rush_score", "midday_score", "evening_rush_score"]].mean(axis=1)
+        ok_heavy = prof["overall_ci"].idxmax() == "All-Day Heavy Traffic"
+        ok_moto = prof["motorcycle_share"].idxmax() == "Central Motorcycle Intersections"
+        ok_freight = prof["heavy_vehicle_share"].idxmax() == "Outer Freight & Weekend Roads"
+        if not (ok_heavy and ok_moto and ok_freight):
+            print("[FAIL] Invariant -> camera_clusters_pca archetype labels do not match empirical centroids")
+            all_passed = False
+        else:
+            print("[PASS] Invariant -> camera_clusters_pca archetype labels align with centroids")
+
     print("=" * 76)
     return all_passed
 
 
-def run_stage(stage: PipelineStage, sample_mode: bool = False) -> bool:
+def run_stage(stage: PipelineStage, sample_mode: bool = False, include_playwright: bool = False) -> bool:
     """Execute implemented scripts in a pipeline stage."""
     print(f"\n>>> Stage {stage.stage_id}: {stage.title}")
     existing_scripts = [PROJECT_ROOT / s for s in stage.candidate_scripts if (PROJECT_ROOT / s).exists()]
@@ -342,9 +501,16 @@ def run_stage(stage: PipelineStage, sample_mode: bool = False) -> bool:
         return True
 
     for script_path in existing_scripts:
+        if script_path.name == "scrape_traffy_playwright.py" and not include_playwright:
+            print("    [SKIP] scrape_traffy_playwright.py (pass --include-playwright for live browser capture)")
+            continue
         cmd: list[str] = [sys.executable, str(script_path)]
         if stage.stage_id == "00":
             cmd.append("--skip-copy")
+        elif script_path.name == "fetch_traffy_geojson.py":
+            cache_pages = PROJECT_ROOT / "data" / "raw_traffy_cache" / "pages"
+            if cache_pages.exists() and any(cache_pages.glob("*.json.gz")):
+                cmd.append("--combine-cache")
         elif sample_mode and stage.stage_id in {"03", "04", "05"}:
             cmd.append("--sample")
 
@@ -389,6 +555,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Run all implemented stages across the full 100-camera dataset.",
     )
+    parser.add_argument(
+        "--include-playwright",
+        action="store_true",
+        help="Also run interactive Playwright browser capture during Stage 02.",
+    )
     return parser.parse_args(argv)
 
 
@@ -406,7 +577,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
 
     for stage in target_stages:
-        if not run_stage(stage, sample_mode=args.sample):
+        if not run_stage(stage, sample_mode=args.sample, include_playwright=args.include_playwright):
             return 1
 
     ok = validate_contract(strict_all=False)

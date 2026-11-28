@@ -241,6 +241,109 @@ def _compute_grad_mag(bgr: np.ndarray) -> np.ndarray:
     return np.hypot(gx, gy)
 
 
+def compute_highpass_map(gray_or_bgr: np.ndarray) -> np.ndarray:
+    """Compute local 21x21 illumination-normalized high-pass grayscale residual."""
+    if gray_or_bgr.ndim == 3:
+        g = cv2.cvtColor(gray_or_bgr, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    else:
+        g = gray_or_bgr.astype(np.float32, copy=False)
+    return g - cv2.GaussianBlur(g, (21, 21), 0)
+
+
+def compute_robust_foreground_ratio(
+    gray_img: np.ndarray,
+    bg_day: np.ndarray | None,
+    bg_night: np.ndarray | None,
+    roi_mask: np.ndarray | None,
+    valid_mask: np.ndarray,
+    road_roi_area: float,
+    is_night_or_glare: bool,
+    prev_img: np.ndarray | None = None,
+    next_img: np.ndarray | None = None,
+    hp_img: np.ndarray | None = None,
+    gray_day: np.ndarray | None = None,
+    hp_day: np.ndarray | None = None,
+    hp_night: np.ndarray | None = None,
+    hp_prev: np.ndarray | None = None,
+    hp_next: np.ndarray | None = None,
+    img_bgr: np.ndarray | None = None,
+) -> float:
+    """Compute non-glare, illumination-invariant structural vehicle foreground ratio."""
+    fg_reg = ((roi_mask > 0) & valid_mask) if roi_mask is not None else valid_mask
+    n_reg = int(fg_reg.sum())
+    if n_reg == 0 or (bg_day is None and bg_night is None and hp_day is None and hp_night is None):
+        return 0.0
+
+    gray_f = gray_img.astype(np.float32, copy=False)
+    hp_i = hp_img if hp_img is not None else compute_highpass_map(gray_f)
+
+    bg_hp_diffs: list[np.ndarray] = []
+    if hp_day is not None or bg_day is not None:
+        gd_f = (
+            gray_day.astype(np.float32, copy=False)
+            if gray_day is not None
+            else cv2.cvtColor(bg_day, cv2.COLOR_BGR2GRAY).astype(np.float32)
+        )
+        hpd = hp_day if hp_day is not None else compute_highpass_map(gd_f)
+        bg_hp_diffs.append(np.abs(hp_i - hpd))
+    else:
+        gd_f = None
+
+    if hp_night is not None or bg_night is not None:
+        hpn = hp_night if hp_night is not None else compute_highpass_map(bg_night)
+        bg_hp_diffs.append(np.abs(hp_i - hpn))
+
+    hp_bg_min = np.minimum(bg_hp_diffs[0], bg_hp_diffs[1]) if len(bg_hp_diffs) == 2 else bg_hp_diffs[0]
+
+    # Exclude saturated headlight glare & bright wet-road sky/streetlamp reflections
+    not_glare = (gray_f < 210.0) & (gd_f < 225.0) if gd_f is not None else (gray_f < 210.0)
+
+    adj_hp_diffs: list[np.ndarray] = []
+    if is_night_or_glare:
+        for nbr, hpn_cache in ((prev_img, hp_prev), (next_img, hp_next)):
+            if hpn_cache is not None:
+                adj_hp_diffs.append(np.abs(hp_i - hpn_cache))
+            elif nbr is not None:
+                adj_hp_diffs.append(np.abs(hp_i - compute_highpass_map(nbr)))
+
+    if is_night_or_glare and adj_hp_diffs:
+        hp_adj = np.minimum(adj_hp_diffs[0], adj_hp_diffs[1]) if len(adj_hp_diffs) == 2 else adj_hp_diffs[0]
+        struct_pix = (hp_bg_min > 17.0) & (hp_adj > 8.0) & not_glare & fg_reg
+    else:
+        struct_pix = (hp_bg_min > 17.0) & not_glare & fg_reg
+
+    obs_mask = fg_reg & not_glare
+    ng_den = np.maximum(cv2.blur(not_glare.astype(np.float32), (9, 9)), 0.20)
+    struct_blk = ((cv2.blur(struct_pix.astype(np.float32), (9, 9)) / ng_den) > 0.28) & obs_mask
+
+    # Dynamic red taillight rescue at night (immune to static red traffic-light wet reflections)
+    if is_night_or_glare and img_bgr is not None and (bg_day is not None or bg_night is not None):
+        b_c, g_c, r_c = (ch.astype(np.float32) for ch in cv2.split(img_bgr))
+        red_exc = r_c - np.maximum(g_c, b_c)
+        red_bg: np.ndarray | None = None
+        for bg_ref in (bg_day, bg_night):
+            if bg_ref is None:
+                continue
+            bb, gb, rb = (ch.astype(np.float32) for ch in cv2.split(bg_ref))
+            re_bg = rb - np.maximum(gb, bb)
+            red_bg = re_bg if red_bg is None else np.maximum(red_bg, re_bg)
+        red_tail = (red_exc > 38.0) & (r_c > 120.0) & ((red_exc - red_bg) > 22.0) & fg_reg
+        adj_r_diffs: list[np.ndarray] = []
+        for nbr in (prev_img, next_img):
+            if nbr is not None:
+                adj_r_diffs.append(np.abs(r_c - nbr[:, :, 2].astype(np.float32)))
+        if adj_r_diffs:
+            r_adj = np.minimum(adj_r_diffs[0], adj_r_diffs[1]) if len(adj_r_diffs) == 2 else adj_r_diffs[0]
+            red_tail &= (r_adj > 16.0)
+        if red_tail.any():
+            tail_dil = (cv2.dilate(red_tail.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0) & fg_reg
+            struct_blk = struct_blk | tail_dil
+
+    n_obs = max(float(obs_mask.sum()), 0.25 * float(n_reg))
+    del road_roi_area
+    return round(min(1.0, float(struct_blk.sum()) / max(n_obs, 1.0)), 4)
+
+
 def _safe_ncc(patch_a: np.ndarray, patch_b: np.ndarray) -> float:
     """Compute normalized cross-correlation safely on small or flat patches."""
     if patch_a.size < 9 or patch_a.shape != patch_b.shape:
@@ -592,8 +695,13 @@ class RoadRoiProvider:
         return float((roi_mask[iy1:iy2, ix1:ix2] > 0).mean()) >= 0.35
 
 
-def _compute_union_bbox_area(boxes_xyxy: list[list[float]] | np.ndarray, img_w: int, img_h: int) -> float:
-    """Compute exact non-double-counted pixel union area across kept bounding boxes."""
+def _compute_union_bbox_area(
+    boxes_xyxy: list[list[float]] | np.ndarray,
+    img_w: int,
+    img_h: int,
+    roi_mask: np.ndarray | None = None,
+) -> float:
+    """Compute exact non-double-counted pixel union area across kept bounding boxes inside ROI."""
     if len(boxes_xyxy) == 0:
         return 0.0
     canvas = np.zeros((img_h, img_w), dtype=np.uint8)
@@ -603,6 +711,8 @@ def _compute_union_bbox_area(boxes_xyxy: list[list[float]] | np.ndarray, img_w: 
         x2 = max(x1 + 1, min(img_w, int(round(float(b[2])))))
         y2 = max(y1 + 1, min(img_h, int(round(float(b[3])))))
         canvas[y1:y2, x1:x2] = 255
+    if roi_mask is not None:
+        return float(((canvas > 0) & (roi_mask > 0)).sum())
     return float((canvas > 0).sum())
 
 
@@ -614,13 +724,13 @@ def build_optical_views(
     gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
     brightness_mean = float(gray.mean())
     contrast_std = float(gray.std())
-    glare_ratio = float((gray > 240).mean())
+    glare_ratio = float((gray > 245).mean())
     laplacian_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
 
     is_night_or_glare = (
         (hour is not None and hour >= 18)
         or (brightness_mean < 90.0)
-        or (glare_ratio > 0.045)
+        or (glare_ratio > 0.045 and brightness_mean < 115.0)
     )
     is_low_contrast_or_rain = contrast_std < 34.0
 
@@ -653,13 +763,17 @@ def build_optical_views(
             img_enh = cv2.addWeighted(img_enh, 1.18, cv2.GaussianBlur(img_enh, (0, 0), 1.2), -0.18, 0)
         views.append(("enh", img_enh))
 
-        # Nighttime View 3 ("deglare"): headlight-bloom compression without unsharp edge hallucination.
+        # Nighttime View 3 ("deglare"): logarithmic headlight-bloom compression with safe midtone lift.
         l_dg_f = l_ch.astype(np.float32)
-        glare_mask = l_dg_f > 160.0
-        l_dg_f[glare_mask] = 160.0 + 0.28 * (l_dg_f[glare_mask] - 160.0)
+        excess = np.maximum(l_dg_f - 130.0, 0.0)
+        l_dg_f = np.where(
+            l_dg_f > 130.0,
+            130.0 + 48.0 * np.log1p(excess / 25.0) / np.log1p(125.0 / 25.0),
+            l_dg_f,
+        )
         l_dg_u8 = np.clip(l_dg_f, 0, 255).astype(np.uint8)
-        l_dg_clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(l_dg_u8)
-        lut_dg = np.clip(((np.arange(256, dtype=np.float32) / 255.0) ** 0.88) * 255.0, 0, 255).astype(np.uint8)
+        l_dg_clahe = cv2.createCLAHE(clipLimit=2.6, tileGridSize=(8, 8)).apply(l_dg_u8)
+        lut_dg = np.clip(((np.arange(256, dtype=np.float32) / 255.0) ** 0.75) * 255.0, 0, 255).astype(np.uint8)
         l_dg = cv2.LUT(l_dg_clahe, lut_dg)
         img_deglare = cv2.cvtColor(cv2.merge([l_dg, a_ch, b_ch]), cv2.COLOR_LAB2BGR)
         views.append(("deglare", img_deglare))
@@ -904,11 +1018,12 @@ class RobustTrafficDetector:
         vehicle_dets: list[RawDetection] = []
         rider_dets: list[RawDetection] = []
 
-        for (view_tag, crop_tag, (x0, y0, x1, y1), _), res in zip(crop_items, results):
+        for (view_tag, crop_tag, (x0, y0, x1, y1), crop_img), res in zip(crop_items, results):
             if res.boxes is None or len(res.boxes) == 0:
                 continue
-            cw = float(x1 - x0)
-            ch = float(y1 - y0)
+            crop_h, crop_w = crop_img.shape[:2]
+            sx = float(x1 - x0) / max(float(crop_w), 1.0)
+            sy = float(y1 - y0) / max(float(crop_h), 1.0)
             xyxy_arr = res.boxes.xyxy.cpu().numpy()
             conf_arr = res.boxes.conf.cpu().numpy()
             cls_arr = res.boxes.cls.cpu().numpy().astype(int)
@@ -916,19 +1031,19 @@ class RobustTrafficDetector:
             for (lx1, ly1, lx2, ly2), cf, cid in zip(xyxy_arr, conf_arr, cls_arr):
                 if crop_tag not in ("full", "full_osd"):
                     # Drop truncated partial vehicles touching an interior crop cut.
-                    if x0 > 0 and lx1 < 3.0:
+                    if x0 > 0 and (lx1 * sx) < 3.0:
                         continue
-                    if y0 > 0 and ly1 < 3.0:
+                    if y0 > 0 and (ly1 * sy) < 3.0:
                         continue
-                    if x1 < img_w and (cw - lx2) < 3.0:
+                    if x1 < img_w and ((crop_w - lx2) * sx) < 3.0:
                         continue
-                    if y1 < img_h and (ch - ly2) < 3.0:
+                    if y1 < img_h and ((crop_h - ly2) * sy) < 3.0:
                         continue
 
-                gx1 = float(np.clip(lx1 + x0, 0.0, img_w))
-                gy1 = float(np.clip(ly1 + y0, 0.0, img_h))
-                gx2 = float(np.clip(lx2 + x0, 0.0, img_w))
-                gy2 = float(np.clip(ly2 + y0, 0.0, img_h))
+                gx1 = float(np.clip(x0 + lx1 * sx, 0.0, img_w))
+                gy1 = float(np.clip(y0 + ly1 * sy, 0.0, img_h))
+                gx2 = float(np.clip(x0 + lx2 * sx, 0.0, img_w))
+                gy2 = float(np.clip(y0 + ly2 * sy, 0.0, img_h))
                 if gx2 <= gx1 or gy2 <= gy1:
                     continue
 
@@ -1039,14 +1154,16 @@ class RobustTrafficDetector:
         scene: CameraSceneContext | None = None,
         is_night_or_glare: bool = False,
         roi_mask: np.ndarray | None = None,
+        is_small_distant_roi: bool = False,
+        gray_img: np.ndarray | None = None,
+        gray_bg_active: np.ndarray | None = None,
     ) -> list[RawDetection]:
-        """Boost/promote detected riders (`person`/`pedestrian`/`rider`) that overlap a two-wheeler."""
-        del scene, roi_mask
+        """Boost/promote detected riders (`person`/`pedestrian`/`rider`) overlapping a two-wheeler or in distant road ROIs."""
         if not rider_dets:
             return vehicle_dets
 
         two_wheelers = [d for d in vehicle_dets if d.cls_name in GROUP_2W]
-        if not two_wheelers:
+        if not two_wheelers and not (is_small_distant_roi and roi_mask is not None):
             return vehicle_dets
 
         h, w = img_bgr.shape[:2]
@@ -1054,52 +1171,102 @@ class RobustTrafficDetector:
 
         # Filter out people sitting inside 4-wheelers or oversized boxes.
         valid_riders: list[RawDetection] = []
+        valid_distant_riders: list[RawDetection] = []
         for r in rider_dets:
             rw = r.x2 - r.x1
             rh = r.y2 - r.y1
             r_area = rw * rh
-            if r_area <= 35.0 or r_area > 0.04 * w * h or rw > 0.16 * w:
+            if r_area <= 16.0 or r_area > 0.04 * w * h or rw > 0.16 * w:
                 continue
             r_box = (r.x1, r.y1, r.x2, r.y2)
             inside_4w = any(
                 _box_iomin_and_areas(r_box, (fw.x1, fw.y1, fw.x2, fw.y2))[1] > 0.40
                 for fw in four_wheelers
             )
-            if not inside_4w:
+            if inside_4w:
+                continue
+            if r_area > 35.0:
                 valid_riders.append(r)
+            if is_small_distant_roi and r_area <= 0.025 * w * h and rw <= 0.12 * w and r.conf >= 0.16:
+                valid_distant_riders.append(r)
 
         promoted: list[RawDetection] = []
+        matched_rider_ids: set[int] = set()
         match_iou = 0.12 if is_night_or_glare else 0.15
         match_dist = 16.0 if is_night_or_glare else 14.0
 
-        # Promote only when a rider overlaps an actual two-wheeler detection (never standalone pedestrians).
-        for r in valid_riders:
-            rcx, rcy = 0.5 * (r.x1 + r.x2), 0.5 * (r.y1 + r.y2)
-            for m in two_wheelers:
-                mcx, mcy = 0.5 * (m.x1 + m.x2), 0.5 * (m.y1 + m.y2)
-                dist = float(np.hypot(rcx - mcx, rcy - mcy))
-                iou = _box_iou_single((r.x1, r.y1, r.x2, r.y2), (m.x1, m.y1, m.x2, m.y2))
-                if iou >= match_iou or dist < match_dist:
-                    ux1 = min(r.x1, m.x1)
-                    uy1 = min(r.y1, m.y1)
-                    ux2 = max(r.x2, m.x2)
-                    uy2 = max(r.y2, m.y2)
-                    if (ux2 - ux1) <= 0.25 * w and (uy2 - uy1) <= 0.36 * h:
-                        promoted.append(
-                            RawDetection(
-                                x1=ux1,
-                                y1=uy1,
-                                x2=ux2,
-                                y2=uy2,
-                                conf=min(0.92, max(m.conf, r.conf) + 0.12),
-                                cls_name="motorcycle",
-                                orig_cls_name="rider+motorcycle",
-                                model_key=r.model_key,
-                                view_tag=r.view_tag,
-                                crop_tag=r.crop_tag,
+        # Standard promotion: when a rider overlaps an actual two-wheeler detection.
+        if two_wheelers:
+            for r in valid_riders:
+                rcx, rcy = 0.5 * (r.x1 + r.x2), 0.5 * (r.y1 + r.y2)
+                for m in two_wheelers:
+                    mcx, mcy = 0.5 * (m.x1 + m.x2), 0.5 * (m.y1 + m.y2)
+                    dist = float(np.hypot(rcx - mcx, rcy - mcy))
+                    iou = _box_iou_single((r.x1, r.y1, r.x2, r.y2), (m.x1, m.y1, m.x2, m.y2))
+                    if iou >= match_iou or dist < match_dist:
+                        ux1 = min(r.x1, m.x1)
+                        uy1 = min(r.y1, m.y1)
+                        ux2 = max(r.x2, m.x2)
+                        uy2 = max(r.y2, m.y2)
+                        if (ux2 - ux1) <= 0.25 * w and (uy2 - uy1) <= 0.36 * h:
+                            matched_rider_ids.add(id(r))
+                            promoted.append(
+                                RawDetection(
+                                    x1=ux1,
+                                    y1=uy1,
+                                    x2=ux2,
+                                    y2=uy2,
+                                    conf=min(0.92, max(m.conf, r.conf) + 0.12),
+                                    cls_name="motorcycle",
+                                    orig_cls_name="rider+motorcycle",
+                                    model_key=r.model_key,
+                                    view_tag=r.view_tag,
+                                    crop_tag=r.crop_tag,
+                                )
                             )
-                        )
-                    break
+                        break
+
+        # Distant-ROI on-road rider promotion (eroded ROI interior + dynamic background gate).
+        if is_small_distant_roi and roi_mask is not None and valid_distant_riders:
+            inner_roi = cv2.erode(roi_mask, np.ones((5, 5), dtype=np.uint8), iterations=1)
+            gray_i = gray_img if gray_img is not None else cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+            if gray_bg_active is not None:
+                gray_bg = gray_bg_active
+            elif scene is not None:
+                bg_src = scene.bg_night if (is_night_or_glare and scene.bg_night is not None) else scene.bg_day
+                gray_bg = cv2.cvtColor(bg_src, cv2.COLOR_BGR2GRAY) if bg_src is not None else None
+            else:
+                gray_bg = None
+
+            for r in valid_distant_riders:
+                if id(r) in matched_rider_ids:
+                    continue
+                gx = max(0, min(w - 1, int(round(0.5 * (r.x1 + r.x2)))))
+                gy = max(0, min(h - 1, int(round(0.85 * r.y2 + 0.15 * r.y1))))
+                if inner_roi[gy, gx] == 0:
+                    continue
+                if gray_bg is not None:
+                    ix1 = max(0, min(w - 1, int(round(r.x1))))
+                    iy1 = max(0, min(h - 1, int(round(r.y1))))
+                    ix2 = max(ix1 + 1, min(w, int(round(r.x2))))
+                    iy2 = max(iy1 + 1, min(h, int(round(r.y2))))
+                    diff = cv2.absdiff(gray_i[iy1:iy2, ix1:ix2], gray_bg[iy1:iy2, ix1:ix2])
+                    if float((diff > 15).mean()) < 0.28:
+                        continue
+                promoted.append(
+                    RawDetection(
+                        x1=r.x1,
+                        y1=r.y1,
+                        x2=r.x2,
+                        y2=r.y2,
+                        conf=min(0.88, r.conf + 0.06),
+                        cls_name="motorcycle",
+                        orig_cls_name="onroad_rider",
+                        model_key=r.model_key,
+                        view_tag=r.view_tag,
+                        crop_tag=r.crop_tag,
+                    )
+                )
 
         return vehicle_dets + promoted
 
@@ -1108,10 +1275,14 @@ class RobustTrafficDetector:
         dets: list[RawDetection],
         img_w: int,
         img_h: int,
+        is_small_distant_roi: bool = False,
     ) -> list[RawDetection]:
         """Apply perspective-aware size and aspect-ratio bounds per vehicle group."""
         kept: list[RawDetection] = []
         frame_area = float(img_w * img_h)
+        min_2w_w = 3.5 if is_small_distant_roi else 4.0
+        min_2w_h = 5.0 if is_small_distant_roi else 6.0
+        min_2w_a = 18.0 if is_small_distant_roi else 28.0
         for d in dets:
             bw = d.x2 - d.x1
             bh = d.y2 - d.y1
@@ -1126,7 +1297,7 @@ class RobustTrafficDetector:
 
             yc = 0.5 * (d.y1 + d.y2)
             if d.cls_name in GROUP_2W:
-                if bw < 4.0 or bh < 6.0 or area < 28.0:
+                if bw < min_2w_w or bh < min_2w_h or area < min_2w_a:
                     continue
                 if bw > 0.25 * img_w or bh > 0.36 * img_h or area > 0.048 * frame_area:
                     continue
@@ -1280,8 +1451,8 @@ class RobustTrafficDetector:
                     return True
                 return False
 
-            # Unconditional static edge & zebra crossing match
-            if is_zebra and (n_families == 1 or (ncc_bg is not None and ncc_bg >= 0.35)):
+            # Unconditional static edge & zebra crossing match (skip if active foreground covers crosswalk)
+            if is_zebra and (fg15 is None or fg15 < 0.35) and (n_families == 1 or (ncc_bg is not None and ncc_bg >= 0.35)):
                 return True
             if ncc_bg is not None and ncc_bg >= 0.56:
                 return True
@@ -1346,13 +1517,14 @@ class RobustTrafficDetector:
                 return True
 
         # Rule 3: Temporarily parked off-road vehicle or static sign/board across adjacent frames
-        if max_ncc_adj is not None and max_ncc_adj >= 0.75 and (
-            single_low_conf or (ncc_bg is not None and ncc_bg >= 0.35)
-        ):
-            return True
-        if min_adj is not None and max_ncc_adj is not None:
-            if min_adj < 0.16 and max_ncc_adj > 0.55:
+        if not pre_cluster:
+            if max_ncc_adj is not None and max_ncc_adj >= 0.75 and (
+                single_low_conf or (ncc_bg is not None and ncc_bg >= 0.35)
+            ):
                 return True
+            if min_adj is not None and max_ncc_adj is not None:
+                if min_adj < 0.16 and max_ncc_adj > 0.55:
+                    return True
 
         return False
 
@@ -1434,6 +1606,8 @@ class RobustTrafficDetector:
             n_families = len(families)
             max_raw_conf = max(d.conf for d in grp)
             n_models = len(distinct_models)
+            n_hits = len(grp)
+            n_views = len({d.view_tag for d in grp})
 
             # Consensus confidence boost only reaches full strength across independent model families.
             if n_families >= 3 or (n_families >= 2 and n_models >= 3):
@@ -1442,6 +1616,13 @@ class RobustTrafficDetector:
                 fused_conf = min(0.96, max_raw_conf + 0.10)
             elif n_models >= 2:
                 fused_conf = min(0.94, max_raw_conf + 0.06)
+            elif (
+                is_night_or_glare
+                and n_views >= 2
+                and n_hits >= 4
+                and bool(distinct_models & (BDD_KEYS | COCO_KEYS))
+            ):
+                fused_conf = min(0.90, max_raw_conf + 0.05)
             else:
                 fused_conf = max_raw_conf
 
@@ -1485,6 +1666,8 @@ class RobustTrafficDetector:
                     "cls_name": best_cls,
                     "n_models": n_models,
                     "n_families": n_families,
+                    "n_hits": n_hits,
+                    "n_views": n_views,
                     "families": families,
                     "models": sorted(distinct_models),
                     "has_3w_vote": any(d.from_three_wheeler for d in grp),
@@ -1784,6 +1967,7 @@ class RobustTrafficDetector:
         is_night_or_glare: bool,
         is_low_contrast_or_rain: bool,
         is_blurry: bool,
+        is_small_distant_roi: bool = False,
     ) -> bool:
         """Filter spurious VisDrone-only tiny detections, glare streaks, blurry blobs, and unphysical sub-scales."""
         bw = max(0.0, box[2] - box[0])
@@ -1820,12 +2004,15 @@ class RobustTrafficDetector:
 
         if is_visdrone_only:
             min_vd_conf = (0.42 if item["n_models"] == 1 else 0.38) if is_night_or_glare else (0.45 if item["n_models"] == 1 else 0.40)
+            if is_small_distant_roi and (strong_fg_motion or (fg15 is not None and fg15 >= 0.28)):
+                min_vd_conf = 0.21 if (item["cls_name"] in GROUP_2W and fg15 is not None and fg15 >= 0.30) else 0.24
             if item["max_raw_conf"] < min_vd_conf:
                 return False
             if is_night_or_glare:
-                if item["cls_name"] in GROUP_2W and (item["max_raw_conf"] < 0.48 or yc > 0.60 * img_h):
+                if not is_small_distant_roi and item["cls_name"] in GROUP_2W and (item["max_raw_conf"] < 0.48 or yc > 0.60 * img_h):
                     return False
-                if ar < 0.56 or (item["cls_name"] in GROUP_2W and ar > 1.65):
+                min_ar_vd = 0.28 if (is_small_distant_roi and item["cls_name"] in GROUP_2W) else 0.56
+                if ar < min_ar_vd or (item["cls_name"] in GROUP_2W and ar > 1.65):
                     return False
                 if g_patch.size > 0 and (
                     (
@@ -1834,17 +2021,17 @@ class RobustTrafficDetector:
                         and item["max_raw_conf"] < 0.38
                         and float(g_patch.std()) < 8.0
                     )
-                    or (item["n_models"] == 1 and item["max_raw_conf"] < 0.42 and (ar < 0.48 or ar > 2.3))
+                    or (item["n_models"] == 1 and item["max_raw_conf"] < 0.42 and (ar < min_ar_vd or ar > 2.3))
                 ):
                     return False
-                if yc > 0.52 * img_h and box_area < 220.0 and item["max_raw_conf"] < 0.35:
+                if not is_small_distant_roi and yc > 0.52 * img_h and box_area < 220.0 and item["max_raw_conf"] < 0.35:
                     return False
             elif is_low_contrast_or_rain or is_blurry:
-                if box_area < 320.0 and g_patch.size > 0:
+                if not is_small_distant_roi and box_area < 320.0 and g_patch.size > 0:
                     if float(e_patch.mean()) < 13.5 or float(g_patch.std()) < 15.0 or item["max_raw_conf"] < 0.48:
                         return False
             else:
-                if not is_aerial_moto and item["cls_name"] in GROUP_4W and yc > 0.48 * img_h and box_area < 180.0 and item["max_raw_conf"] < 0.55:
+                if not is_small_distant_roi and not is_aerial_moto and item["cls_name"] in GROUP_4W and yc > 0.48 * img_h and box_area < 180.0 and item["max_raw_conf"] < 0.55:
                     return False
 
         if box_area >= 1200.0 and item["max_raw_conf"] < 0.20:
@@ -1856,7 +2043,8 @@ class RobustTrafficDetector:
             if (iy1 <= 2 or iy2 >= img_h - 2) and bh <= 10.0 and item["max_raw_conf"] < 0.70:
                 return False
             if item["cls_name"] in GROUP_2W:
-                if ar < 0.32 or ar > 1.65:
+                min_ar_2w_g = 0.28 if is_small_distant_roi else 0.32
+                if ar < min_ar_2w_g or ar > 1.65:
                     return False
                 if (
                     (ix1 <= 2 or ix2 >= img_w - 2 or iy1 <= 2)
@@ -1867,16 +2055,27 @@ class RobustTrafficDetector:
 
         if item["n_models"] == 1:
             if is_night_or_glare:
-                if box_area >= 2200.0 and item["max_raw_conf"] < 0.56:
-                    return False
-                if 600.0 <= box_area < 2200.0 and item["max_raw_conf"] < 0.34:
-                    return False
+                item_models_set = set(item.get("models", ()))
+                has_night_4w_expert = bool(item_models_set & (BDD_KEYS | COCO_KEYS)) and item["cls_name"] in GROUP_4W
+                n_views = int(item.get("n_views", 1))
+                n_hits = int(item.get("n_hits", 1))
+                if box_area >= 2200.0:
+                    min_big = 0.30 if (has_night_4w_expert and n_views >= 2 and n_hits >= 4) else 0.56
+                    if item["max_raw_conf"] < min_big:
+                        return False
+                if 600.0 <= box_area < 2200.0:
+                    min_med = 0.24 if (has_night_4w_expert and n_views >= 2 and n_hits >= 3) else 0.34
+                    if item["max_raw_conf"] < min_med:
+                        return False
                 if box_area < 600.0:
-                    item_models_set = set(item.get("models", ()))
                     has_street_expert = bool(item_models_set & (COCO_KEYS | BDD_KEYS | UVH_KEYS))
                     if item["cls_name"] in GROUP_2W:
-                        min_2w_s = 0.34 if has_street_expert else 0.46
-                        if item["max_raw_conf"] < min_2w_s or ar < 0.36 or ar > 1.55:
+                        if is_small_distant_roi and fg15 is not None and fg15 >= 0.28 and 0.28 <= ar <= 1.65:
+                            min_2w_s = 0.24
+                        else:
+                            min_2w_s = 0.34 if has_street_expert else 0.46
+                        min_ar_2w = 0.28 if is_small_distant_roi else 0.36
+                        if item["max_raw_conf"] < min_2w_s or ar < min_ar_2w or ar > 1.55:
                             return False
                     else:
                         min_4w_s = 0.28 if has_street_expert else 0.40
@@ -1885,8 +2084,15 @@ class RobustTrafficDetector:
             else:
                 if box_area >= 450.0 and item["max_raw_conf"] < 0.58:
                     return False
-                if box_area < 450.0 and item["max_raw_conf"] < 0.35:
-                    return False
+                if box_area < 450.0:
+                    if is_small_distant_roi and item["cls_name"] in GROUP_2W and fg15 is not None and fg15 >= 0.30 and 0.28 <= ar <= 1.65:
+                        min_day_s = 0.21
+                    elif is_small_distant_roi and item["cls_name"] in GROUP_2W and fg15 is not None and fg15 >= 0.28 and 0.28 <= ar <= 1.65:
+                        min_day_s = 0.24
+                    else:
+                        min_day_s = 0.35
+                    if item["max_raw_conf"] < min_day_s:
+                        return False
 
         if box_area < 500.0 and (n_families == 1 or item["max_raw_conf"] < 0.62) and g_patch.size > 0:
             if is_night_or_glare and box_area < 420.0 and n_families == 1:
@@ -1907,12 +2113,18 @@ class RobustTrafficDetector:
                     and patch_std < 8.5
                 ):
                     return False
-            if (is_low_contrast_or_rain or is_blurry) and not is_night_or_glare and box_area < 360.0 and n_families == 1:
+            if (is_low_contrast_or_rain or is_blurry) and not is_night_or_glare and not is_small_distant_roi and box_area < 360.0 and n_families == 1:
                 if float(e_patch.mean()) < 13.5 or float(g_patch.std()) < 16.0 or item["max_raw_conf"] < 0.58:
                     return False
 
         if yc > 0.50 * img_h:
-            if item["cls_name"] in GROUP_4W:
+            if is_small_distant_roi:
+                if item["cls_name"] in GROUP_4W:
+                    if box_area < 36.0 or bw < 5.5 or bh < 5.5:
+                        return False
+                elif box_area < 18.0 or bw < 3.5 or bh < 5.0:
+                    return False
+            elif item["cls_name"] in GROUP_4W:
                 if item.get("has_3w_vote"):
                     if box_area < 42.0 or bw < 4.5 or bh < 8.5:
                         return False
@@ -1934,6 +2146,7 @@ class RobustTrafficDetector:
         enh_crops: list[tuple[str, str, tuple[int, int, int, int], np.ndarray]],
         deglare_crops: list[tuple[str, str, tuple[int, int, int, int], np.ndarray]],
         is_night_or_glare: bool,
+        is_small_distant_roi: bool = False,
     ) -> list[tuple[str, float | None, list[tuple[str, str, tuple[int, int, int, int], np.ndarray]]]]:
         """Select active day/night experts, per-model raw confidence threshold, and routed crops."""
         enh_primary_tags = {"full", "full_osd", "far_mid", "lower_left", "lower_right"}
@@ -1942,6 +2155,9 @@ class RobustTrafficDetector:
             if is_night_or_glare
             else {"full", "full_osd", "far_mid", "lower_road"}
         )
+        if is_small_distant_roi:
+            enh_primary_tags = enh_primary_tags | {"roi_zoom"}
+            enh_coco_tags = enh_coco_tags | {"roi_zoom"}
         active_models = (
             ("uvh26", "visdrone", "bdd100k", "yolo26x", "yolo11x")
             if is_night_or_glare
@@ -1952,9 +2168,11 @@ class RobustTrafficDetector:
             if is_night_or_glare:
                 eff_raw_conf: float | None = 0.16 if model_key == "visdrone" else 0.12
                 if model_key == "visdrone":
-                    # Restrict aerial VisDrone at night to upper/full crops to suppress wet-road stripe hallucinations.
-                    model_crops = [c for c in orig_crops if c[1] in ("full", "full_osd", "far_mid")] + [
-                        c for c in enh_crops if c[1] in ("full", "far_mid")
+                    # Restrict aerial VisDrone at night to upper/full (plus distant roi_zoom) crops.
+                    orig_vd_tags = ("full", "full_osd", "far_mid", "roi_zoom") if is_small_distant_roi else ("full", "full_osd", "far_mid")
+                    enh_vd_tags = ("full", "far_mid", "roi_zoom") if is_small_distant_roi else ("full", "far_mid")
+                    model_crops = [c for c in orig_crops if c[1] in orig_vd_tags] + [
+                        c for c in enh_crops if c[1] in enh_vd_tags
                     ]
                 else:
                     model_crops = list(orig_crops)
@@ -1976,6 +2194,10 @@ class RobustTrafficDetector:
                 else:
                     model_crops = orig_crops
             routed.append((model_key, eff_raw_conf, model_crops))
+        if is_night_or_glare and is_small_distant_roi:
+            vd26_zoom_crops = [c for c in (orig_crops + enh_crops) if c[1] == "roi_zoom"]
+            if vd26_zoom_crops:
+                routed.append(("visdrone26l", 0.14, vd26_zoom_crops))
         return routed
 
     def _prepare_frame(
@@ -2012,6 +2234,16 @@ class RobustTrafficDetector:
         optical_profile["cam_id"] = scene.cam_id
         is_night_or_glare = bool(optical_profile["is_night_or_glare"])
 
+        # Resolve camera Road ROI early so Stages 3, 5, 6b, 7, and 8 can share the road mask.
+        apply_roi = self.use_roi if use_roi is None else bool(use_roi)
+        roi_mask, roi_polygons_px, road_roi_area = (
+            self.roi_provider.get_roi(scene.cam_id, (img_h, img_w))
+            if apply_roi
+            else (None, [], 0.15 * float(img_w * img_h))
+        )
+        actual_roi_px = int((roi_mask > 0).sum()) if roi_mask is not None else 0
+        is_small_distant_roi = (roi_mask is not None) and (0 < actual_roi_px < 0.16 * float(img_w * img_h))
+
         # Stage 3: TELEA OSD inpainting & full-height boundary-safe multi-scale crops
         orig_crops: list[tuple[str, str, tuple[int, int, int, int], np.ndarray]] = []
         enh_crops: list[tuple[str, str, tuple[int, int, int, int], np.ndarray]] = []
@@ -2027,19 +2259,35 @@ class RobustTrafficDetector:
                 else:
                     enh_crops.append(item)
 
-        # Resolve camera Road ROI early so Stages 5, 6b, 7, and 8 can share the road mask.
-        apply_roi = self.use_roi if use_roi is None else bool(use_roi)
-        roi_mask, roi_polygons_px, road_roi_area = (
-            self.roi_provider.get_roi(scene.cam_id, (img_h, img_w))
-            if apply_roi
-            else (None, [], 0.15 * float(img_w * img_h))
-        )
+        if is_small_distant_roi and roi_mask is not None:
+            ys_r, xs_r = np.where(roi_mask > 0)
+            rx0 = max(0, int(xs_r.min()) - 12)
+            ry0 = max(0, int(ys_r.min()) - 12)
+            rx1 = min(img_w, int(xs_r.max()) + 13)
+            ry1 = min(img_h, int(ys_r.max()) + 13)
+            has_osd = bool(osd_mask is not None and osd_mask.any())
+            for view_tag, view_img in views:
+                if view_tag not in ("orig", "enh"):
+                    continue
+                if view_tag == "enh" and not is_night_or_glare:
+                    continue
+                src_z = inpaint_osd_text(view_img, osd_mask) if (has_osd and view_tag == "orig") else view_img
+                roi_patch = src_z[ry0:ry1, rx0:rx1]
+                zw = max(2, int(roi_patch.shape[1] * 2))
+                zh = max(2, int(roi_patch.shape[0] * 2))
+                roi_zoom_img = cv2.resize(roi_patch, (zw, zh), interpolation=cv2.INTER_CUBIC)
+                z_item = (view_tag, "roi_zoom", (rx0, ry0, rx1, ry1), roi_zoom_img)
+                if view_tag == "orig":
+                    orig_crops.append(z_item)
+                else:
+                    enh_crops.append(z_item)
 
         routed_models = self._route_crops_for_frame(
             orig_crops=orig_crops,
             enh_crops=enh_crops,
             deglare_crops=deglare_crops,
             is_night_or_glare=is_night_or_glare,
+            is_small_distant_roi=is_small_distant_roi,
         )
         return {
             "img_bgr": img_bgr,
@@ -2051,6 +2299,7 @@ class RobustTrafficDetector:
             "roi_mask": roi_mask,
             "roi_polygons_px": roi_polygons_px,
             "road_roi_area": road_roi_area,
+            "is_small_distant_roi": is_small_distant_roi,
             "routed_models": routed_models,
         }
 
@@ -2073,8 +2322,14 @@ class RobustTrafficDetector:
         roi_polygons_px: list[list[list[int]]] = prep["roi_polygons_px"]
         road_roi_area: float = prep["road_roi_area"]
         is_night_or_glare = bool(optical_profile["is_night_or_glare"])
+        is_small_distant_roi = bool(prep.get("is_small_distant_roi", False))
 
         all_vehicles = self._corroborate_classes(all_vehicles, img_w, img_h)
+
+        # Prepare background grayscale map before Stage 5 so distant-ROI rider promotion can verify dynamic FG.
+        gray_img = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+        bg_active = scene.bg_night if (is_night_or_glare and scene.bg_night is not None) else scene.bg_day
+        gray_bg_active = cv2.cvtColor(bg_active, cv2.COLOR_BGR2GRAY) if bg_active is not None else None
 
         # Stage 5: Rider-on-road promotion to motorcycle
         all_vehicles = self._promote_riders_to_motorcycles(
@@ -2084,16 +2339,21 @@ class RobustTrafficDetector:
             scene=scene,
             is_night_or_glare=is_night_or_glare,
             roi_mask=roi_mask,
+            is_small_distant_roi=is_small_distant_roi,
+            gray_img=gray_img,
+            gray_bg_active=gray_bg_active,
         )
 
         # Stage 6a: Perspective-aware geometric gate
-        geom_vehicles = self._filter_by_geometry(all_vehicles, img_w, img_h)
+        geom_vehicles = self._filter_by_geometry(
+            all_vehicles,
+            img_w,
+            img_h,
+            is_small_distant_roi=is_small_distant_roi,
+        )
 
-        # Prepare background & adjacent-frame grayscale/Sobel maps once per image (excluding OSD glyphs)
-        gray_img = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+        # Prepare Sobel edges & adjacent-frame grayscale/Sobel maps once per image (excluding OSD glyphs)
         edge_img = _compute_grad_mag(img_bgr)
-        bg_active = scene.bg_night if (is_night_or_glare and scene.bg_night is not None) else scene.bg_day
-        gray_bg_active = cv2.cvtColor(bg_active, cv2.COLOR_BGR2GRAY) if bg_active is not None else None
         edge_bg_day = _compute_grad_mag(scene.bg_day) if scene.bg_day is not None else None
         edge_bg_night = _compute_grad_mag(scene.bg_night) if scene.bg_night is not None else None
 
@@ -2205,6 +2465,7 @@ class RobustTrafficDetector:
                     is_night_or_glare=is_night_or_glare,
                     is_low_contrast_or_rain=is_low_contrast_or_rain,
                     is_blurry=is_blurry,
+                    is_small_distant_roi=is_small_distant_roi,
                 ):
                     suppressed_static_count += 1
                     continue
@@ -2281,13 +2542,18 @@ class RobustTrafficDetector:
                     suppressed_roi_count += 1
             final_items = on_road_items
 
-        if gray_bg_active is not None:
-            fg_diff_mask = cv2.absdiff(gray_img, gray_bg_active) > 25
-            fg_region = ((roi_mask > 0) & valid_mask) if roi_mask is not None else valid_mask
-            fg_denom = road_roi_area if roi_mask is not None else max(float(fg_region.sum()), 1.0)
-            foreground_ratio = round(float((fg_diff_mask & fg_region).sum()) / max(fg_denom, 1.0), 4)
-        else:
-            foreground_ratio = 0.0
+        foreground_ratio = compute_robust_foreground_ratio(
+            gray_img=gray_img,
+            bg_day=scene.bg_day,
+            bg_night=scene.bg_night,
+            roi_mask=roi_mask,
+            valid_mask=valid_mask,
+            road_roi_area=road_roi_area,
+            is_night_or_glare=is_night_or_glare,
+            prev_img=scene.prev_img,
+            next_img=scene.next_img,
+            img_bgr=img_bgr,
+        )
 
         final_items.sort(key=lambda it: it["conf"], reverse=True)
 
@@ -2314,8 +2580,8 @@ class RobustTrafficDetector:
         class_ids = np.array([CANONICAL_NAME_TO_ID[it["cls_name"]] for it in final_items], dtype=np.int64)
         support_counts = np.array([it["n_models"] for it in final_items], dtype=np.int64)
         counts = dict(Counter(CANONICAL_ID_TO_NAME[int(cid)] for cid in class_ids))
-        bbox_total_area = _compute_union_bbox_area(boxes_xyxy, img_w, img_h)
-        road_occupancy_ratio = round(bbox_total_area / max(road_roi_area, 1.0), 4)
+        bbox_total_area = _compute_union_bbox_area(boxes_xyxy, img_w, img_h, roi_mask=roi_mask)
+        road_occupancy_ratio = round(min(1.0, bbox_total_area / max(road_roi_area, 1.0)), 4)
 
         return DetectionResult(
             boxes_xyxy=boxes_xyxy,
