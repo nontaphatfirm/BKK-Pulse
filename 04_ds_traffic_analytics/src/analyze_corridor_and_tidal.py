@@ -480,6 +480,9 @@ def compute_footbridge_tidal_flow(
     tidal["tidal_imbalance"] = (
         tidal["congestion_inbound"] - tidal["congestion_outbound"]
     ) / (tidal["congestion_inbound"] + tidal["congestion_outbound"] + TIDAL_EPSILON)
+    tidal["pcu_imbalance"] = (
+        tidal["pcu_inbound"] - tidal["pcu_outbound"]
+    ) / (tidal["pcu_inbound"] + tidal["pcu_outbound"] + TIDAL_EPSILON)
     tidal["time_bin"] = tidal["timestamp"].dt.strftime("%H:%M")
 
     abs_imb = tidal["tidal_imbalance"].abs()
@@ -489,10 +492,10 @@ def compute_footbridge_tidal_flow(
         (abs_imb > TIDAL_IMBALANCE_THRESHOLD) & (max_cong >= CONGESTION_ACTIONABLE_THRESHOLD)
     ).astype(bool)
     tidal["recommended_direction"] = np.where(
-        tidal["tidal_imbalance"] > TIDAL_IMBALANCE_THRESHOLD,
+        tidal["is_congested_reversible_candidate"] & (tidal["tidal_imbalance"] > TIDAL_IMBALANCE_THRESHOLD),
         "Borrow Outbound -> Inbound",
         np.where(
-            tidal["tidal_imbalance"] < -TIDAL_IMBALANCE_THRESHOLD,
+            tidal["is_congested_reversible_candidate"] & (tidal["tidal_imbalance"] < -TIDAL_IMBALANCE_THRESHOLD),
             "Borrow Inbound -> Outbound",
             "Balanced",
         ),
@@ -504,6 +507,7 @@ def compute_footbridge_tidal_flow(
         "congestion_inbound",
         "congestion_outbound",
         "tidal_imbalance",
+        "pcu_imbalance",
         "pcu_inbound",
         "pcu_outbound",
         "cam_id_inbound",

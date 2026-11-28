@@ -68,7 +68,8 @@ CATEGORIES = (
 
 def _classify(tags: dict) -> str | None:
     """Map an OSM tag set to one of the four contract POI categories."""
-    if tags.get("railway") == "station" or tags.get("station") in {"subway", "light_rail"}:
+    station_vals = {s.strip() for s in str(tags.get("station") or "").split(";") if s.strip()}
+    if tags.get("railway") == "station" or bool(station_vals & {"subway", "light_rail"}):
         return "transit"
     if tags.get("highway") == "bus_stop" or tags.get("public_transport") == "platform":
         return "transit"
@@ -126,27 +127,25 @@ def haversine_m(lat1: float, lon1: float, lat2: np.ndarray, lon2: np.ndarray) ->
     dphi = p2 - p1
     dlambda = np.radians(lon2 - lon1)
     h = np.sin(dphi / 2.0) ** 2 + np.cos(p1) * np.cos(p2) * np.sin(dlambda / 2.0) ** 2
-    return 2.0 * radius * np.arcsin(np.sqrt(h))
+    return 2.0 * radius * np.arcsin(np.sqrt(np.clip(h, 0.0, 1.0)))
 
 
 def _drop_cross_type_duplicates(
     candidates: list[tuple[float, float, str, str, str]],
 ) -> list[tuple[float, float, str]]:
-    """Drop a POI mapped twice in OSM (e.g. a shop node plus its building outline).
+    """Drop a POI mapped multiple times in OSM within DUPLICATE_RADIUS_M.
 
-    `nwr` returns the same place as a node and as a way/relation when both carry
-    the category tags. A candidate is a duplicate only when it shares the
-    category and a non-empty name with an already-kept POI of a *different* OSM
-    type within DUPLICATE_RADIUS_M. Outlines (relation > way) are kept over
-    nodes. Unnamed or same-type neighbours are kept: they are usually distinct
-    places (e.g. a supermarket node inside a mall outline).
+    Deduplicates any candidate sharing the same category and non-empty name
+    with an already-kept POI within DUPLICATE_RADIUS_M (prioritizing relation >
+    way > node), catching both cross-type duplicates (node + building outline)
+    and same-type transit/shop duplicates (e.g. station node + bus_stop node).
     """
     priority = {"relation": 0, "way": 1, "node": 2}
     ordered = sorted(candidates, key=lambda c: priority.get(c[3], 3))
     kept: list[tuple[float, float, str, str, str]] = []
     for lat, lon, category, osm_type, name in ordered:
         if name:
-            peers = [k for k in kept if k[2] == category and k[4] == name and k[3] != osm_type]
+            peers = [k for k in kept if k[2] == category and k[4] == name]
             if peers:
                 distances = haversine_m(
                     lat, lon, np.array([p[0] for p in peers]), np.array([p[1] for p in peers])
@@ -176,7 +175,7 @@ def build_poi_counts(cameras: pd.DataFrame, payload: dict | None = None, refresh
         lon = element.get("lon", element.get("center", {}).get("lon"))
         if lat is None or lon is None:
             continue
-        name = str(tags.get("name") or "").strip().lower()
+        name = str(tags.get("name") or tags.get("name:th") or tags.get("name:en") or "").strip().lower()
         candidates.append((float(lat), float(lon), category, key[0], name))
 
     rows = _drop_cross_type_duplicates(candidates)

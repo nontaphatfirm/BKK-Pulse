@@ -2,7 +2,7 @@
 
 ![Course](https://img.shields.io/badge/Course-2110403_DSDE-blue.svg)
 ![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)
-![Data Engineering](https://img.shields.io/badge/Data_Engineering-Parquet_%7C_DuckDB-orange.svg)
+![Data Engineering](https://img.shields.io/badge/Data_Engineering-Parquet_%7C_PyArrow-orange.svg)
 ![Computer Vision](https://img.shields.io/badge/Computer_Vision-YOLOv11_%7C_YOLO26-008080.svg)
 ![Dashboard](https://img.shields.io/badge/BI_Dashboard-Streamlit-FF4B4B.svg)
 
@@ -20,7 +20,7 @@ Rather than treating vehicle detection as a naive bounding-box counting exercise
 1. **Automated Image Quality Gate & Network Health Auditing ([`00_data_cleaning_and_qa/`](00_data_cleaning_and_qa/GOAL.md)):** A 5-stage deterministic image quality filter that isolates blank sensor drops (`white_error`), RTSP pipeline crashes (`no_signal_error`), YUV/P-frame codec corruptions (`corrupt_color`), and frozen camera buffers (`frozen`), combined with Peer QA visual sweeps (`manual_excluded`) and spatial metadata / bilingual location reconciliation (`61,319` raw -> `60,029` valid images in `V2.1`).
 2. **Multi-Source Urban Context Acquisition ([`01_scraping_apis/`](01_scraping_apis/GOAL.md) & [`02_scraping_traffy_playwright/`](02_scraping_traffy_playwright/GOAL.md)):** Programmatic ingestion of hourly meteorological records (Open-Meteo Archive), city-wide urban air quality context (`PM2.5`, `NO2`, `CO`), surrounding 500m land-use Points of Interest (OpenStreetMap Overpass API), and citizen-reported monsoon flood/traffic hotspots (BMA Traffy Fondue via Playwright browser automation + GeoJSON API).
 3. **Computer Vision & Spatio-Temporal Feature Engineering ([`03_cv_yolo_pipeline/`](03_cv_yolo_pipeline/GOAL.md)):** High-throughput batched multi-expert vehicle detection across `60,029` valid frames (6-weight day/night ensemble: `UVH-26`, `VisDrone-11x/26l`, `BDD100K-26m`, `YOLO26x`, `YOLO11x`, unified into `4` canonical classes with `3W -> car`), augmented by day/night Median Background subtraction (`foreground_ratio`), static/OSD/glare suppression (`filtered_static_boxes`), and 100-camera reviewed Road ROI masking (`data/camera_rois.json`, `>= 15%` frame floor) producing `data/vehicle_counts.parquet`.
-4. **Traffic Engineering Analytics, CCTV Weather Detection, ML Forecasting & BI Command Center ([`04_ds_traffic_analytics/`](04_ds_traffic_analytics/GOAL.md), [`05_ds_ml_forecasting/`](05_ds_ml_forecasting/GOAL.md), [`06_bi_dashboard/`](06_bi_dashboard/GOAL.md)):** Standardized Passenger Car Unit (`PCU`), low-light/glare-adaptive composite density, camera-level **CCTV image-processing rain & wet-road detection** (`visual_rain_flag`, `wet_road_flag`, `rain_severity_score`), per-camera `P95` Congestion Index modeling, corridor shockwave propagation, reversible-lane tidal flow analysis, rainfall recovery quantification, K-Means behavioral clustering, 30-minute ahead LightGBM traffic forecasting with interactive **What-If simulation** and SHAP explainability, and a 4-tab Streamlit decision-support command center.
+4. **Traffic Engineering Analytics, Human-Verified Rain Ground Truth, ML Forecasting & BI Command Center ([`04_ds_traffic_analytics/`](04_ds_traffic_analytics/GOAL.md), [`05_ds_ml_forecasting/`](05_ds_ml_forecasting/GOAL.md), [`06_bi_dashboard/`](06_bi_dashboard/GOAL.md)):** Standardized Passenger Car Unit (`PCU`), low-light/glare-adaptive composite density, **100% human-verified CCTV rain & wet-road ground truth** (`visual_rain_flag`, `wet_road_flag`, `rain_severity_score` kept strictly in Module `04` analytics per Option A), train-fit `P99` Congestion Index modeling, corridor shockwave propagation, congestion-gated reversible-lane tidal flow analysis, weekend-controlled & censoring-aware rainfall recovery quantification, `RobustScaler` K-Means behavioral clustering, leak-free 30-minute ahead LightGBM/Ensemble forecasting (`138` real-time features) + Future Trip Planner with interactive **What-If simulation** and SHAP explainability, and a 4-tab Streamlit decision-support command center.
 
 ---
 
@@ -34,9 +34,9 @@ flowchart LR
     WEB["BMA Traffy Fondue"] --> T02["02: Playwright Scraping"]
     T01 --> EXT["External Context<br/>Weather | POIs | Hotspots"]
     T02 --> EXT
-    T00 --> T04["04: Traffic & CV Weather Analytics<br/>P95 | Tidal | Rain & Wet Road | K-Means"]
+    T00 --> T04["04: Traffic & Rain Analytics<br/>P99 | Tidal | Human Rain GT | K-Means"]
     T03 --> T04
-    T03 --> T05["05: ML Forecasting<br/>LightGBM t+30m + SHAP"]
+    T03 --> T05["05: ML Forecasting<br/>LightGBM t+30m + Future Planner + SHAP"]
     T04 --> T05
     EXT --> T04
     EXT --> T05
@@ -70,9 +70,9 @@ This repository is organized into **seven self-contained task directories (`00_`
 | **`01_scraping_apis/`** | **ปลื้ม**, **กร** *(+ นิว support)* | **3 Simple APIs:** Open-Meteo Weather, OSM Overpass POIs (500m), Open-Meteo Air Quality | [`GOAL.md`](01_scraping_apis/GOAL.md) | [`fetch_weather_air_poi.py`](01_scraping_apis/src/fetch_weather_air_poi.py) | `Complete (16,800 rows)` |
 | **`02_scraping_traffy_playwright/`** | **ปลื้ม**, **กร** *(+ นิว support)* | **Interactive Playwright:** BMA Traffy Fondue flood/traffic monsoon hotspots & spatial matching | [`GOAL.md`](02_scraping_traffy_playwright/GOAL.md) | [`fetch_traffy_geojson.py`](02_scraping_traffy_playwright/src/fetch_traffy_geojson.py) | `Complete (70,886 matched)` |
 | **`03_cv_yolo_pipeline/`** | **เฟิร์ม** *(+ นิว support)* | Batched multi-expert YOLO (`day/night`), Median BG, Static/ROI Filter (`60,029` frames) | [`GOAL.md`](03_cv_yolo_pipeline/GOAL.md) | [`run_batch_cv_pipeline.py`](03_cv_yolo_pipeline/src/run_batch_cv_pipeline.py) | `Complete (60,029 rows)` |
-| **`04_ds_traffic_analytics/`** | **สอง** *(+ นิว support)* | PCU, Adaptive `P95` Congestion Index, Corridor Shockwave, Tidal Flow, CV Rain/Wet-Road Detection, K-Means | [`GOAL.md`](04_ds_traffic_analytics/GOAL.md) | [`04_ds_traffic_analytics/src/`](04_ds_traffic_analytics/src/README.md) | `Spec Ready (Inputs Ready)` |
-| **`05_ds_ml_forecasting/`** | **สอง**, **เฟิร์ม** *(+ นิว support)* | Gap-safe `t + 30m` LightGBM forecaster, Naive baseline, What-If model & SHAP | [`GOAL.md`](05_ds_ml_forecasting/GOAL.md) | [`05_ds_ml_forecasting/src/`](05_ds_ml_forecasting/src/README.md) | `Spec Ready (Awaiting Task 04)` |
-| **`06_bi_dashboard/`** | **โม่** *(+ นิว support)* | 4-Tab Streamlit Command Center (Map + Early Warning, Tidal, Weather/What-If, CCTV Health) | [`GOAL.md`](06_bi_dashboard/GOAL.md) | [`06_bi_dashboard/src/`](06_bi_dashboard/src/README.md) | `Spec Ready (Tables 1-4 Ready)` |
+| **`04_ds_traffic_analytics/`** | **สอง** *(+ นิว support)* | PCU (`truck=1.5`), Perspective-Debiased `P99` Congestion Index (`V2.2`), Corridor Shockwave, Congested Tidal Flow, Human Rain GT & KM Recovery, `StandardScaler` K-Means | [`GOAL.md`](04_ds_traffic_analytics/GOAL.md) | [`run_traffic_analytics.py`](04_ds_traffic_analytics/src/run_traffic_analytics.py) | `Complete (60,029 rows, CI V2.2)` |
+| **`05_ds_ml_forecasting/`** | **สอง**, **เฟิร์ม** *(+ นิว support)* | Option A Real-Time `t + 30m` LightGBM/Ensemble (`138` features), Future Planner (`29` features) + P80 Risk & TreeSHAP | [`GOAL.md`](05_ds_ml_forecasting/GOAL.md) | [`train_lgbm_forecaster.py`](05_ds_ml_forecasting/src/train_lgbm_forecaster.py) | `Complete (R²=0.6709 / MAE=8.59)` |
+| **`06_bi_dashboard/`** | **โม่** *(+ นิว support)* | 4-Tab Bilingual Streamlit Command Center (Map + Future Radar + Early Warning, Tidal, Weather/What-If, CCTV Health) | [`GOAL.md`](06_bi_dashboard/GOAL.md) | [`app.py`](06_bi_dashboard/src/app.py) | `Core Logic Verified (UX/UI Ready)` |
 
 ---
 
@@ -178,4 +178,7 @@ python run_pipeline.py --all
 
 # 6. Run single-image interactive / CLI YOLO vehicle detector (Task 03)
 python 03_cv_yolo_pipeline/src/predict_yolo26x.py --list-models
+
+# 7. Launch the 4-Tab Streamlit BI Dashboard (Task 06)
+streamlit run 06_bi_dashboard/src/app.py
 ```

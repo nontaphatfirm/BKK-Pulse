@@ -16,8 +16,8 @@
     "flood": 2335
   },
   "unmatched_type_tags": {},
-  "cameras_with_any_complaint": 99,
-  "cameras_with_flood_complaint": 93,
+  "cameras_with_any_complaint": 100,
+  "cameras_with_flood_complaint": 100,
   "week_complaints_within_1000m": 2514,
   "match_radius_m": 1000.0,
   "complete": true,

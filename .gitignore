@@ -4,8 +4,13 @@ Dataset_Clean_V1/cctv_images/
 Dataset_Clean_V1/image_quality_manifest.csv
 *.zip
 
-# Model Checkpoints & Inference Outputs
-models/
+# Model Checkpoints & Inference Outputs (track Task 05 production model + schema for Streamlit)
+models/*
+!models/lgbm_congestion_forecaster.txt
+!models/lgbm_feature_schema.json
+!models/lgbm_future_planner.txt
+!models/lgbm_future_planner_p80.txt
+!models/lgbm_future_planner_schema.json
 runs/
 *.pt
 *.onnx
@@ -32,4 +37,8 @@ data/annotated_frames/
 
 # Temporary workspace directories (local scratch/audit files that do not need to be committed)
 **/workspace/
+
+# Local migration backups & candidate checkpoints
+data/v2_0_backup/
+data/v2_1_candidate/
 

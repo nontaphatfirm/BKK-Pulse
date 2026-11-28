@@ -1,0 +1,442 @@
+"""Cached data loaders, image path resolvers, and live LightGBM What-If engine for BKK-Pulse Task 06."""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+import lightgbm as lgb
+import numpy as np
+import pandas as pd
+import streamlit as st
+
+SRC_DIR = Path(__file__).resolve().parent
+PROJECT_ROOT = SRC_DIR.parents[1]
+DATA_DIR = PROJECT_ROOT / "data"
+CLEAN_DIR = PROJECT_ROOT / "Dataset_Clean_V1"
+MODELS_DIR = PROJECT_ROOT / "models"
+ML_WORKSPACE_DIR = PROJECT_ROOT / "05_ds_ml_forecasting" / "workspace"
+ANN_V21_DIR = PROJECT_ROOT / "runs" / "annotated_frames_v2_1"
+ANN_V20_DIR = PROJECT_ROOT / "runs" / "annotated_frames"
+BG_DIR = DATA_DIR / "median_backgrounds"
+
+
+def _read_parquet_safe(path: Path) -> pd.DataFrame | None:
+    if path.is_file():
+        return pd.read_parquet(path)
+    return None
+
+
+@st.cache_data(show_spinner=False)
+def load_camera_meta() -> pd.DataFrame:
+    df = pd.read_parquet(CLEAN_DIR / "cctv_info_cleaned.parquet")
+    df["cam_id"] = df["cam_id"].astype(int)
+    return df.sort_values("cam_id").reset_index(drop=True)
+
+
+@st.cache_data(show_spinner=False)
+def load_quality_manifest() -> pd.DataFrame:
+    df = pd.read_parquet(CLEAN_DIR / "image_quality_manifest.parquet")
+    df["cam_id"] = df["cam_id"].astype(int)
+    df["timestamp"] = pd.to_datetime(df["timestamp"])
+    return df
+
+
+@st.cache_data(show_spinner=False)
+def load_cleaning_summary() -> dict[str, Any]:
+    p = CLEAN_DIR / "cleaning_summary.json"
+    return json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+
+
+@st.cache_data(show_spinner=False)
+def load_vehicle_counts() -> tuple[pd.DataFrame, bool]:
+    """Load canonical vehicle counts with automatic fallback to 5-camera pilot sample."""
+    full_p = DATA_DIR / "vehicle_counts.parquet"
+    samp_p = DATA_DIR / "vehicle_counts_sample.parquet"
+    if full_p.is_file():
+        df = pd.read_parquet(full_p)
+        is_sample = False
+    elif samp_p.is_file():
+        df = pd.read_parquet(samp_p)
+        is_sample = True
+    else:
+        return pd.DataFrame(), True
+    df["cam_id"] = df["cam_id"].astype(int)
+    df["timestamp"] = pd.to_datetime(df["timestamp"])
+    return df, is_sample
+
+
+@st.cache_data(show_spinner=False)
+def load_analytics_metrics() -> pd.DataFrame:
+    full_p = DATA_DIR / "analytics_traffic_metrics.parquet"
+    samp_p = DATA_DIR / "analytics_traffic_metrics_sample.parquet"
+    df = _read_parquet_safe(full_p)
+    if df is None:
+        df = _read_parquet_safe(samp_p)
+    if df is None:
+        return pd.DataFrame()
+    df["cam_id"] = df["cam_id"].astype(int)
+    df["timestamp"] = pd.to_datetime(df["timestamp"])
+    return df
+
+
+@st.cache_data(show_spinner=False)
+def load_external_context() -> pd.DataFrame:
+    df = _read_parquet_safe(DATA_DIR / "external_weather_poi.parquet")
+    if df is None:
+        return pd.DataFrame()
+    df["cam_id"] = df["cam_id"].astype(int)
+    df["timestamp"] = pd.to_datetime(df["timestamp"])
+    return df
+
+
+@st.cache_data(show_spinner=False)
+def load_task04_tables() -> dict[str, pd.DataFrame]:
+    names = (
+        "rain_resilience_ranking",
+        "corridor_camera_order",
+        "corridor_spacetime_heatmap",
+        "macro_directional_flow",
+        "footbridge_tidal_flow",
+        "camera_clusters_pca",
+    )
+    out: dict[str, pd.DataFrame] = {}
+    for name in names:
+        df = _read_parquet_safe(DATA_DIR / f"{name}.parquet")
+        if df is None:
+            df = _read_parquet_safe(DATA_DIR / f"{name}_sample.parquet")
+        out[name] = df if df is not None else pd.DataFrame()
+    return out
+
+
+@st.cache_data(show_spinner=False)
+def load_task05_artifacts() -> dict[str, Any]:
+    preds = _read_parquet_safe(DATA_DIR / "ml_forecast_predictions.parquet")
+    if preds is not None:
+        preds["cam_id"] = preds["cam_id"].astype(int)
+        preds["timestamp"] = pd.to_datetime(preds["timestamp"])
+        preds["target_timestamp"] = pd.to_datetime(preds["target_timestamp"])
+    else:
+        preds = pd.DataFrame()
+
+    shap_df = _read_parquet_safe(DATA_DIR / "ml_shap_importance.parquet")
+    metrics_p = DATA_DIR / "ml_model_metrics.json"
+    metrics = json.loads(metrics_p.read_text(encoding="utf-8")) if metrics_p.is_file() else {}
+    test_feats = _read_parquet_safe(ML_WORKSPACE_DIR / "ml_test_features.parquet")
+    if test_feats is not None and "cam_id" in test_feats.columns:
+        test_feats["cam_id"] = test_feats["cam_id"].astype(int)
+        test_feats["timestamp"] = pd.to_datetime(test_feats["timestamp"])
+
+    return {
+        "predictions": preds,
+        "shap": shap_df if shap_df is not None else pd.DataFrame(),
+        "metrics": metrics,
+        "test_features": test_feats if test_feats is not None else pd.DataFrame(),
+    }
+
+
+@st.cache_resource(show_spinner=False)
+def load_lgbm_forecaster() -> tuple[lgb.Booster | None, dict[str, Any]]:
+    model_p = MODELS_DIR / "lgbm_congestion_forecaster.txt"
+    schema_p = MODELS_DIR / "lgbm_feature_schema.json"
+    if not (model_p.is_file() and schema_p.is_file()):
+        return None, {}
+    booster = lgb.Booster(model_file=str(model_p))
+    schema = json.loads(schema_p.read_text(encoding="utf-8"))
+    return booster, schema
+
+
+@st.cache_resource(show_spinner=False)
+def load_future_planner_model() -> tuple[lgb.Booster | None, lgb.Booster | None, dict[str, Any]]:
+    """Load the exogenous-only Future Trip Planner (mean + P80 Peak Risk) models & schema."""
+    model_p = MODELS_DIR / "lgbm_future_planner.txt"
+    p80_p = MODELS_DIR / "lgbm_future_planner_p80.txt"
+    schema_p = MODELS_DIR / "lgbm_future_planner_schema.json"
+    if not (model_p.is_file() and schema_p.is_file()):
+        return None, None, {}
+    booster = lgb.Booster(model_file=str(model_p))
+    booster_p80 = lgb.Booster(model_file=str(p80_p)) if p80_p.is_file() else None
+    schema = json.loads(schema_p.read_text(encoding="utf-8"))
+    return booster, booster_p80, schema
+
+
+@st.cache_data(show_spinner=False)
+def load_future_planner_oof() -> pd.DataFrame:
+    """Load strict out-of-day LODO CV predictions for the 7-day archive (zero leakage)."""
+    df = _read_parquet_safe(DATA_DIR / "ml_future_planner_oof.parquet")
+    if df is None or df.empty:
+        return pd.DataFrame()
+    df["cam_id"] = df["cam_id"].astype(int)
+    df["timestamp"] = pd.to_datetime(df["timestamp"])
+    return df
+
+
+def resolve_frame_image_path(
+    cam_id: int,
+    clean_filename: str | None,
+    clean_rel_path: str | None = None,
+    mode: str = "annotated_best",
+) -> tuple[Path | None, str]:
+    """Locate CCTV frame path (`annotated_best`, `annotated_v21`, `annotated_v20`, or `raw`)."""
+    cid_str = str(int(cam_id))
+    if clean_filename:
+        p_v21 = ANN_V21_DIR / cid_str / clean_filename
+        p_v20 = ANN_V20_DIR / cid_str / clean_filename
+        if mode == "annotated_v21" and p_v21.is_file():
+            return p_v21, "V2.1 Annotated"
+        if mode == "annotated_v20" and p_v20.is_file():
+            return p_v20, "V2.0 Annotated"
+        if mode == "annotated_best":
+            if p_v21.is_file():
+                return p_v21, "V2.1 Annotated"
+            if p_v20.is_file():
+                return p_v20, "V2.0 Annotated"
+    if clean_rel_path:
+        p_raw = CLEAN_DIR / clean_rel_path
+        if p_raw.is_file():
+            return p_raw, "Clean Raw Frame"
+    if clean_filename:
+        p_raw2 = CLEAN_DIR / cid_str / clean_filename
+        if p_raw2.is_file():
+            return p_raw2, "Clean Raw Frame"
+    return None, "Unavailable"
+
+
+def resolve_median_bg_path(cam_id: int, is_night: bool = False) -> Path | None:
+    suffix = "_bg_night.jpg" if is_night else "_bg.jpg"
+    p = BG_DIR / f"{int(cam_id)}{suffix}"
+    if p.is_file():
+        return p
+    fallback = BG_DIR / f"{int(cam_id)}_bg.jpg"
+    return fallback if fallback.is_file() else None
+
+
+def classify_ci_tier(ci: float) -> tuple[str, str]:
+    if ci >= 75.0:
+        return "Gridlock Warning (>=75)", "#ef4444"
+    if ci >= 40.0:
+        return "Moderate (40-74)", "#f59e0b"
+    return "Free Flow (<40)", "#10b981"
+
+
+def _build_what_if_row(
+    schema: dict[str, Any],
+    test_feats: pd.DataFrame,
+    cam_id: int,
+    hour: int,
+) -> pd.Series:
+    """Build realistic baseline feature row for `(cam_id, hour)` from held-out features or schema defaults."""
+    feat_cols: list[str] = list(schema["feature_columns"])
+    cat_cols = set(schema.get("categorical_features", []))
+    medians = schema.get("numeric_medians", {})
+    static_map = {int(r["cam_id"]): r for r in schema.get("per_camera_static_context", [])}
+
+    row = pd.Series(index=feat_cols, dtype="object")
+    for c in feat_cols:
+        if c not in cat_cols:
+            row[c] = float(medians.get(c, 0.0))
+
+    cam_static = static_map.get(int(cam_id), {})
+    for c in feat_cols:
+        if c in cam_static:
+            row[c] = cam_static[c]
+
+    if not test_feats.empty and "cam_id" in test_feats.columns:
+        sub = test_feats[test_feats["cam_id"] == int(cam_id)]
+        if not sub.empty and "hour" in sub.columns:
+            hr_sub = sub[(sub["hour"] - int(hour)).abs() <= 1]
+            use_sub = hr_sub if not hr_sub.empty else sub
+            for c in feat_cols:
+                if c not in use_sub.columns:
+                    continue
+                if c in cat_cols:
+                    mode_s = use_sub[c].dropna()
+                    if not mode_s.empty:
+                        row[c] = str(mode_s.iloc[0])
+                else:
+                    med_val = use_sub[c].median()
+                    if pd.notna(med_val):
+                        row[c] = float(med_val)
+
+    row["cam_id_cat"] = str(int(cam_id))
+    if "district" in feat_cols and (pd.isna(row.get("district")) or not row.get("district")):
+        row["district"] = str(cam_static.get("district", "None"))
+    return row
+
+
+def _row_to_model_df(row: pd.Series, schema: dict[str, Any]) -> pd.DataFrame:
+    feat_cols: list[str] = list(schema["feature_columns"])
+    cat_cols = set(schema.get("categorical_features", []))
+    categories_map = schema.get("categories", {})
+    df = pd.DataFrame([row[feat_cols].to_dict()])
+    for c in feat_cols:
+        if c in cat_cols:
+            cats = categories_map.get(c, [])
+            val = str(df[c].iloc[0])
+            if cats:
+                val = val if val in cats else ("None" if "None" in cats else cats[0])
+                df[c] = pd.Categorical([val], categories=cats)
+            else:
+                df[c] = df[c].astype("category")
+        else:
+            df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0.0).astype("float32")
+    return df
+
+
+def _apply_time_and_scenario(
+    base_row: pd.Series,
+    schema: dict[str, Any],
+    hour: int,
+    congestion_t0: float,
+    rain_mm: float,
+    rain_severity: float = 0.0,
+    visual_rain: bool = False,
+    wet_road: bool = False,
+    contrast_std: float = 48.0,
+    brightness_mean: float = 115.0,
+    is_weekend: bool = False,
+) -> pd.Series:
+    r = base_row.copy()
+    feat_cols = set(schema["feature_columns"])
+    static_map = {int(st["cam_id"]): st for st in schema.get("per_camera_static_context", [])}
+    cam_id_val = int(float(r.get("cam_id_cat", 0) or 0))
+    flood_6m = float(static_map.get(cam_id_val, {}).get("traffy_flood_6m", 0.0) or 0.0)
+
+    # Time & day-type updates (cyclical t0 & t+30m)
+    mod = float(int(hour) * 60 + 30)
+    t_mod = mod + 30.0
+    ang = 2.0 * math.pi * (mod / 1440.0)
+    t_ang = 2.0 * math.pi * (t_mod / 1440.0)
+    time_updates = {
+        "hour": float(hour),
+        "is_weekend": 1.0 if is_weekend else 0.0,
+        "day_of_week": 6.0 if is_weekend else 2.0,
+        "minute_of_day": mod,
+        "sin_time": math.sin(ang),
+        "cos_time": math.cos(ang),
+        "sin_time_2": math.sin(2.0 * ang),
+        "cos_time_2": math.cos(2.0 * ang),
+        "target_minute_of_day": t_mod,
+        "target_hour": float(int(t_mod) // 60),
+        "target_sin_time": math.sin(t_ang),
+        "target_cos_time": math.cos(t_ang),
+        "target_sin_time_2": math.sin(2.0 * t_ang),
+        "target_cos_time_2": math.cos(2.0 * t_ang),
+    }
+    for k, v in time_updates.items():
+        if k in feat_cols:
+            r[k] = v
+
+    # Coherent congestion shock propagation across causal state features
+    base_ci = float(r.get("congestion_t0", 35.0) or 35.0)
+    delta_ci = float(congestion_t0) - base_ci
+    scale = float(np.clip(float(congestion_t0) / max(base_ci, 5.0), 0.15, 3.0))
+
+    for col, weight in (
+        ("congestion_t0", 1.0),
+        ("congestion_state_t0", 0.90),
+        ("congestion_ewm_30m", 0.85),
+        ("congestion_ewm_60m", 0.65),
+        ("congestion_roll_mean_60m", 0.65),
+        ("congestion_roll_mean_90m", 0.50),
+        ("congestion_roll_min_60m", 0.55),
+        ("congestion_roll_max_60m", 0.70),
+        ("projected_state_t30", 0.60),
+        ("projected_state_t30_ewm", 0.60),
+    ):
+        if col in feat_cols:
+            r[col] = float(np.clip(float(r[col]) + weight * delta_ci, 0.0, 100.0))
+
+    if "cam_day_so_far_anomaly" in feat_cols:
+        r["cam_day_so_far_anomaly"] = float(r["cam_day_so_far_anomaly"]) + 0.5 * delta_ci
+    for dens_col in ("composite_density_t0", "foreground_ratio_t0"):
+        if dens_col in feat_cols:
+            r[dens_col] = float(np.clip(float(r[dens_col]) * scale, 0.0, 1.0))
+    if "pcu_t0" in feat_cols:
+        r["pcu_t0"] = float(np.clip(float(r["pcu_t0"]) * scale, 0.0, 120.0))
+
+    # Option A Real-time API weather & optical condition updates
+    r_val = max(0.0, float(rain_mm))
+    if "rain_mm" in feat_cols:
+        r["rain_mm"] = r_val
+    if "rain_mm_lag1h" in feat_cols:
+        r["rain_mm_lag1h"] = r_val * 0.7
+    if "rain_mm_lag2h" in feat_cols:
+        r["rain_mm_lag2h"] = r_val * 0.4
+    if "rain_mm_roll3h_sum" in feat_cols:
+        r["rain_mm_roll3h_sum"] = r_val * 2.0
+    if "rain_mm_roll6h_sum" in feat_cols:
+        r["rain_mm_roll6h_sum"] = r_val * 2.5
+    if "api_rain_x_flood_prior" in feat_cols:
+        r["api_rain_x_flood_prior"] = math.log1p(r_val) * math.log1p(flood_6m)
+    if "contrast_std" in feat_cols:
+        r["contrast_std"] = float(contrast_std)
+    if "brightness_mean" in feat_cols:
+        r["brightness_mean"] = float(brightness_mean)
+    return r
+
+
+def run_what_if_forecast(
+    booster: lgb.Booster,
+    schema: dict[str, Any],
+    test_feats: pd.DataFrame,
+    cam_id: int,
+    hour: int,
+    congestion_t0: float,
+    rain_mm: float,
+    rain_severity: float = 0.0,
+    visual_rain: bool = False,
+    wet_road: bool = False,
+    contrast_std: float = 48.0,
+    brightness_mean: float = 115.0,
+    is_weekend: bool = False,
+) -> dict[str, float]:
+    """Predict t+30m Congestion Index for Dry Baseline vs Simulated What-If inputs."""
+    base_row = _build_what_if_row(schema, test_feats, cam_id=cam_id, hour=hour)
+    base_ci = float(base_row.get("congestion_t0", 35.0) or 35.0)
+
+    dry_base_row = _apply_time_and_scenario(
+        base_row=base_row,
+        schema=schema,
+        hour=hour,
+        congestion_t0=base_ci,
+        rain_mm=0.0,
+        contrast_std=48.0,
+        brightness_mean=115.0 if 6 <= hour <= 17 else 55.0,
+        is_weekend=is_weekend,
+    )
+    dry_input_row = _apply_time_and_scenario(
+        base_row=base_row,
+        schema=schema,
+        hour=hour,
+        congestion_t0=congestion_t0,
+        rain_mm=0.0,
+        contrast_std=48.0,
+        brightness_mean=115.0 if 6 <= hour <= 17 else 55.0,
+        is_weekend=is_weekend,
+    )
+    sim_row = _apply_time_and_scenario(
+        base_row=base_row,
+        schema=schema,
+        hour=hour,
+        congestion_t0=congestion_t0,
+        rain_mm=rain_mm,
+        contrast_std=contrast_std,
+        brightness_mean=brightness_mean,
+        is_weekend=is_weekend,
+    )
+
+    pred_dry_typical = float(np.clip(booster.predict(_row_to_model_df(dry_base_row, schema))[0], 0.0, 100.0))
+    pred_dry_at_ci = float(np.clip(booster.predict(_row_to_model_df(dry_input_row, schema))[0], 0.0, 100.0))
+    pred_sim = float(np.clip(booster.predict(_row_to_model_df(sim_row, schema))[0], 0.0, 100.0))
+
+    return {
+        "typical_ci_at_hour": round(base_ci, 2),
+        "pred_dry_typical": round(pred_dry_typical, 2),
+        "pred_dry_at_ci": round(pred_dry_at_ci, 2),
+        "pred_simulated": round(pred_sim, 2),
+        "weather_delta": round(pred_sim - pred_dry_at_ci, 2),
+        "total_delta": round(pred_sim - pred_dry_typical, 2),
+    }

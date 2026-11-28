@@ -124,21 +124,28 @@ def main() -> None:
         network.append(entry)
 
     def wait_for_feed(page: Page, trigger, must_contain: str, label: str) -> bool:
-        """Run `trigger` and wait for the filtered GeoJSON XHR it fires."""
+        """Run `trigger` and wait for a successful (HTTP 200) filtered GeoJSON XHR."""
         current_filter["label"] = label
-        try:
-            with page.expect_response(
-                lambda r: FEED_PATH in r.url and must_contain in urllib.parse.unquote(r.url),
-                timeout=30_000,
-            ) as info:
-                trigger()
-            response = info.value
-            step(f"xhr {label}", url=urllib.parse.unquote(response.url)[:200], status=response.status)
-            page.wait_for_timeout(3_000)  # let markers render before the screenshot
-            return True
-        except PlaywrightError as exc:
-            step(f"xhr_timeout {label}", error=str(exc)[:1500])
-            return False
+        for attempt in range(2):
+            try:
+                with page.expect_response(
+                    lambda r: FEED_PATH in r.url and must_contain in urllib.parse.unquote(r.url),
+                    timeout=30_000,
+                ) as info:
+                    trigger()
+                response = info.value
+                step(f"xhr {label}", url=urllib.parse.unquote(response.url)[:200], status=response.status, attempt=attempt + 1)
+                if response.status == 200:
+                    page.wait_for_timeout(3_000)  # let markers render before the screenshot
+                    return True
+                if response.status >= 500 and attempt == 0:
+                    page.wait_for_timeout(4_000)
+                    continue
+                return False
+            except PlaywrightError as exc:
+                step(f"xhr_timeout {label}", error=str(exc)[:1500], attempt=attempt + 1)
+                return False
+        return False
 
     try:
         with sync_playwright() as playwright:
@@ -173,6 +180,7 @@ def main() -> None:
                     page.screenshot(path=str(ARTIFACT_DIR / f"02_district_{district_slug}.png"))
 
             # Reset the district back to "all" before applying category filters.
+            current_filter["label"] = "district_reset"
             try:
                 page.locator("button.dropdown-header").first.click()
                 page.get_by_role("option", name="เขต/สำนักทั้งหมด", exact=True).click()

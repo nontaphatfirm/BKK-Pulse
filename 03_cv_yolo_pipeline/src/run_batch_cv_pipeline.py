@@ -346,7 +346,7 @@ def result_to_contract_row(cam_id: int, timestamp: pd.Timestamp, res: DetectionR
     bus_c = int(res.counts.get("bus", 0))
     truck_c = int(res.counts.get("truck", 0))
     total_c = car_c + moto_c + bus_c + truck_c
-    pcu = 1.0 * car_c + 0.33 * moto_c + 2.5 * bus_c + 2.5 * truck_c
+    pcu = 1.0 * car_c + 0.33 * moto_c + 2.5 * bus_c + 1.5 * truck_c
     return {
         "cam_id": int(cam_id),
         "timestamp": timestamp,
@@ -358,7 +358,7 @@ def result_to_contract_row(cam_id: int, timestamp: pd.Timestamp, res: DetectionR
         "pcu_score": round(float(pcu), 4),
         "bbox_total_area": float(res.bbox_total_area),
         "road_roi_area": float(res.road_roi_area),
-        "road_occupancy_ratio": float(res.road_occupancy_ratio),
+        "road_occupancy_ratio": float(np.clip(res.road_occupancy_ratio, 0.0, 1.0)),
         "foreground_ratio": float(res.foreground_ratio),
         "filtered_static_boxes": int(res.suppressed_static_count),
     }

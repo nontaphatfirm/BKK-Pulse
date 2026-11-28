@@ -15,6 +15,7 @@ from typing import Sequence
 
 import numpy as np
 import pandas as pd
+from scipy.optimize import linear_sum_assignment
 from sklearn.cluster import KMeans
 from sklearn.decomposition import PCA
 from sklearn.metrics import silhouette_samples, silhouette_score
@@ -113,15 +114,12 @@ def build_camera_feature_matrix(
     wknd_mean = wknd.groupby("cam_id")["congestion_index"].mean()
     wknd_wkday_ratio = (wknd_mean / wkday_mean.replace(0.0, np.nan)).rename("weekend_weekday_ratio")
 
-    # Vehicle mix shares (only frames with total_vehicle_count > 0)
-    valid_veh = df["total_vehicle_count"] > 0
-    df["moto_frac"] = np.where(valid_veh, df["motorcycle_count"] / df["total_vehicle_count"], np.nan)
-    df["heavy_frac"] = np.where(
-        valid_veh, (df["bus_count"] + df["truck_count"]) / df["total_vehicle_count"], np.nan
-    )
-
-    moto_share = df.groupby("cam_id")["moto_frac"].mean().rename("motorcycle_share")
-    heavy_share = df.groupby("cam_id")["heavy_frac"].mean().rename("heavy_vehicle_share")
+    # Volume-weighted vehicle mix shares per camera
+    df["heavy_count"] = df["bus_count"].astype(float) + df["truck_count"].astype(float)
+    cam_veh = df.groupby("cam_id")[["motorcycle_count", "heavy_count", "total_vehicle_count"]].sum()
+    denom = cam_veh["total_vehicle_count"].replace(0.0, np.nan)
+    moto_share = (cam_veh["motorcycle_count"] / denom).rename("motorcycle_share")
+    heavy_share = (cam_veh["heavy_count"] / denom).rename("heavy_vehicle_share")
 
     feat_df = pd.concat(
         [morning_rush, midday, evening_rush, wknd_wkday_ratio, moto_share, heavy_share],
@@ -137,30 +135,67 @@ def build_camera_feature_matrix(
     return feat_df.sort_values("cam_id").reset_index(drop=True)
 
 
+def _assign_canonical_clusters(
+    feat_df: pd.DataFrame,
+    raw_labels: np.ndarray,
+    poi_df: pd.DataFrame,
+) -> np.ndarray:
+    """Remap raw K-Means cluster IDs to canonical IDs (0-3) via Hungarian centroid matching."""
+    tmp = feat_df.merge(poi_df[["cam_id", "poi_total_count"]], on="cam_id", how="left")
+    tmp["_raw"] = raw_labels
+    prof = tmp.groupby("_raw")[[*FEATURE_COLUMNS, "poi_total_count"]].mean()
+    if len(prof) < 4:
+        return raw_labels
+
+    # Z-score across cluster centroids so all 4 canonical scores are scale-comparable
+    z = (prof - prof.mean(axis=0)) / prof.std(axis=0).replace(0.0, 1.0)
+    raw_ids = list(prof.index)
+    # Canonical 0: Central Motorcycle Intersections
+    # Canonical 1: All-Day Heavy Traffic
+    # Canonical 2: Weekday Evening Outbound
+    # Canonical 3: Outer Freight & Weekend Roads
+    score_mat = np.zeros((len(raw_ids), 4), dtype=float)
+    for r_i, rid in enumerate(raw_ids):
+        row = z.loc[rid]
+        score_mat[r_i, 0] = float(row["motorcycle_share"] + 0.6 * row["poi_total_count"] - 0.3 * row["heavy_vehicle_share"])
+        score_mat[r_i, 1] = float((row["morning_rush_score"] + row["midday_score"] + row["evening_rush_score"]) / 3.0)
+        score_mat[r_i, 2] = float(0.8 * (row["evening_rush_score"] - row["morning_rush_score"]) - row["weekend_weekday_ratio"])
+        score_mat[r_i, 3] = float(row["heavy_vehicle_share"] + 0.8 * row["weekend_weekday_ratio"] - 0.3 * row["evening_rush_score"])
+
+    row_ind, col_ind = linear_sum_assignment(-score_mat)
+    mapping = {int(raw_ids[r]): int(c) for r, c in zip(row_ind, col_ind)}
+    return np.array([mapping[int(lbl)] for lbl in raw_labels], dtype=np.int64)
+
+
 def fit_clusters_and_pca(
     feat_df: pd.DataFrame,
     meta_df: pd.DataFrame,
     ext_df: pd.DataFrame,
-) -> tuple[pd.DataFrame, float, tuple[float, float]]:
-    """Standardize features, fit K-Means + 2D PCA, and join camera metadata & 500m POIs."""
+) -> tuple[pd.DataFrame, float, tuple[float, float, float]]:
+    """Standardize features with StandardScaler, fit K-Means + 3D PCA, and match archetype names."""
     X = feat_df[list(FEATURE_COLUMNS)].to_numpy(dtype=float)
     scaler = StandardScaler()
     X_scaled = scaler.fit_transform(X)
 
     k = min(N_CLUSTERS, len(feat_df))
-    kmeans = KMeans(n_clusters=k, random_state=RANDOM_STATE, n_init=20)
-    labels = kmeans.fit_predict(X_scaled)
+    kmeans = KMeans(n_clusters=k, random_state=RANDOM_STATE, n_init=30)
+    raw_labels = kmeans.fit_predict(X_scaled)
 
-    sil_overall = float(silhouette_score(X_scaled, labels)) if 1 < k < len(feat_df) else float("nan")
+    sil_overall = float(silhouette_score(X_scaled, raw_labels)) if 1 < k < len(feat_df) else float("nan")
     sil_each = (
-        silhouette_samples(X_scaled, labels)
+        silhouette_samples(X_scaled, raw_labels)
         if 1 < k < len(feat_df)
         else np.full(len(feat_df), np.nan)
     )
 
-    pca = PCA(n_components=2, random_state=RANDOM_STATE)
+    n_comp = min(3, X_scaled.shape[1], len(feat_df))
+    pca = PCA(n_components=n_comp, random_state=RANDOM_STATE)
     coords = pca.fit_transform(X_scaled)
-    evr = (float(pca.explained_variance_ratio_[0]), float(pca.explained_variance_ratio_[1]))
+    evr = (
+        float(pca.explained_variance_ratio_[0]) if n_comp > 0 else 0.0,
+        float(pca.explained_variance_ratio_[1]) if n_comp > 1 else 0.0,
+        float(pca.explained_variance_ratio_[2]) if n_comp > 2 else 0.0,
+    )
 
     poi_cols = [
         "cam_id",
@@ -171,6 +206,7 @@ def fit_clusters_and_pca(
         "poi_total_count",
     ]
     poi_df = ext_df[poi_cols].drop_duplicates(subset=["cam_id"]).copy()
+    labels = _assign_canonical_clusters(feat_df, raw_labels, poi_df) if k == 4 else raw_labels
 
     out = feat_df.copy()
     out["cluster_id"] = labels.astype("int64")
@@ -180,8 +216,9 @@ def fit_clusters_and_pca(
     out["cluster_description"] = out["cluster_id"].map(
         lambda c: CLUSTER_DESCRIPTIONS.get(int(c), "")
     )
-    out["pca_1"] = coords[:, 0].astype(float)
-    out["pca_2"] = coords[:, 1].astype(float)
+    out["pca_1"] = coords[:, 0].astype(float) if n_comp > 0 else 0.0
+    out["pca_2"] = coords[:, 1].astype(float) if n_comp > 1 else 0.0
+    out["pca_3"] = coords[:, 2].astype(float) if n_comp > 2 else 0.0
     out["silhouette_score"] = sil_each.astype(float)
 
     out = (
@@ -200,6 +237,7 @@ def fit_clusters_and_pca(
         "cluster_description",
         "pca_1",
         "pca_2",
+        "pca_3",
         "silhouette_score",
         *FEATURE_COLUMNS,
         "nearby_transit_count",
@@ -252,8 +290,8 @@ def run(sample: bool = False) -> Path:
     )
     print(
         f"             Silhouette Score = {sil_overall:.4f} | "
-        f"PCA 2D Variance Explained = {(evr[0] + evr[1]) * 100:.1f}% "
-        f"(PC1={evr[0] * 100:.1f}%, PC2={evr[1] * 100:.1f}%)"
+        f"PCA 2D/3D Variance Explained = {(evr[0] + evr[1]) * 100:.1f}% / {sum(evr) * 100:.1f}% "
+        f"(PC1={evr[0] * 100:.1f}%, PC2={evr[1] * 100:.1f}%, PC3={evr[2] * 100:.1f}%)"
     )
 
     summary_cols = [

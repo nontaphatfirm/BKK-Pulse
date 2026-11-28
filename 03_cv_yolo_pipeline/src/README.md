@@ -12,7 +12,8 @@ See full technical specification in [`../GOAL.md`](../GOAL.md) and the detailed 
 - [`run_batch_cv_pipeline.py`](run_batch_cv_pipeline.py): Production Stage 03 CLI entrypoint (wired into `run_pipeline.py --stage 03`), featuring VRAM-aware batch auto-tuning (`A100/L4/T4/4GB`), resumable per-camera Parquet checkpoints, `--images-zip-dir` per-camera annotated JPEG zip backups, atomic writes, and strict `DATA_CONTRACT.md` Parquet export (`data/vehicle_counts.parquet` & `data/vehicle_counts_sample.parquet`).
 - [`../Colab_A100_Batch_Detection.ipynb`](../Colab_A100_Batch_Detection.ipynb): Google Colab (`A100/L4/T4`) notebook for full `60,029`-frame GPU inference with automatic Google Drive checkpointing and 20-camera `.zip` export.
 - [`generate_initial_rois.py`](generate_initial_rois.py) & [`edit_camera_rois.py`](edit_camera_rois.py): Automated SAM2 / vehicle-footprint road polygon generator + interactive desktop GUI ROI editor producing `data/camera_rois.json` (`data/camera_rois.auto_v3_backup.json` snapshot).
-- [`evaluate_edge_cases.py`](evaluate_edge_cases.py): Stratified 100-camera edge-case benchmark (`203` frames across `rain_wet_road`, `night_glare`, `dense_mixed_rush`, `blurry_degraded`, and `static_traps`).
+- [`evaluate_edge_cases.py`](evaluate_edge_cases.py): Stratified 100-camera automated edge-case agreement/suppression diagnostic (`203` frames across `rain_wet_road`, `night_glare`, `dense_mixed_rush`, `blurry_degraded`, and `static_traps`).
+- [`prepare_gt_audit.py`](prepare_gt_audit.py): Generates & scores a `40`-frame stratified manual ground-truth audit template (`workspace/gt_audit_template.csv`) for precision/recall/MAE verification against human counts.
 - [`predict_yolo26x.py`](predict_yolo26x.py): Single-image GUI/CLI detector supporting `--model ensemble`, single weights, grouped canonical NMS, and SAHI slicing.
 
 ```bash
@@ -32,9 +33,9 @@ python run_pipeline.py --check-contract
 - **Coverage (`data/vehicle_counts.parquet`):** `60,029` valid frames across `100 / 100` cameras (`501–613` frames/camera), `0` nulls, primary key `('cam_id', 'timestamp')` valid.
 - **Pilot Subset (`data/vehicle_counts_sample.parquet`):** `2,929` rows across the `5` pilot cameras (`26, 136, 137, 150, 546`).
 - **Aggregate Counts & Scene Metrics:**
-  - **Total Dynamic Vehicles:** `631,524` (`car: 438,832`, `motorcycle: 146,695`, `bus: 9,444`, `truck: 36,553`)
-  - **Per-Frame Means:** `10.52` vehicles/frame (`11.02` day vs. `8.67` night; max `69`), `10.03` PCU/frame, `0.1780` `road_occupancy_ratio`, `0.2888` `foreground_ratio`
-  - **Static/Noise Filtering:** `1,993,934` static false-positive boxes suppressed across `60,029` frames (`2.50%` / `1,503` zero-vehicle frames)
+  - **Total Dynamic Vehicles:** `633,196` (`car: 439,740`, `motorcycle: 147,641`, `bus: 9,334`, `truck: 36,481`)
+  - **Per-Frame Means:** `10.55` vehicles/frame (`11.05` day vs. `8.68` night; max `69`), `9.44` PCU/frame (`truck=1.5` uniform weight), `road_occupancy_ratio <= 1.0` (`max=1.0`), `0.1319` `foreground_ratio`
+  - **Static/Noise Filtering:** `1,972,219` static false-positive boxes suppressed across `60,029` frames (`2.50%` / `1,503` zero-vehicle frames)
   - **Visual Archive (`Google Drive` / local `.zip`):** `60,029` annotated bounding-box + ROI JPEGs (`scale=1.5`, `3,923.91 MB`, excluded from Git via `.gitignore`)
 - **Contract Status:** `python run_pipeline.py --check-contract --strict` → `[PASS]` on Tables `1`, `2`, `3a`, `3b`, `4`, and `Traffy provenance`.
 

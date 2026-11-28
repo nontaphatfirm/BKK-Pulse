@@ -28,6 +28,7 @@ from typing import Sequence
 
 import numpy as np
 import pandas as pd
+from scipy import stats
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -38,14 +39,16 @@ if str(SCRIPT_DIR) not in sys.path:
 # =============================================================================
 # Tunable Constants
 # =============================================================================
+FIT_END_DATE: str = "2026-08-29"
 SPATIAL_NEIGHBOR_RADIUS_KM: float = 2.5
 MIN_SPATIAL_NEIGHBORS: int = 3
 
-# Recovery threshold: return within +10% of same-hour dry baseline for >=2 consecutive frames
+# Recovery threshold: return within +10% of same-hour/day-type dry baseline for >=2 consecutive frames
 RECOVERY_TOLERANCE_MULT: float = 1.10
 RECOVERY_CONSECUTIVE_FRAMES: int = 2
 MAX_STEP_GAP_MIN: float = 25.0
 MIN_CENSORED_TAIL_MIN: float = 20.0
+TAU_VULN_CAP_MIN: float = 90.0
 
 PROJECT_ROOT = SCRIPT_DIR.parents[1]
 META_PATH = PROJECT_ROOT / "Dataset_Clean_V1" / "cctv_info_cleaned.parquet"
@@ -183,23 +186,30 @@ def compute_rain_severity_score(
     df["is_night"] = (df["hour"] >= 18).astype(bool)
     df["ts10"] = df["timestamp"].dt.floor("10min")
 
-    # 1. Per-camera day/night optical intensity anomaly in [0, 1] (contrast drop + glare spike)
+    # 1. Per-camera day/night optical intensity anomaly in [0, 1] (fit strictly on Train Days 1-5)
     dry_mask = ~df["wet_road_flag"]
+    fit_mask = df["timestamp"].dt.strftime("%Y-%m-%d") <= FIT_END_DATE
+    dry_fit = dry_mask & fit_mask
+    if not bool(dry_fit.any()):
+        dry_fit = dry_mask
     grp_keys = ["cam_id", "is_night"]
     key_idx = pd.MultiIndex.from_frame(df[grp_keys])
 
     opt_components = []
     for col, sign in [("contrast_std", -1.0), ("brightness_mean", -0.5), ("glare_ratio", 0.7)]:
-        dry_med = df[dry_mask].groupby(grp_keys)[col].median()
+        dry_med = df[dry_fit].groupby(grp_keys)[col].median()
+        fit_med = df[fit_mask].groupby(grp_keys)[col].median() if bool(fit_fit := fit_mask.any()) else df.groupby(grp_keys)[col].median()
         all_med = df.groupby(grp_keys)[col].median()
-        med = dry_med.reindex(all_med.index).fillna(all_med)
+        med = dry_med.reindex(all_med.index).fillna(fit_med).fillna(all_med)
 
-        dry_std = df[dry_mask].groupby(grp_keys)[col].std()
+        dry_std = df[dry_fit].groupby(grp_keys)[col].std()
+        fit_std = df[fit_mask].groupby(grp_keys)[col].std() if bool(fit_fit) else df.groupby(grp_keys)[col].std()
         all_std = df.groupby(grp_keys)[col].std()
-        col_std = float(df[col].std()) if len(df) > 1 else 0.0
+        col_std = float(df.loc[fit_mask, col].std()) if bool(fit_mask.sum() > 1) else float(df[col].std())
         global_floor = max(col_std * 0.15 if np.isfinite(col_std) else 0.0, 1e-3)
         scale = (
             dry_std.reindex(all_std.index)
+            .fillna(fit_std)
             .fillna(all_std)
             .fillna(global_floor)
             .clip(lower=global_floor)
@@ -251,15 +261,55 @@ def compute_rain_severity_score(
     return np.round(np.clip(score, 0.0, 100.0), 2)
 
 
+def _kaplan_meier_median(observed: list[float], censored: list[float]) -> float:
+    """Compute Kaplan-Meier median recovery time (minutes) accounting for right-censored tails."""
+    if not observed and not censored:
+        return 0.0
+    if not censored:
+        return float(np.median(observed))
+    if not observed:
+        return float(np.max(censored))
+
+    events = [(t, 1) for t in observed] + [(t, 0) for t in censored]
+    times = sorted({t for t, _ in events})
+    n_at_risk = len(events)
+    surv = 1.0
+    for t in times:
+        d_i = sum(1 for ti, ev in events if ti == t and ev == 1)
+        c_i = sum(1 for ti, ev in events if ti == t and ev == 0)
+        if n_at_risk > 0 and d_i > 0:
+            surv *= 1.0 - (d_i / n_at_risk)
+        if surv <= 0.5:
+            return float(t)
+        n_at_risk -= (d_i + c_i)
+    return float(max(observed + censored))
+
+
+def _bh_fdr(p_values: np.ndarray) -> np.ndarray:
+    """Benjamini-Hochberg FDR q-values for a 1D array of p-values."""
+    p = np.asarray(p_values, dtype=float)
+    n = len(p)
+    if n == 0:
+        return p
+    order = np.argsort(p)
+    ranked = p[order]
+    q = ranked * n / np.arange(1, n + 1, dtype=float)
+    q = np.minimum.accumulate(q[::-1])[::-1]
+    q = np.clip(q, 0.0, 1.0)
+    out = np.empty_like(q)
+    out[order] = q
+    return out
+
+
 def compute_rain_resilience_ranking(
     metrics_df: pd.DataFrame,
     manifest_df: pd.DataFrame,
     meta_df: pd.DataFrame,
     traffy_df: pd.DataFrame,
 ) -> pd.DataFrame:
-    """Compute mu_dry, delta_congestion_rain, tau_recovery_min & Top Rain-Vulnerable ranking."""
+    """Compute weekend-controlled mu_dry, delta_congestion_rain, delta_pcu_rain, KM tau_recovery_min & p/q-values."""
     df = metrics_df.merge(
-        manifest_df[["cam_id", "timestamp", "date", "hour"]],
+        manifest_df[["cam_id", "timestamp", "date", "hour", "is_weekend"]],
         on=["cam_id", "timestamp"],
         how="left",
     )
@@ -270,20 +320,32 @@ def compute_rain_resilience_ranking(
 
     ci_col = "congestion_index_smooth" if "congestion_index_smooth" in df.columns else "congestion_index"
 
-    # Same-hour dry baseline per camera (fallback to camera overall dry mean, then camera overall mean)
-    cam_hour_dry = df[df["is_dry"]].groupby(["cam_id", "hour"])[ci_col].mean()
-    cam_dry_mean = df[df["is_dry"]].groupby("cam_id")[ci_col].mean()
-    cam_all_mean = df.groupby("cam_id")[ci_col].mean()
+    # Hierarchical matched dry baseline controlling for (cam_id, hour, is_weekend)
+    dry_df = df[df["is_dry"]]
+    idx_3 = pd.MultiIndex.from_frame(df[["cam_id", "hour", "is_weekend"]])
+    idx_wk = pd.MultiIndex.from_frame(df[["cam_id", "is_weekend"]])
+    idx_hr = pd.MultiIndex.from_frame(df[["cam_id", "hour"]])
 
-    key_idx = pd.MultiIndex.from_frame(df[["cam_id", "hour"]])
-    df["mu_dry_hour"] = cam_hour_dry.reindex(key_idx).to_numpy(dtype=float)
-    df["mu_dry_hour"] = (
-        df["mu_dry_hour"].fillna(df["cam_id"].map(cam_dry_mean)).fillna(df["cam_id"].map(cam_all_mean))
-    )
+    def _matched_dry_baseline(val_col: str) -> np.ndarray:
+        c_hw = dry_df.groupby(["cam_id", "hour", "is_weekend"])[val_col].mean()
+        c_w = dry_df.groupby(["cam_id", "is_weekend"])[val_col].mean()
+        c_h = dry_df.groupby(["cam_id", "hour"])[val_col].mean()
+        c_d = dry_df.groupby("cam_id")[val_col].mean()
+        c_all = df.groupby("cam_id")[val_col].mean()
+        s = pd.Series(c_hw.reindex(idx_3).to_numpy(dtype=float))
+        s = s.fillna(pd.Series(c_w.reindex(idx_wk).to_numpy(dtype=float)))
+        s = s.fillna(pd.Series(c_h.reindex(idx_hr).to_numpy(dtype=float)))
+        s = s.fillna(df["cam_id"].map(c_d)).fillna(df["cam_id"].map(c_all))
+        return s.to_numpy(dtype=float)
+
+    df["mu_dry_hour"] = _matched_dry_baseline(ci_col)
     df["congestion_delta"] = df[ci_col] - df["mu_dry_hour"]
+    df["mu_dry_pcu_hour"] = _matched_dry_baseline("pcu_score")
+    df["pcu_delta"] = df["pcu_score"] - df["mu_dry_pcu_hour"]
 
-    def _measure_recovery_spells(grp_cam: pd.DataFrame, flag_col: str) -> tuple[list[float], int]:
-        durations: list[float] = []
+    def _measure_recovery_spells(grp_cam: pd.DataFrame, flag_col: str) -> tuple[list[float], list[float], int]:
+        observed: list[float] = []
+        censored: list[float] = []
         event_cnt = 0
         for _, day_grp in grp_cam.groupby("date", sort=False):
             d = day_grp.sort_values("timestamp").reset_index(drop=True)
@@ -298,7 +360,6 @@ def compute_rain_resilience_ranking(
                 if not rain_arr[i]:
                     i += 1
                     continue
-                start = i
                 while i + 1 < n and rain_arr[i + 1]:
                     gap_m = float((ts_arr[i + 1] - ts_arr[i]) / np.timedelta64(1, "m"))
                     if gap_m > MAX_STEP_GAP_MIN:
@@ -307,9 +368,6 @@ def compute_rain_resilience_ranking(
                 end = i
                 event_cnt += 1
 
-                # Measure post-rain recovery elapsed time after rainfall stops until congestion
-                # stays within +10% of same-hour dry baseline for >= RECOVERY_CONSECUTIVE_FRAMES:
-                # prevents single green-light snapshot dips from prematurely yielding tau = 0.0.
                 recovered_min: float | None = None
                 interrupted = False
                 consec = 0
@@ -335,15 +393,15 @@ def compute_rain_resilience_ranking(
                     j += 1
 
                 if recovered_min is not None:
-                    durations.append(recovered_min)
+                    observed.append(recovered_min)
                 elif not interrupted and run_start_elapsed is not None:
-                    durations.append(run_start_elapsed)
+                    observed.append(run_start_elapsed)
                 elif not interrupted and j > end + 1:
                     tail_elapsed = float((ts_arr[j - 1] - ts_arr[end]) / np.timedelta64(1, "m"))
                     if tail_elapsed >= MIN_CENSORED_TAIL_MIN:
-                        durations.append(tail_elapsed)
+                        censored.append(tail_elapsed)
                 i = end + 1
-        return durations, event_cnt
+        return observed, censored, event_cnt
 
     rows: list[dict[str, object]] = []
     for cam_id, grp in df.groupby("cam_id", sort=True):
@@ -358,20 +416,28 @@ def compute_rain_resilience_ranking(
             if len(dry_sub) > 0
             else float(grp[ci_col].mean())
         )
-        # Same time-of-day dry baseline matched to rain/wet hours (GOAL.md Module 2.3):
-        # ensures mu_dry + delta_congestion_rain == mean congestion during rain/wet frames.
         mu_dry = float(rw_sub["mu_dry_hour"].mean()) if len(rw_sub) > 0 else mu_dry_all_day
         delta_rw = float(rw_sub["congestion_delta"].mean()) if len(rw_sub) > 0 else 0.0
+        delta_pcu = float(rw_sub["pcu_delta"].mean()) if len(rw_sub) > 0 else 0.0
         delta_rain = float(rain_sub["congestion_delta"].mean()) if len(rain_sub) > 0 else 0.0
         delta_wet_tail = float(wet_tail_sub["congestion_delta"].mean()) if len(wet_tail_sub) > 0 else 0.0
         peak_delta = float(rw_sub["congestion_delta"].quantile(0.95)) if len(rw_sub) > 0 else 0.0
 
-        # Primary: recovery after active visual_rain stops; fallback to wet_road spells if no measurable rain spell
-        recovery_durations, event_count = _measure_recovery_spells(grp, "visual_rain_flag")
-        if not recovery_durations and len(rw_sub) > 0:
-            recovery_durations, event_count = _measure_recovery_spells(grp, "wet_road_flag")
+        # Block-level hypothesis test on 30-min decimated matched deltas (mitigates r1=0.74 autocorrelation)
+        p_val = 1.0
+        if len(rw_sub) > 0:
+            rw_blocks = rw_sub.set_index("timestamp")["congestion_delta"].resample("30min").mean().dropna().to_numpy()
+            if len(rw_blocks) >= 3:
+                _, p_raw = stats.ttest_1samp(rw_blocks, 0.0, alternative="two-sided")
+                if np.isfinite(p_raw):
+                    p_val = float(p_raw)
 
-        tau_recovery_min = float(np.median(recovery_durations)) if recovery_durations else 0.0
+        # Primary: recovery after active visual_rain stops; fallback to wet_road spells if no measurable rain spell
+        obs_dur, cens_dur, event_count = _measure_recovery_spells(grp, "visual_rain_flag")
+        if not obs_dur and not cens_dur and len(rw_sub) > 0:
+            obs_dur, cens_dur, event_count = _measure_recovery_spells(grp, "wet_road_flag")
+
+        tau_recovery_min = _kaplan_meier_median(obs_dur, cens_dur)
 
         rows.append(
             {
@@ -379,19 +445,23 @@ def compute_rain_resilience_ranking(
                 "mu_dry": round(mu_dry, 2),
                 "mu_dry_all_day": round(mu_dry_all_day, 2),
                 "delta_congestion_rain": round(delta_rw, 2),
+                "delta_pcu_rain": round(delta_pcu, 3),
                 "delta_congestion_active_rain": round(delta_rain, 2),
                 "delta_congestion_wet_tail": round(delta_wet_tail, 2),
                 "peak_delta_congestion_rain": round(peak_delta, 2),
                 "tau_recovery_min": round(tau_recovery_min, 1),
+                "delta_ci_p_value": round(p_val, 6),
                 "rain_frame_count": int(len(rain_sub)),
                 "wet_only_frame_count": int(len(wet_tail_sub)),
                 "dry_frame_count": int(len(dry_sub)),
                 "rain_event_count": int(event_count),
-                "recovered_event_count": int(len(recovery_durations)),
+                "recovered_event_count": int(len(obs_dur)),
+                "censored_event_count": int(len(cens_dur)),
             }
         )
 
     rank_df = pd.DataFrame(rows)
+    rank_df["delta_ci_q_value"] = np.round(_bh_fdr(rank_df["delta_ci_p_value"].to_numpy()), 6)
     rank_df = rank_df.merge(
         traffy_df[["cam_id", "traffy_flood_count"]], on="cam_id", how="left"
     ).merge(
@@ -401,14 +471,14 @@ def compute_rain_resilience_ranking(
     )
     rank_df["traffy_flood_count"] = rank_df["traffy_flood_count"].fillna(0).astype("int64")
 
-    # Composite vulnerability score (0-100): 45% surge + 35% recovery duration + 20% 6-mo flood history
+    # Composite vulnerability score (0-100): 45% surge + 35% capped recovery duration + 20% 6-mo flood history
     def _minmax(s: pd.Series) -> pd.Series:
         lo, hi = float(s.min()), float(s.max())
         return (s - lo) / (hi - lo) if hi > lo else pd.Series(0.0, index=s.index)
 
     vuln = (
         0.45 * _minmax(rank_df["delta_congestion_rain"].clip(lower=0.0))
-        + 0.35 * _minmax(rank_df["tau_recovery_min"])
+        + 0.35 * _minmax(rank_df["tau_recovery_min"].clip(upper=TAU_VULN_CAP_MIN))
         + 0.20 * _minmax(np.log1p(rank_df["traffy_flood_count"].astype(float)))
     ) * 100.0
     rank_df["vulnerability_score"] = vuln.round(2)
@@ -426,16 +496,20 @@ def compute_rain_resilience_ranking(
         "mu_dry",
         "mu_dry_all_day",
         "delta_congestion_rain",
+        "delta_pcu_rain",
         "delta_congestion_active_rain",
         "delta_congestion_wet_tail",
         "peak_delta_congestion_rain",
         "tau_recovery_min",
+        "delta_ci_p_value",
+        "delta_ci_q_value",
         "traffy_flood_count",
         "rain_frame_count",
         "wet_only_frame_count",
         "dry_frame_count",
         "rain_event_count",
         "recovered_event_count",
+        "censored_event_count",
         "location_en",
         "district",
         "corridor",

@@ -16,10 +16,12 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+CAMERA_PATH = PROJECT_ROOT / "Dataset_Clean_V1" / "cctv_info_cleaned.parquet"
 WEATHER_PATH = PROJECT_ROOT / "data" / "weather_air_poi.parquet"
 INCIDENTS_PATH = PROJECT_ROOT / "data" / "traffy_complaints_near_cctv.parquet"
 PROVENANCE_PATH = PROJECT_ROOT / "data" / "traffy_provenance.json"
 OUTPUT_PATH = PROJECT_ROOT / "data" / "external_weather_poi.parquet"
+MATCH_RADIUS_M = 1000.0
 
 CONTRACT_COLUMNS = [
     "cam_id",
@@ -48,29 +50,67 @@ def trailing_counts(
     incidents: pd.DataFrame,
     hours: pd.DataFrame,
     window: pd.Timedelta = pd.Timedelta(days=7),
+    cameras: pd.DataFrame | None = None,
+    radius_m: float = MATCH_RADIUS_M,
 ) -> pd.DataFrame:
-    """Count each camera's complaints in the window ending at every hourly grid point."""
-    incidents = incidents[["nearest_cam_id", "timestamp", "problem_type"]].copy()
-    incidents["timestamp"] = pd.to_datetime(incidents["timestamp"]).astype("datetime64[us]")
+    """Count complaints within `radius_m` of each camera in the trailing window (T-window, T]."""
     hours = hours[["cam_id", "timestamp"]].copy()
     hours["timestamp"] = pd.to_datetime(hours["timestamp"]).astype("datetime64[us]")
     step = window.to_timedelta64()
 
+    use_spatial = (
+        cameras is not None
+        and {"cam_id", "lat", "lon"}.issubset(cameras.columns)
+        and {"lat", "lon"}.issubset(incidents.columns)
+    )
+    if use_spatial:
+        inc_df = incidents[["lat", "lon", "timestamp", "problem_type"]].copy()
+        inc_df["timestamp"] = pd.to_datetime(inc_df["timestamp"]).astype("datetime64[us]")
+        cam_lookup = cameras.set_index("cam_id")[["lat", "lon"]].to_dict(orient="index")
+        inc_lat = np.radians(inc_df["lat"].to_numpy(dtype=float))
+        inc_lon = np.radians(inc_df["lon"].to_numpy(dtype=float))
+        inc_ts = inc_df["timestamp"].to_numpy(dtype="datetime64[us]")
+        inc_type = inc_df["problem_type"].to_numpy(dtype=object)
+    else:
+        inc_df = incidents[["nearest_cam_id", "timestamp", "problem_type"]].copy()
+        inc_df["timestamp"] = pd.to_datetime(inc_df["timestamp"]).astype("datetime64[us]")
+
     parts: list[pd.DataFrame] = []
     for cam_id, group in hours.groupby("cam_id", sort=False):
         stamps = group["timestamp"].to_numpy(dtype="datetime64[us]")
-        camera = incidents[incidents["nearest_cam_id"] == cam_id]
         frame = pd.DataFrame({"cam_id": cam_id, "timestamp": stamps})
-        for label, column in (
-            (None, "traffy_complaint_count"),
-            ("flood", "traffy_flood_count"),
-            ("traffic", "traffy_traffic_count"),
-        ):
-            subset = camera if label is None else camera[camera["problem_type"] == label]
-            values = np.sort(subset["timestamp"].to_numpy(dtype="datetime64[us]"))
-            frame[column] = np.searchsorted(values, stamps, side="right") - np.searchsorted(
-                values, stamps - step, side="right"
-            )
+        if use_spatial and int(cam_id) in cam_lookup:
+            c_info = cam_lookup[int(cam_id)]
+            p1 = np.radians(float(c_info["lat"]))
+            l1 = np.radians(float(c_info["lon"]))
+            dphi = inc_lat - p1
+            dlam = inc_lon - l1
+            h = np.sin(dphi / 2.0) ** 2 + np.cos(p1) * np.cos(inc_lat) * np.sin(dlam / 2.0) ** 2
+            dists = 2.0 * 6_371_000.0 * np.arcsin(np.sqrt(np.clip(h, 0.0, 1.0)))
+            in_rad = dists <= radius_m
+            cam_ts = inc_ts[in_rad]
+            cam_types = inc_type[in_rad]
+            for label, column in (
+                (None, "traffy_complaint_count"),
+                ("flood", "traffy_flood_count"),
+                ("traffic", "traffy_traffic_count"),
+            ):
+                values = np.sort(cam_ts if label is None else cam_ts[cam_types == label])
+                frame[column] = np.searchsorted(values, stamps, side="right") - np.searchsorted(
+                    values, stamps - step, side="right"
+                )
+        else:
+            camera = inc_df[inc_df["nearest_cam_id"] == cam_id]
+            for label, column in (
+                (None, "traffy_complaint_count"),
+                ("flood", "traffy_flood_count"),
+                ("traffic", "traffy_traffic_count"),
+            ):
+                subset = camera if label is None else camera[camera["problem_type"] == label]
+                values = np.sort(subset["timestamp"].to_numpy(dtype="datetime64[us]"))
+                frame[column] = np.searchsorted(values, stamps, side="right") - np.searchsorted(
+                    values, stamps - step, side="right"
+                )
         parts.append(frame)
 
     counts = pd.concat(parts, ignore_index=True)
@@ -107,7 +147,8 @@ def main() -> None:
     weather["cam_id"] = weather["cam_id"].astype("int64")
     weather["timestamp"] = pd.to_datetime(weather["timestamp"]).astype("datetime64[us]")
     incidents = pd.read_parquet(INCIDENTS_PATH)
-    counts = trailing_counts(incidents, weather[["cam_id", "timestamp"]])
+    cameras = pd.read_parquet(CAMERA_PATH, columns=["cam_id", "lat", "lon"]) if CAMERA_PATH.exists() else None
+    counts = trailing_counts(incidents, weather[["cam_id", "timestamp"]], cameras=cameras)
 
     frame = weather.merge(
         counts, on=["cam_id", "timestamp"], how="left", validate="many_to_one"

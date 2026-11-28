@@ -11232,24 +11232,6 @@
             0.7045,
             0.9931
           ]
-        ],
-        [
-          [
-            0.0,
-            0.566
-          ],
-          [
-            0.0,
-            0.9965
-          ],
-          [
-            0.7216,
-            0.4549
-          ],
-          [
-            0.7301,
-            0.4132
-          ]
         ]
       ],
       "polygons_px": [
@@ -11294,33 +11276,14 @@
             248,
             286
           ]
-        ],
-        [
-          [
-            0,
-            163
-          ],
-          [
-            0,
-            287
-          ],
-          [
-            254,
-            131
-          ],
-          [
-            257,
-            119
-          ]
         ]
       ],
-      "num_polygons": 2,
+      "num_polygons": 1,
       "vertex_counts": [
-        10,
-        4
+        10
       ],
-      "road_area_px": 27984,
-      "road_area_ratio": 0.276,
+      "road_area_px": 10439,
+      "road_area_ratio": 0.103,
       "sampled_motion_frames": 128,
       "sampled_yolo_frames": 48,
       "dynamic_boxes_used": 471,

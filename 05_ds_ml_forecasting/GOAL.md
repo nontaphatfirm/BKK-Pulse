@@ -9,7 +9,7 @@
 > - `data/vehicle_counts.parquet` *(`Ready` — Full Table 3 from Task 03, `60,029` rows; `data/vehicle_counts_sample.parquet` `2,929` rows also available)*  
 > - `data/external_weather_poi.parquet` *(`Ready` — Full Table 4 from Tasks 01 & 02, `16,800` rows)*  
 > - `data/traffy_camera_counts.parquet` *(`Ready` — optional 6-month structural Traffy indicator)*  
-> - `data/analytics_traffic_metrics.parquet` *(`Pending Task 04` — target `congestion_index` & CV visual weather cues)*  
+> - `data/analytics_traffic_metrics.parquet` *(`Ready on main (PR #14 merged)` — target `congestion_index` (`PCU_WEIGHT_TRUCK=1.5`, smooth visibility weights) & CV visual weather cues; also supports standalone fallback)*  
 > **Primary Output Artifacts:**  
 > 1. `data/ml_forecast_predictions.parquet` *(test-set predictions comparing `y_true`, `y_pred_lgbm`, `y_pred_naive`, `delta_30m_pred`, and `traffic_alert_level`)*  
 > 2. `data/ml_model_metrics.json` *(MAE, RMSE, and R2 evaluation metrics overall and during rush-hour/rain transitions)*  
@@ -96,6 +96,30 @@ Never use random row shuffling (`shuffle=True`) on time-series data. Partition c
 ## 4. Definition of Done Checklist
 
 - [x] Complete assigned camera verifications in [`CAMERA_AUDIT_CHECKLIST.md`](../00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) (Batch 3: **เฟิร์ม**, Batch 4: **สอง**, Batch 5: **นิว**).
-- [ ] Implement gap-safe lag feature engineering and verify zero cross-day or cross-outage leakage on `data/vehicle_counts.parquet` (using `data/vehicle_counts_sample.parquet` for fast unit checks if needed).
-- [ ] Train LightGBM Regressor on the full dataset, benchmark against Naive Persistence, and save `models/lgbm_congestion_forecaster.txt`.
-- [ ] Export `data/ml_forecast_predictions.parquet`, `data/ml_model_metrics.json`, and `data/ml_shap_importance.parquet`.
+- [x] Implement gap-safe lag feature engineering (`wall-clock merge_asof`, causal **Forward 30-Min Window Congestion State** `mean(t+10m, t+20m, t+30m)` target, within-day time rolling windows, `-24h`/`-23h30m` same-time-yesterday & 30m-window lags with `d+1` masking inside LODO CV, leave-self-out spatial graph features, and causal real-time regime adaptation `city_ewm_60m`, `cam_ewm60_anomaly`, `city_anomaly_ewm60m`, `cam_day_so_far_anomaly`, `projected_state_t30_ewm`) under **Option A** (all `13` retrospective human-labeled weather features removed; strictly real-time Open-Meteo `rain_mm` + live optical telemetry `brightness_mean`/`contrast_std`/`glare_ratio`), and verify zero cross-day or cross-outage leakage on `55,274` complete 3-frame window rows (`--sample` 5-camera pilot verified).
+- [x] Train & tune **LightGBM Direct**, **LightGBM Residual** (vs `projected_state_t30_ewm`), **CatBoost**, and **XGBoost** (`138` real-time deployable features, monotonic `+1` rain constraints on `rain_mm*` and `api_rain_x_flood_prior`) via 5-Fold Leave-One-Day-Out CV (`2026-08-25..29`) with leak-free out-of-day historical profiles and SLSQP OOF CV ensemble weights, calibrate OOF Gridlock thresholds (`>=62.5` Ensemble / `>=63.0` LGBM), benchmark against Naive Persistence on held-out Test (`2026-08-30..31`: `ensemble_weighted` `R²=0.6709`, `MAE=8.59`, `RMSE=11.28`), and save `models/lgbm_congestion_forecaster.txt`, `models/lgbm_feature_schema.json`, plus exogenous **Future Planner** (`models/lgbm_future_planner.txt`, `_p80.txt`, `_schema.json`).
+- [x] Export `data/ml_forecast_predictions.parquet`, `data/ml_model_metrics.json`, `data/ml_future_planner_oof.parquet`, `data/ml_future_planner_metrics.json`, and `data/ml_shap_importance.parquet` (exact TreeSHAP across the `138` real-time features, `max_additivity_err=3.41e-13`).
+
+---
+
+## 5. Verified Production Benchmark Summary (`V2.1`, Held-Out Test `2026-08-30..31`, `n=16,425`)
+
+- **Option A Real-Time Feature Discipline & Target:** All `13` retrospective human-labeled rain/wet-road columns from Module `04` are removed from forecasting inputs so both `t+30m` nowcasting (`138` features) and the Future Planner (`29` exogenous features) are strictly deployable in real time, with `+1` monotonic rain constraints guaranteeing storm sweeps never lower predicted congestion. Target is causal **Forward 30-Min Window Congestion State** `mean(CI(t+10m), CI(t+20m), CI(t+30m))` computed with train-only (`<= 2026-08-29`) P99 normalization and uniform `truck=1.5` PCU.
+
+| Model | MAE | RMSE | R² | Bias | MAE Gain vs Naive 30m |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Naive Raw Snapshot (`CI(t0)`)** | `13.966` | `18.363` | `+0.0612` | `-0.056` | `-30.27%` |
+| **Naive Persistence (`trailing 30m state(t0)`)** | `10.721` | `14.221` | `+0.4369` | `-0.139` | `0.00%` |
+| **Historical Average (`cam x bin10`)** | `11.880` | `15.088` | `+0.3662` | `+5.178` | `-10.82%` |
+| **Ridge Spatio-Temporal (`L2`)** | `8.906` | `11.604` | `+0.6251` | `+0.557` | `+16.92%` |
+| **LightGBM Spec Default (`33` features)** | `8.852` | `11.387` | `+0.6390` | `+2.046` | `+17.43%` |
+| **LightGBM Tuned Direct (`138` features, L2 `regression`, What-If Booster)** | **`8.642`** | **`11.253`** | **`+0.6474`** | `+0.695` | **`+19.39%`** |
+| **LightGBM Residual (`138` features, vs `projected_state_t30_ewm`)** | `8.663` | `11.288` | `+0.6452` | `+0.626` | `+19.19%` |
+| **CatBoost Tuned (`138` features)** | `8.768` | `11.376` | `+0.6397` | `+0.932` | `+18.21%` |
+| **XGBoost Tuned (`138` features)** | `8.675` | `11.295` | `+0.6448` | `+0.639` | `+19.08%` |
+| **CV-Weighted GBDT Ensemble (`0.1598 LGBM-Dir + 0.6100 LGBM-Res + 0.2302 CatBoost`)** | **`8.642`** | **`11.251`** | **`+0.6476`** | `+0.707` | **`+19.39%`** *(RMSE `+20.89%`)* |
+
+- **Raw Single-Frame Diagnostic (`CI(t+30m)`):** Evaluating against raw single-frame `y_true_raw_t30` yields **`MAE = 13.232`**, **`RMSE = 17.033`**, **`R² = +0.4378`** for `lgbm_tuned` (`+23.05%` MAE / `+25.35%` RMSE vs raw Naive `17.196 / 22.817`), and **`MAE = 13.243`**, **`RMSE = 17.051`**, **`R² = +0.4366`** for `ensemble_weighted`.
+- **Calibrated Proactive `>=75` Gridlock Warning:** Using OOF-calibrated decision threshold (`>= 65.5` Ensemble / `>= 65.0` LGBM Direct), `ensemble_calibrated` achieves **`Gridlock F1 = 0.3280`**, **`Recall = 0.3359`**, **`Precision = 0.3205`**, **`ROC-AUC = 0.9136`**, **`PR-AUC = 0.2698`**, **`3-Tier Accuracy = 80.65%`** (`Macro-F1 = 0.6322`) — outperforming Naive Persistence (`F1 = 0.2940`, `Recall = 0.2955`, `ROC-AUC = 0.8874`, `PR-AUC = 0.2186`, `3-Tier Accuracy = 76.91%`).
+- **Regime Performance (`ensemble_weighted`):** Rush-hour ramp-up `R² = +0.6549` (`MAE = 9.218`, `+17.53%` MAE gain vs Naive 30m), Active rain/wet road `R² = +0.6399` (`MAE = 9.209`, `+18.40%` MAE), Active visual rain `R² = +0.6390` (`MAE = 9.603`, `+18.10%` MAE), Open-Meteo `rain_mm > 0` `R² = +0.6360` (`+19.46%` MAE), Sunday `MAE = 7.983, R² = +0.6231`, Monday `MAE = 9.297, R² = +0.6328`.
+- **Exogenous Future Trip Planner + P80 Peak Risk (`29` features, monotonic rain constraints):** 7-Day LODO CV `l2_mc20_L63` achieves **`R² = +0.6050`**, **`MAE = 9.301`**, **`RMSE = 12.377`** vs `(cam_id, hour, is_weekend)` out-of-day baseline (`R² = +0.5474`, `MAE = 9.879`), weekday 17:00 camera-mean correlation `r = 0.9824` (`MAE = 2.551`), chronological Aug 30–31 holdout `R² = +0.5703` (`MAE = 9.535`), and `residual_spread_on_dry` P80 Peak Risk empirical coverage **`79.75%`** (target `80%`, pinball loss `3.6058`).

@@ -36,7 +36,6 @@ AIR_QUALITY_URL = "https://air-quality-api.open-meteo.com/v1/air-quality"
 
 WEATHER_FIELDS = (
     "precipitation",
-    "rain",
     "temperature_2m",
     "relative_humidity_2m",
     "wind_speed_10m",
@@ -91,6 +90,14 @@ def _hourly_frame(payload: list[dict], coords: list[tuple[float, float]], value_
     if len(payload) != len(coords):
         raise RuntimeError(f"Expected {len(coords)} grid responses, got {len(payload)}")
     for (grid_lat, grid_lon), block in zip(coords, payload):
+        resp_lat = block.get("latitude")
+        resp_lon = block.get("longitude")
+        if resp_lat is not None and resp_lon is not None:
+            if abs(float(resp_lat) - grid_lat) > 0.25 or abs(float(resp_lon) - grid_lon) > 0.25:
+                raise RuntimeError(
+                    f"Open-Meteo cache coordinate mismatch: expected ({grid_lat}, {grid_lon}), "
+                    f"got ({resp_lat}, {resp_lon}). Re-run with --refresh."
+                )
         hourly = block.get("hourly", {})
         if "time" not in hourly:
             raise RuntimeError(f"Missing hourly.time for grid cell {grid_lat},{grid_lon}")
@@ -171,10 +178,13 @@ def build_weather_air(cameras: pd.DataFrame, refresh: bool = False) -> pd.DataFr
     for column in numeric_cols:
         frame[column] = pd.to_numeric(frame[column], errors="coerce").astype("float64")
         if frame[column].isna().any():
-            # Keep the contract's "zero NaN" promise; report before filling.
+            # Causal forward-fill along each camera's own timeline (no backward leakage).
             missing = int(frame[column].isna().sum())
-            print(f"[warn] {column}: {missing} missing values -> per-camera forward/back fill")
-            frame[column] = frame.groupby("cam_id")[column].transform(lambda s: s.ffill().bfill())
+            print(f"[warn] {column}: {missing} missing values -> per-camera causal forward fill")
+            frame[column] = frame.groupby("cam_id")[column].transform(lambda s: s.ffill())
+            if frame[column].isna().any():
+                fallback = 0.0 if column == "rain_mm" else float(frame[column].median())
+                frame[column] = frame[column].fillna(fallback)
 
     for column in [
         "nearby_transit_count",

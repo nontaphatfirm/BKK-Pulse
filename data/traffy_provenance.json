@@ -3,8 +3,8 @@
     "start": "2026-05-01",
     "end": "2026-10-31"
   },
-  "generated_at": "2026-11-20T03:21:24+00:00",
-  "git_commit": "057037c69248e4e10f09efd4fc3ac73c3cc16331",
+  "generated_at": "2026-11-26T16:04:00+00:00",
+  "git_commit": "61e4231890f3ba5a456963b066f0ca94e8dde9a3",
   "complete": true,
   "termination": "cache",
   "pages": 190,
@@ -65,11 +65,11 @@
   "outputs": {
     "traffy_complaints_near_cctv.parquet": {
       "rows": 70886,
-      "sha256": "9e951f1a90042dab1fe2dec8a7d9861376034495691e1ca5d7cee95546cf5d05"
+      "sha256": "cec9db2c55a601d954b2ef23323b342eeb8d881b32a5c5e346757eba707d7a2b"
     },
     "traffy_camera_counts.parquet": {
       "rows": 100,
-      "sha256": "d3d1273d58c01bfe795eb3a91057de96663360f135659e0497d5747da5f8dedb"
+      "sha256": "101fdcd3cec5d5c1083a5a64c1fd5b5ddcf180e66a26e5b0fd7c867bc00cdc01"
     }
   }
 }
