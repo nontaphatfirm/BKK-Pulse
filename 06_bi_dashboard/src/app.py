@@ -183,6 +183,16 @@ html {scroll-behavior: smooth;}
   background: #F5F5F7; color: #1C1C1E; font-size: .82rem; font-weight: 400; line-height: 1.4; padding: .6rem .75rem;
   border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.4); min-width: 14rem;
 }
+/* Trip planner: ranked bottleneck list beside the route map */
+.bkk-ranks {background: #2C2C2E; border: 1px solid rgba(255,255,255,.08); border-radius: 22px; padding: 1.1rem 1.1rem .6rem; min-height: 470px;}
+.bkk-ranks .bkk-sec {margin-bottom: .7rem;}
+.bkk-rank {display: flex; align-items: center; gap: .8rem; padding: .7rem .2rem; border-top: 1px solid rgba(255,255,255,.06);}
+.bkk-rank-n {flex: none; width: 1.9rem; height: 1.9rem; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  color: #1C1C1E; font-weight: 700; font-size: .95rem;}
+.bkk-rank-body {flex: 1; min-width: 0;}
+.bkk-rank-name {font-size: .98rem; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
+.bkk-rank-sub {font-size: .8rem; opacity: .6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
+.bkk-rank-score {font-size: 1.6rem; font-weight: 700; flex: none;}
 /* "All cameras" section */
 .st-key-allcams {gap: 1.1rem !important; padding-top: .3rem;}
 /* Camera detail */
@@ -234,7 +244,7 @@ h3 {margin-top: .6rem;}
   [data-testid="stVerticalBlock"], [data-testid="stMetric"], [data-testid="stAlertContainer"],
   [data-testid="stExpander"] details, [data-testid="stDataFrameResizable"],
   [data-testid="stPlotlyChart"], [data-testid="stImage"] img,
-  [data-testid="stMarkdownContainer"] div[style*="border-radius"], .bkk-tile, .bkk-kpi, .bkk-stat,
+  [data-testid="stMarkdownContainer"] div[style*="border-radius"], .bkk-tile, .bkk-kpi, .bkk-stat, .bkk-ranks,
   .st-key-campick, .st-key-campanel, .st-key-sec-ai, .st-key-sec-traffy {
     corner-shape: squircle; border-radius: 24px !important;
   }

@@ -87,57 +87,6 @@ def _format_corridor_option(cor_key: str, cam_counts: dict[str, int]) -> str:
     return f"{cor_key} ({cam_counts.get(cor_key, 0)})"
 
 
-def _render_model_card(t5: dict[str, Any], fut_schema: dict[str, Any]) -> None:
-    ens = t5.get("metrics", {}).get("test_leaderboard", {}).get("ensemble_weighted", {})
-    ew = t5.get("metrics", {}).get("early_warning_classification", {})
-    ens_ew = ew.get("ensemble_calibrated") or ew.get("ensemble_weighted", {})
-    roc_auc = ens_ew.get("gridlock_75_roc_auc", 0.0)
-    cal_f1 = ens_ew.get("gridlock_75_f1", 0.0)
-    n_f1 = int(t5.get("metrics", {}).get("dataset_summary", {}).get("n_features", 0) or 0)
-    n_f2 = int(fut_schema.get("lodo_cv_metrics", {}).get("n_features", len(fut_schema.get("feature_columns", []))))
-    fut_cv = fut_schema.get("lodo_cv_metrics", {})
-    fut_m = fut_cv.get("lgbm_vs_smooth", {})
-    fut_base = fut_cv.get("baseline_vs_smooth", {})
-    p80_cov = fut_cv.get("p80_empirical_coverage", 0.80)
-    peak_cal = fut_cv.get("peak_calibration_wk17", {})
-
-    col_dim = " "
-    col_m1 = tr("30-min nowcast", "พยากรณ์ 30 นาที")
-    col_m2 = tr("Scenario planner", "จำลองสถานการณ์")
-
-    card_df = pd.DataFrame(
-        [
-            {
-                col_dim: tr("Role", "หน้าที่"),
-                col_m1: tr("Live traffic at t0 → avg Traffic Score over t+10..t+30", "ข้อมูลรถ ณ t0 → คะแนนรถติดเฉลี่ย t+10..t+30"),
-                col_m2: tr("Full-day 06:00–21:00 profile by day type and rain", "โปรไฟล์ 06:00–21:00 ตามประเภทวันและฝน"),
-            },
-            {
-                col_dim: tr("Features", "ฟีเจอร์"),
-                col_m1: tr(f"{n_f1} real-time (lags, spatial graph, API rain, optical)", f"{n_f1} real-time (lags, spatial graph, ฝน API, optical)"),
-                col_m2: tr(f"{n_f2} exogenous (location, calendar, rain, monotone)", f"{n_f2} exogenous (ทำเล, วัน/เวลา, ฝน, monotone)"),
-            },
-            {
-                col_dim: tr("Split", "การแบ่งข้อมูล"),
-                col_m1: tr("Chronological: train Aug 25–29 → test Aug 30–31", "ตามเวลา: train 25–29 ส.ค. → test 30–31 ส.ค."),
-                col_m2: tr("7-day leave-one-day-out CV (60,029 rows) + holdout", "7-day leave-one-day-out CV (60,029 แถว) + holdout"),
-            },
-            {
-                col_dim: tr("Performance", "ความแม่นยำ"),
-                col_m1: (
-                    f"R² = {ens.get('r2', 0.0):.4f} · MAE = {ens.get('mae', 0.0):.2f} · "
-                    f"ROC-AUC = {roc_auc:.4f} · F1 = {cal_f1:.3f} · +{ens.get('mae_improvement_vs_naive_pct', 0.0):.1f}% vs naive"
-                ),
-                col_m2: (
-                    f"LODO R² = {fut_m.get('r2', 0.0):.4f} · MAE = {fut_m.get('mae', 0.0):.2f} · "
-                    f"{tr('baseline', 'baseline')} R² {fut_base.get('r2', 0.0):.4f} · P80 = {p80_cov*100:.1f}% · r17 = {peak_cal.get('wk17_cam_mean_corr', 0.98):.2f}"
-                ),
-            },
-        ]
-    )
-    st.dataframe(card_df, width="stretch", hide_index=True)
-
-
 _TRAFFY_TYPE_EN: dict[str, str] = {
     "ถนน": "Road",
     "ผิดกฎจราจร": "Traffic violation",
@@ -342,6 +291,8 @@ def _tier(ci: float) -> str:
 
 def _tone_for(ci: float) -> str:
     return "bad" if ci >= 75 else ("heavy" if ci >= 65 else ("warn" if ci >= 40 else "good"))
+
+
 
 
 def _render_observed_7day_explorer(
@@ -807,7 +758,7 @@ def _render_trip_advisor(
     future_bundle: tuple[Any, Any, dict[str, Any]],
     t5: dict[str, Any],
 ) -> None:
-    del corridor_order_df
+    del t5
     fut_booster, fut_p80, fut_schema = future_bundle
     if fut_booster is None or not fut_schema:
         st.error(tr("Planner model not found (`models/lgbm_future_planner.txt`).", "ไม่พบโมเดล (`models/lgbm_future_planner.txt`)"))
@@ -956,21 +907,149 @@ def _render_trip_advisor(
     )
     st.plotly_chart(fig_adv, width="stretch")
 
-    top5_p = peak_cams.sort_values("pred_ci", ascending=False).head(5)
-    t5_rows = [
-        {
-            tr("Junction", "แยก"): f"C{int(cid)} · {cam_name_en.get(int(cid), '')[:26]}",
-            tr("Score (dry)", "คะแนน (ไม่มีฝน)"): round(float(r.pred_dry_ci)),
-            tr("Score (rain)", "คะแนน (ฝนตก)"): round(float(r.pred_ci)),
-            tr("Floods (6 mo)", "น้ำท่วม (6 ด.)"): int(r.flood_6m),
-        }
-        for cid, r in top5_p.iterrows()
-    ]
-    with st.expander(tr(f"Top 5 bottlenecks at {peak_hr_str}", f"5 แยกที่ติดสุดช่วง {peak_hr_str} น.")):
-        st.dataframe(pd.DataFrame(t5_rows), width="stretch", hide_index=True)
+    # ── Route map + ranked bottlenecks ─────────────────────────────────────
+    best_hr_str = str(best_row["time_label"])
+    best_cams = predict_city_future_date(
+        booster=fut_booster, schema=fut_schema, meta_df=meta_scoped, target_dt=pd.Timestamp(f"{rep_date} {best_hr_str}:00"),
+        is_holiday=is_hol, rain_mm=0.0, rain_roll3h=0.0, temp_c=29.0, humidity_pct=75.0, wind_speed_kmh=8.0,
+        flood_map=flood_map, traffic_surge_pct=0.0, booster_p80=fut_p80,
+    ).loc[cor_cams].copy()
+    view_labels = {
+        "peak": tr(f"Avoid · {peak_hr_str} in rain", f"ควรเลี่ยง · {peak_hr_str} น. ฝนตก"),
+        "best": tr(f"Best time · {best_hr_str}", f"เวลาดีสุด · {best_hr_str} น."),
+    }
+    map_view = pick(
+        st.segmented_control, tr("Show", "แสดง"), ["peak", "best"], index=0,
+        format_func=lambda k: view_labels[k], key="t1_adv_mapview", label_visibility="collapsed",
+    ) or "peak"
+    scores = (peak_cams["pred_ci"] if map_view == "peak" else best_cams["pred_ci"]).astype(float)
+    when_lbl = view_labels[map_view]
+    _render_route_map(corridor_key, cor_cams, meta_scoped, corridor_order_df, scores, peak_cams, cam_name_en, flood_map, when_lbl)
 
-    with st.expander(tr("Model card", "ข้อมูลโมเดล")):
-        _render_model_card(t5, fut_schema)
+
+def _nearest_neighbour_path(pts: pd.DataFrame) -> pd.DataFrame:
+    """Order points into a tidy polyline: start at the point farthest from the centre, then hop to the nearest unvisited."""
+    if len(pts) < 3:
+        return pts[["lat", "lon"]]
+    xy = np.column_stack([pts["lat"].to_numpy(), pts["lon"].to_numpy() * np.cos(np.radians(13.75))])
+    start = int(np.argmax(((xy - xy.mean(axis=0)) ** 2).sum(axis=1)))
+    order, left = [start], set(range(len(xy))) - {start}
+    while left:
+        last = xy[order[-1]]
+        nxt = min(left, key=lambda i: float(((xy[i] - last) ** 2).sum()))
+        order.append(nxt)
+        left.remove(nxt)
+    return pts.iloc[order][["lat", "lon"]]
+
+
+def _is_single_route(path: pd.DataFrame, max_ratio: float = 1.6) -> bool:
+    """True when the cameras run along one line (path length close to end-to-end spread).
+
+    Branching zones (e.g. several streets grouped as one corridor) give a much longer hop path; a single
+    straight polyline would then cut across blocks and mislead, so we show the dots only.
+    """
+    if len(path) < 3:
+        return True
+    xy = np.column_stack([path["lat"].to_numpy(), path["lon"].to_numpy() * np.cos(np.radians(13.75))])
+    hops = float(np.sqrt((np.diff(xy, axis=0) ** 2).sum(axis=1)).sum())
+    spread = float(np.sqrt(((xy[:, None, :] - xy[None, :, :]) ** 2).sum(axis=-1)).max())
+    return spread > 0 and hops / spread <= max_ratio
+
+
+def _render_route_map(
+    corridor_key: str,
+    cor_cams: list[int],
+    meta_scoped: pd.DataFrame,
+    corridor_order_df: pd.DataFrame,
+    scores: pd.Series,
+    peak_cams: pd.DataFrame,
+    cam_name_en: dict[int, str],
+    flood_map: dict[int, float],
+    when_lbl: str,
+) -> None:
+    """Map of the chosen road: cameras in road order joined by a line, coloured by predicted score; top 5 ranked."""
+    th = get_lang() == "th"
+    pts = meta_scoped[meta_scoped["cam_id"].isin(cor_cams)][["cam_id", "lat", "lon", "location_en", "location_th"]].copy()
+    if not corridor_order_df.empty and {"cam_id", "corridor_order"}.issubset(corridor_order_df.columns):
+        order = corridor_order_df.drop_duplicates("cam_id").set_index("cam_id")["corridor_order"]
+        pts["order"] = pts["cam_id"].map(order)
+    else:
+        pts["order"] = np.nan
+    pts["order"] = pts["order"].fillna(pts["lat"].rank())
+    pts = pts.sort_values("order")
+    path = _nearest_neighbour_path(pts)
+    pts["score"] = pts["cam_id"].map(scores).astype(float)
+    pts["name"] = [
+        (r.location_th if th and pd.notna(r.location_th) else r.location_en) for r in pts.itertuples()
+    ]
+    top5 = pts.sort_values("score", ascending=False).head(5)
+    rank = {int(c): i + 1 for i, c in enumerate(top5["cam_id"])}
+
+    col_map, col_list = st.columns([1.6, 1.0], gap="medium")
+    with col_map:
+        fig = go.Figure()
+        if corridor_key != "ALL" and len(pts) > 1 and _is_single_route(path):
+            fig.add_trace(go.Scattermap(
+                lat=path["lat"], lon=path["lon"], mode="lines", line=dict(width=8, color="rgba(245,245,247,0.16)"),
+                hoverinfo="skip", showlegend=False,
+            ))
+            fig.add_trace(go.Scattermap(
+                lat=path["lat"], lon=path["lon"], mode="lines", line=dict(width=3, color="rgba(212,165,116,0.9)"),
+                hoverinfo="skip", showlegend=False,
+            ))
+        sizes = [_ci_marker_size(v) + (10 if int(c) in rank else 4) for c, v in zip(pts["cam_id"], pts["score"])]
+        fig.add_trace(go.Scattermap(
+            lat=pts["lat"], lon=pts["lon"], mode="markers",
+            marker=dict(size=[s + 5 for s in sizes], color="#111113", opacity=0.8), hoverinfo="skip", showlegend=False,
+        ))
+        fig.add_trace(go.Scattermap(
+            lat=pts["lat"], lon=pts["lon"], mode="markers+text",
+            marker=dict(size=sizes, color=[ci_to_traffic_color(v) for v in pts["score"]], opacity=0.95),
+            text=[str(rank.get(int(c), "")) for c in pts["cam_id"]],
+            textfont=dict(color="#1C1C1E", size=12),
+            customdata=np.stack([
+                pts["name"].astype(str),
+                pts["score"].round().astype(int),
+                [ci_badge(v) for v in pts["score"]],
+                [int(flood_map.get(int(c), 0)) for c in pts["cam_id"]],
+            ], axis=-1),
+            hovertemplate=(
+                "<b>%{customdata[0]}</b><br>" + tr("Traffic Score", "คะแนนรถติด") + " <b>%{customdata[1]}</b> · %{customdata[2]}<br>"
+                + tr("Flood reports (6 mo): ", "แจ้งน้ำท่วม (6 ด.): ") + "%{customdata[3]}<extra></extra>"
+            ),
+            showlegend=False,
+        ))
+        lat_c = float((pts["lat"].max() + pts["lat"].min()) / 2)
+        lon_c = float((pts["lon"].max() + pts["lon"].min()) / 2)
+        lat_span = max(float(pts["lat"].max() - pts["lat"].min()), 0.004) * 1.4
+        lon_span = max(float(pts["lon"].max() - pts["lon"].min()), 0.004) * 1.4
+        # MapLibre (512-px tiles): degrees covered by `px` pixels at zoom z = px * 360 / (512 * 2**z)
+        fit = min(np.log2(470 * 360 / (512 * lat_span)), np.log2(760 * 360 / (512 * lon_span)))
+        zoom = 11.3 if corridor_key == "ALL" else float(np.clip(fit, 10.5, 15.0))
+        fig.update_layout(
+            map=dict(style="carto-darkmatter", center=dict(lat=lat_c, lon=lon_c), zoom=zoom),
+            height=470, margin=dict(l=0, r=0, t=0, b=0),
+        )
+        st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="t1_adv_map")
+    with col_list:
+        rows = []
+        for i, rr in enumerate(top5.itertuples(), start=1):
+            dry = float(peak_cams.loc[int(rr.cam_id), "pred_dry_ci"]) if int(rr.cam_id) in peak_cams.index else None
+            extra = tr(f"dry {dry:.0f}", f"ไม่มีฝน {dry:.0f}") if dry is not None else ""
+            rows.append(
+                f"<div class='bkk-rank'><span class='bkk-rank-n' style='background:{ci_to_traffic_color(rr.score)}'>{i}</span>"
+                f"<div class='bkk-rank-body'><div class='bkk-rank-name'>{html.escape(str(rr.name))}</div>"
+                f"<div class='bkk-rank-sub'>Cam {int(rr.cam_id)} · {html.escape(extra)} · "
+                + html.escape(tr(f"{int(flood_map.get(int(rr.cam_id), 0))} flood reports", f"แจ้งน้ำท่วม {int(flood_map.get(int(rr.cam_id), 0))}"))
+                + "</div></div>"
+                f"<span class='bkk-rank-score' style='color:{ci_to_traffic_color(rr.score)}'>{rr.score:.0f}</span></div>"
+            )
+        st.markdown(
+            "<div class='bkk-ranks'>"
+            f"<div class='bkk-sec'>{html.escape(tr('Top 5 bottlenecks', '5 จุดที่ติดที่สุด'))}<small>· {html.escape(when_lbl)}</small></div>"
+            + "".join(rows) + "</div>",
+            unsafe_allow_html=True,
+        )
 
 
 def _prepare(
