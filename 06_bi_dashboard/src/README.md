@@ -25,7 +25,7 @@ See full technical specification in [`../GOAL.md`](../GOAL.md) and data schemas 
 
 ```text
 06_bi_dashboard/src/
-├── app.py                          # [UI SAFE] Main entrypoint, header, EN/TH switcher, sidebar & 4 tabs
+├── app.py                          # [UI SAFE] Entrypoint: top navigation (9 pages in 4 groups), EN/TH switch
 ├── i18n.py                         # [UI SAFE] Bilingual EN/TH translator (`tr(en, th)`) + labels
 ├── ui_helpers.py                   # [UI SAFE] Cards, telemetry headers, image cropper (`load_display_frame_image`), plots
 ├── tabs/

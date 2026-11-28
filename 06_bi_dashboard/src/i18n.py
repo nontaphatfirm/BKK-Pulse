@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any, Callable, Sequence
+
 import streamlit as st
 
 STATUS_EN_MAP: dict[str, str] = {
@@ -40,3 +42,40 @@ def status_label(status: str) -> str:
     s = str(status)
     mapping = STATUS_TH_MAP if get_lang() == "th" else STATUS_EN_MAP
     return mapping.get(s, s)
+
+
+def _lang_key(key: str) -> str:
+    return f"{key}.{get_lang()}"
+
+
+def pick(widget: Callable[..., Any], label: str, options: Sequence[Any], *, key: str, index: int = 0, **kwargs: Any) -> Any:
+    """Render a single-choice widget (selectbox / radio / segmented control) whose option labels are translated.
+
+    Streamlit stores the *formatted* option label as widget state, so a translated
+    `format_func` breaks the stored value when the language flips. We scope the widget
+    key per language and carry the canonical selection across in session state.
+    """
+    opts = list(options)
+    store: dict[str, Any] = st.session_state.setdefault("_i18n_choice", {})
+    prev = store.get(key)
+    if prev in opts:
+        index = opts.index(prev)
+    if getattr(widget, "__name__", "") in ("segmented_control", "pills"):
+        kwargs.setdefault("required", True)
+        value = widget(label, opts, default=opts[index] if opts else None, key=_lang_key(key), **kwargs)
+    else:
+        value = widget(label, opts, index=index, key=_lang_key(key), **kwargs)
+    store[key] = value
+    return value
+
+
+def pick_many(widget: Callable[..., Any], label: str, options: Sequence[Any], *, key: str, default: Sequence[Any] = (), **kwargs: Any) -> list[Any]:
+    """Multiselect counterpart of `pick`."""
+    opts = list(options)
+    store: dict[str, Any] = st.session_state.setdefault("_i18n_choice", {})
+    prev = store.get(key)
+    if isinstance(prev, list):
+        default = [v for v in prev if v in opts]
+    value = widget(label, opts, default=list(default), key=_lang_key(key), **kwargs)
+    store[key] = list(value)
+    return value

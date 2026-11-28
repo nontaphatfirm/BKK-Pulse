@@ -1,4 +1,4 @@
-"""Tab 1: Observed 7-Day Bangkok CCTV Explorer (+ Side-by-Side AI 30m Check) & Trip Advisor."""
+"""Traffic pages: observed 7-day CCTV explorer (+ held-out 30-min AI check) and trip planner."""
 
 from __future__ import annotations
 
@@ -15,18 +15,20 @@ from data_loader import (
     resolve_frame_image_path,
     resolve_median_bg_path,
 )
-from i18n import get_lang, status_label, tr
+from i18n import get_lang, pick, status_label, tr
 from routing_engine import (
-    ci_to_status_badge,
     ci_to_traffic_color,
     compute_corridor_summary,
     compute_scope_hourly_profile,
     predict_city_future_date,
 )
 from ui_helpers import (
+    ci_badge,
+    ci_legend,
     compute_cam_pcu_p99_scale,
     format_forward_30m_breakdown,
     load_display_frame_image,
+    page_header,
     render_frame_telemetry_header,
 )
 from weather_service import get_day_hourly_weather
@@ -79,8 +81,8 @@ def _build_corridor_keys(meta_df: pd.DataFrame, all_first: bool = True) -> tuple
 
 def _format_corridor_option(cor_key: str, cam_counts: dict[str, int]) -> str:
     if cor_key == "ALL":
-        return tr(f"All Bangkok ({cam_counts.get('ALL', 100)} cams)", f"ทั่ว กทม. ({cam_counts.get('ALL', 100)} กล้อง)")
-    return tr(f"{cor_key} ({cam_counts.get(cor_key, 0)} cams)", f"{cor_key} ({cam_counts.get(cor_key, 0)} กล้อง)")
+        return tr(f"All Bangkok ({cam_counts.get('ALL', 100)})", f"ทั่ว กทม. ({cam_counts.get('ALL', 100)})")
+    return f"{cor_key} ({cam_counts.get(cor_key, 0)})"
 
 
 def _render_model_card(t5: dict[str, Any], fut_schema: dict[str, Any]) -> None:
@@ -97,61 +99,41 @@ def _render_model_card(t5: dict[str, Any], fut_schema: dict[str, Any]) -> None:
     p80_cov = fut_cv.get("p80_empirical_coverage", 0.80)
     peak_cal = fut_cv.get("peak_calibration_wk17", {})
 
-    col_dim = tr("Dimension", "มิติเปรียบเทียบ")
-    col_m1 = tr("Model 1: 30-Min Nowcast", "Model 1: 30-Min Nowcast (ทำนาย 30 นาที)")
-    col_m2 = tr("Model 2: Scenario / Trip Advisor", "Model 2: Scenario / Trip Advisor")
+    col_dim = " "
+    col_m1 = tr("30-min nowcast", "พยากรณ์ 30 นาที")
+    col_m2 = tr("Scenario planner", "จำลองสถานการณ์")
 
     card_df = pd.DataFrame(
         [
             {
-                col_dim: tr("Operational Role", "บทบาทการใช้งาน"),
-                col_m1: tr(
-                    "Uses real-time camera traffic at t0 to predict average congestion over the next 30 min (t+10 to t+30)",
-                    "ใช้ข้อมูลรถจริง ณ t0 ทำนายความติดขัดเฉลี่ย 30 นาทีข้างหน้า (t+10 ถึง t+30)",
-                ),
-                col_m2: tr(
-                    "Simulates full-day 06:00–21:00 profiles by day type and rainfall level",
-                    "จำลองโปรไฟล์ตลอดวันตามรูปแบบวัน + ปริมาณฝน",
-                ),
+                col_dim: tr("Role", "หน้าที่"),
+                col_m1: tr("Live traffic at t0 → mean CI over t+10..t+30", "ข้อมูลรถ ณ t0 → CI เฉลี่ย t+10..t+30"),
+                col_m2: tr("Full-day 06:00–21:00 profile by day type and rain", "โปรไฟล์ 06:00–21:00 ตามประเภทวันและฝน"),
             },
             {
-                col_dim: tr("Data & Features (Option A)", "ข้อมูล & ฟีเจอร์ (Option A)"),
-                col_m1: tr(
-                    f"{n_f1} Real-Time Features (Lags + Spatial Graph + API Rain + Optical)",
-                    f"{n_f1} ฟีเจอร์ Real-Time (Lags + Spatial Graph + API Rain + Optical)",
-                ),
-                col_m2: tr(
-                    f"{n_f2} Exogenous Features (Location + Calendar + Rain + Monotone)",
-                    f"{n_f2} Exogenous Features (ทำเล + วัน/เวลา + ฝน + Monotone)",
-                ),
+                col_dim: tr("Features", "ฟีเจอร์"),
+                col_m1: tr(f"{n_f1} real-time (lags, spatial graph, API rain, optical)", f"{n_f1} real-time (lags, spatial graph, ฝน API, optical)"),
+                col_m2: tr(f"{n_f2} exogenous (location, calendar, rain, monotone)", f"{n_f2} exogenous (ทำเล, วัน/เวลา, ฝน, monotone)"),
             },
             {
-                col_dim: tr("Train / Test Split", "วิธีแบ่ง Train / Test"),
-                col_m1: tr(
-                    "Strict Chronological: Train Aug 25–29 → Test Aug 30–31",
-                    "Strict Chronological: Train 25–29 ส.ค. → Test 30–31 ส.ค.",
-                ),
-                col_m2: tr(
-                    "7-Day Leave-One-Day-Out CV (60,029 rows) + Chronological Holdout",
-                    "7-Day Leave-One-Day-Out CV (60,029 แถว) + Chronological Holdout",
-                ),
+                col_dim: tr("Split", "การแบ่งข้อมูล"),
+                col_m1: tr("Chronological: train Aug 25–29 → test Aug 30–31", "ตามเวลา: train 25–29 ส.ค. → test 30–31 ส.ค."),
+                col_m2: tr("7-day leave-one-day-out CV (60,029 rows) + holdout", "7-day leave-one-day-out CV (60,029 แถว) + holdout"),
             },
             {
-                col_dim: tr("Held-Out Performance", "ผลวัดความแม่นจริง"),
+                col_dim: tr("Performance", "ความแม่นยำ"),
                 col_m1: (
                     f"R² = {ens.get('r2', 0.0):.4f} · MAE = {ens.get('mae', 0.0):.2f} · "
-                    f"ROC-AUC = {roc_auc:.4f} (Cal. F1 = {cal_f1:.3f}, +{ens.get('mae_improvement_vs_naive_pct', 0.0):.1f}% vs Naive)"
+                    f"ROC-AUC = {roc_auc:.4f} · F1 = {cal_f1:.3f} · +{ens.get('mae_improvement_vs_naive_pct', 0.0):.1f}% vs naive"
                 ),
-                col_m2: tr(
-                    f"LODO CV R² = {fut_m.get('r2', 0.0):.4f} · MAE = {fut_m.get('mae', 0.0):.2f} "
-                    f"(beats Baseline R² {fut_base.get('r2', 0.0):.4f}) · P80 = {p80_cov*100:.1f}% · r17 = {peak_cal.get('wk17_cam_mean_corr', 0.98):.2f}",
-                    f"LODO CV R² = {fut_m.get('r2', 0.0):.4f} · MAE = {fut_m.get('mae', 0.0):.2f} "
-                    f"(ชนะ Baseline R² {fut_base.get('r2', 0.0):.4f}) · P80 = {p80_cov*100:.1f}% · r17 = {peak_cal.get('wk17_cam_mean_corr', 0.98):.2f}",
+                col_m2: (
+                    f"LODO R² = {fut_m.get('r2', 0.0):.4f} · MAE = {fut_m.get('mae', 0.0):.2f} · "
+                    f"{tr('baseline', 'baseline')} R² {fut_base.get('r2', 0.0):.4f} · P80 = {p80_cov*100:.1f}% · r17 = {peak_cal.get('wk17_cam_mean_corr', 0.98):.2f}"
                 ),
             },
         ]
     )
-    st.dataframe(card_df, use_container_width=True, hide_index=True)
+    st.dataframe(card_df, width="stretch", hide_index=True)
 
 
 def _render_observed_7day_explorer(
@@ -175,13 +157,12 @@ def _render_observed_7day_explorer(
     with st.container(border=True):
         c_dt, c_tm, c_cor = st.columns([1.05, 1.45, 1.35])
         date_labels = {
-            d: f"{d} {tr('[Held-Out Test]', '[วันทดสอบ Test]')}"
-            if d in test_dates
-            else f"{d} {tr('[Train Set]', '[วันสอนโมเดล Train]')}"
+            d: f"{d} · {tr('test', 'ทดสอบ')}" if d in test_dates else f"{d} · {tr('train', 'เทรน')}"
             for d in avail_dates
         }
-        sel_date = c_dt.selectbox(
-            tr("📅 Observation Date (7 Days: Aug 25–31)", "📅 วันที่เก็บข้อมูล (7 วัน: 25–31 ส.ค.)"),
+        sel_date = pick(
+            c_dt.selectbox,
+            tr("Date", "วันที่"),
             avail_dates,
             index=default_date_idx,
             format_func=lambda d: date_labels.get(d, str(d)),
@@ -193,25 +174,33 @@ def _render_observed_7day_explorer(
         slot_labels = [pd.Timestamp(s).strftime("%H:%M") for s in slots]
         def_slot_idx = slot_labels.index("17:30") if "17:30" in slot_labels else len(slot_labels) // 2
         sel_slot_lbl = c_tm.select_slider(
-            tr("🕒 Time (Observed CCTV Snapshot)", "🕒 เวลา (ข้อมูลจริงจากกล้อง)"),
+            tr("Time", "เวลา"),
             options=slot_labels,
             value=slot_labels[def_slot_idx],
             key="t1_obs_slot",
         )
         sel_slot = pd.Timestamp(slots[slot_labels.index(sel_slot_lbl)])
         cor_opt_labels = {k: _format_corridor_option(k, cor_counts) for k in cor_keys}
-        corridor_key = c_cor.selectbox(
-            tr("🛣️ Corridor / Zone", "🛣️ โซน / ถนน"),
+        corridor_key = pick(
+            c_cor.selectbox,
+            tr("Corridor", "ถนน / โซน"),
             cor_keys,
             index=0,
             format_func=lambda k: cor_opt_labels.get(k, str(k)),
             key="t1_obs_corridor",
         )
 
-        o1, o2, o3 = st.columns([1.15, 1.25, 0.9])
-        show_rain = o1.checkbox(tr("🌧️ Highlight active rain cameras", "🌧️ ไฮไลต์จุดฝนตกบนแผนที่"), value=True, key="t1_obs_show_rain")
-        show_faulty = o2.checkbox(tr("⚠️ Show faulty / offline cameras", "⚠️ แสดงจุดกล้องเสีย/ขาดสัญญาณ"), value=True, key="t1_obs_show_faulty")
-        map_style = o3.selectbox("🗺️ Basemap", ["open-street-map", "carto-darkmatter"], index=0, key="t1_obs_mapstyle", label_visibility="collapsed")
+        with st.popover(tr("Map options", "ตัวเลือกแผนที่"), icon=":material/tune:"):
+            show_rain = st.toggle(tr("Show rain", "แสดงจุดฝนตก"), value=True, key="t1_obs_show_rain")
+            show_faulty = st.toggle(tr("Show faulty cameras", "แสดงกล้องเสีย"), value=True, key="t1_obs_show_faulty")
+            map_style = pick(
+            st.selectbox,
+            tr("Basemap", "แผนที่ฐาน"),
+            ["carto-darkmatter", "open-street-map"],
+            index=0,
+            format_func=lambda m: tr("Light map", "แผนที่สว่าง") if m == "open-street-map" else tr("Dark map", "แผนที่มืด"),
+            key="t1_obs_mapstyle",
+        )
 
     scope_meta = meta_scoped if corridor_key == "ALL" else meta_scoped[meta_scoped["corridor"] == corridor_key]
 
@@ -274,48 +263,53 @@ def _render_observed_7day_explorer(
         mean_ci = round(float(valid_rows["congestion_index"].mean()))
         tot_veh = int(valid_rows["total_vehicle_count"].sum())
         k1.metric(
-            tr("🚗 Observed Traffic Now", "🚗 รถติดจริงตอนนี้ (ข้อมูลกล้อง)"),
+            tr("Traffic now", "รถติดตอนนี้"),
             f"{mean_ci} / 100",
-            tr(f"{tot_veh:,} vehicles across {len(valid_rows)} valid cams", f"นับรถได้ {tot_veh:,} คัน ({len(valid_rows)} กล้องปกติ)"),
+            tr(f"{tot_veh:,} vehicles · {len(valid_rows)} cams", f"{tot_veh:,} คัน · {len(valid_rows)} กล้อง"),
+            delta_color="off",
+            delta_arrow="off", border=True
         )
     else:
         k1.metric(
-            tr("🚗 Observed Traffic Now", "🚗 รถติดจริงตอนนี้ (ข้อมูลกล้อง)"),
-            tr("No Valid Frames", "ไม่มีภาพปกติ"),
-            tr(f"Feed outage / no frames at {sel_slot_lbl}", f"ระบบล่ม / ไม่มีข้อมูลจากกล้องในช่วง {sel_slot_lbl}"),
+            tr("Traffic now", "รถติดตอนนี้"),
+            "—",
+            tr(f"No valid frames at {sel_slot_lbl}", f"ไม่มีภาพใช้งานได้ช่วง {sel_slot_lbl}"),
+            delta_color="off",
+            delta_arrow="off", border=True
         )
 
     k2.metric(
-        tr("🌧️ Active Rain / Wet Road", "🌧️ จุดฝนตก / ถนนเปียก (ตรวจจริง)"),
-        tr(f"{len(rain_rows)} raining cams", f"{len(rain_rows)} กล้องฝนตก"),
-        tr(f"+ {len(wet_only_rows)} wet-road cams", f"และถนนเปียกอีก {len(wet_only_rows)} กล้อง")
+        tr("Raining", "ฝนตก"),
+        tr(f"{len(rain_rows)} cams", f"{len(rain_rows)} กล้อง"),
+        tr(f"+{len(wet_only_rows)} wet road", f"ถนนเปียก +{len(wet_only_rows)}")
         if len(wet_only_rows) > 0
-        else tr("Verified from camera frames", "จากภาพกล้องจริง"),
+        else tr("From camera frames", "จากภาพกล้อง"),
+        delta_color="off",
+        delta_arrow="off", border=True
     )
 
     if len(faulty_rows) > 0:
         top_issues = faulty_rows["issue_label"].value_counts().head(2).to_dict()
         iss_txt = ", ".join(f"{k} {v}" for k, v in top_issues.items())
         k3.metric(
-            tr("⚠️ Faulty Cameras Now", "⚠️ กล้องมีปัญหาเวลานี้"),
+            tr("Faulty cameras", "กล้องเสีย"),
             tr(f"{len(faulty_rows)} cams", f"{len(faulty_rows)} กล้อง"),
             iss_txt,
+            delta_color="off",
+            delta_arrow="off", border=True
         )
     else:
         k3.metric(
-            tr("✅ Network Health Now", "✅ สุขภาพกล้องเวลานี้"),
-            tr(f"All {len(snap_df)} healthy", f"ปกติครบ {len(snap_df)} จุด"),
-            tr("Zero faulty or missing feeds", "ไม่พบภาพเสียหรือขาดสัญญาณ"),
+            tr("Faulty cameras", "กล้องเสีย"),
+            "0",
+            tr(f"All {len(snap_df)} healthy", f"ปกติครบ {len(snap_df)} กล้อง"),
+            delta_color="off",
+            delta_arrow="off", border=True
         )
 
     col_map, col_cam = st.columns([1.45, 1.15])
     with col_map:
-        st.caption(
-            tr(
-                f"🗺️ **Observed Map on {sel_date} at {sel_slot_lbl}** (Pure observed data — zero forecasts mixed)",
-                f"🗺️ **แผนที่ข้อมูลจริง วันที่ {sel_date} เวลา {sel_slot_lbl}** (ไม่ปนค่าพยากรณ์)",
-            )
-        )
+        st.caption(tr(f"Observed only · {sel_date} {sel_slot_lbl}", f"ข้อมูลจริงเท่านั้น · {sel_date} {sel_slot_lbl}"))
         fig_obs = go.Figure()
         if show_rain and not rain_rows.empty:
             fig_obs.add_trace(
@@ -324,7 +318,7 @@ def _render_observed_7day_explorer(
                     lon=rain_rows["lon"],
                     mode="markers",
                     marker=dict(size=24, color="#38bdf8", opacity=0.42),
-                    name=tr(f"🌧️ Raining ({len(rain_rows)})", f"🌧️ กำลังฝนตก ({len(rain_rows)})"),
+                    name=tr(f"Rain ({len(rain_rows)})", f"ฝนตก ({len(rain_rows)})"),
                     hoverinfo="skip",
                 )
             )
@@ -333,17 +327,17 @@ def _render_observed_7day_explorer(
             v_sizes = [_ci_marker_size(float(v)) for v in valid_rows["congestion_index"]]
             v_texts = []
             for r in valid_rows.itertuples():
-                wx_str = tr("🌧️ Rain", "🌧️ ฝนตก") if r.is_rain else (tr("💧 Wet Road", "💧 ถนนเปียก") if r.is_wet_only else tr("☀️ Dry", "☀️ แห้ง"))
+                wx_str = tr("Rain", "ฝนตก") if r.is_rain else (tr("Wet road", "ถนนเปียก") if r.is_wet_only else tr("Dry", "แห้ง"))
                 v_texts.append(
                     f"<b>Cam {int(r.cam_id)}: {r.location_en}</b><br>"
                     + (f"{r.location_th}<br>" if get_lang() == "th" else "")
                     + tr(
-                        f"Observed CI: <b>{round(float(r.congestion_index))} / 100</b> ({ci_to_status_badge(float(r.congestion_index))})<br>"
-                        f"Vehicles: {int(r.total_vehicle_count)} (cars {int(r.car_count)}, moto {int(r.motorcycle_count)})<br>"
-                        f"Frame Weather: {wx_str}",
-                        f"รถติดจริง: <b>{round(float(r.congestion_index))} / 100</b> ({ci_to_status_badge(float(r.congestion_index))})<br>"
-                        f"ตรวจพบรถ: {int(r.total_vehicle_count)} คัน (เก๋ง {int(r.car_count)}, มอไซค์ {int(r.motorcycle_count)})<br>"
-                        f"สภาพอากาศในภาพ: {wx_str}",
+                        f"CI <b>{round(float(r.congestion_index))}</b> · {ci_badge(float(r.congestion_index))}<br>"
+                        f"{int(r.total_vehicle_count)} vehicles (cars {int(r.car_count)}, moto {int(r.motorcycle_count)})<br>"
+                        f"{wx_str}",
+                        f"CI <b>{round(float(r.congestion_index))}</b> · {ci_badge(float(r.congestion_index))}<br>"
+                        f"{int(r.total_vehicle_count)} คัน (เก๋ง {int(r.car_count)}, มอไซค์ {int(r.motorcycle_count)})<br>"
+                        f"{wx_str}",
                     )
                 )
             fig_obs.add_trace(
@@ -354,7 +348,7 @@ def _render_observed_7day_explorer(
                     marker=dict(size=v_sizes, color=v_cols, opacity=0.92),
                     text=v_texts,
                     hoverinfo="text",
-                    name=tr(f"Valid ({len(valid_rows)})", f"กล้องปกติ ({len(valid_rows)})"),
+                    name=tr(f"Cameras ({len(valid_rows)})", f"กล้องปกติ ({len(valid_rows)})"),
                 )
             )
         if show_faulty and not faulty_rows.empty:
@@ -365,12 +359,11 @@ def _render_observed_7day_explorer(
                     mode="markers",
                     marker=dict(size=14, color="#a855f7", opacity=0.92),
                     text=[
-                        f"<b>⚠️ Cam {int(r.cam_id)}: {r.location_en}</b><br>"
-                        + tr(f"Status: <b>{r.issue_label}</b>", f"สถานะกล้อง: <b>{r.issue_label}</b>")
+                        f"<b>Cam {int(r.cam_id)}: {r.location_en}</b><br>{r.issue_label}"
                         for r in faulty_rows.itertuples()
                     ],
                     hoverinfo="text",
-                    name=tr(f"⚠️ Faulty ({len(faulty_rows)})", f"⚠️ กล้องมีปัญหา ({len(faulty_rows)})"),
+                    name=tr(f"Faulty ({len(faulty_rows)})", f"กล้องเสีย ({len(faulty_rows)})"),
                 )
             )
 
@@ -384,27 +377,28 @@ def _render_observed_7day_explorer(
 
         fig_obs.update_layout(
             map=dict(style=map_style, center=dict(lat=c_lat, lon=c_lon), zoom=zoom_lvl),
-            height=520,
-            margin=dict(l=0, r=0, t=6, b=0),
+            height=600,
+            margin=dict(l=0, r=0, t=0, b=0),
             legend=dict(orientation="h", y=0.99, x=0.01, bgcolor="rgba(17,20,24,0.72)", font=dict(color="#ffffff")),
         )
-        st.plotly_chart(fig_obs, use_container_width=True)
+        st.plotly_chart(fig_obs, width="stretch")
 
     with col_cam:
         cam_filter_map = {
             "all": tr("All", "ทั้งหมด"),
-            "heavy": tr("🔴 Heavy (65+)", "🔴 รถติดหนัก (65+)"),
-            "rain": tr("🌧️ Rain", "🌧️ ฝนตก"),
-            "faulty": tr("⚠️ Faulty", "⚠️ มีปัญหา"),
+            "heavy": tr("Heavy 65+", "ติดหนัก 65+"),
+            "rain": tr("Rain", "ฝนตก"),
+            "faulty": tr("Faulty", "กล้องเสีย"),
         }
-        cam_filter = st.radio(
-            tr("Filter cameras", "คัดกรองกล้องมาดู"),
+        cam_filter = pick(
+            st.segmented_control,
+            tr("Filter", "กรอง"),
             ["all", "heavy", "rain", "faulty"],
             index=0,
             format_func=lambda k: cam_filter_map[k],
-            horizontal=True,
             key="t1_cam_filter",
-        )
+            label_visibility="collapsed",
+        ) or "all"
         if cam_filter == "heavy":
             cand_df = valid_rows[valid_rows["congestion_index"] >= 65.0]
         elif cam_filter == "rain":
@@ -417,8 +411,8 @@ def _render_observed_7day_explorer(
         if cand_df.empty:
             st.caption(
                 tr(
-                    f"No cameras match `{cam_filter_map[cam_filter]}` at this slot — showing all.",
-                    f"ไม่มีกล้องตรงเงื่อนไข `{cam_filter_map[cam_filter]}` ในเวลานี้ — แสดงทั้งหมดแทน",
+                    f"No “{cam_filter_map[cam_filter]}” cameras now — showing all.",
+                    f"ไม่มีกล้อง “{cam_filter_map[cam_filter]}” ตอนนี้ — แสดงทั้งหมด",
                 )
             )
             cand_df = snap_df
@@ -434,27 +428,28 @@ def _render_observed_7day_explorer(
             loc = str(r["location_th"] if (cur_lang == "th" and pd.notna(r.get("location_th"))) else r["location_en"])[:26]
             if bool(r["is_valid_obs"]):
                 rain_tag = " 🌧️" if bool(r["is_rain"]) else ""
-                cam_opt_labels[cid] = f"C{cid} ({round(float(r['congestion_index']))} CI{rain_tag}) — {loc}"
+                cam_opt_labels[cid] = f"C{cid} · CI {round(float(r['congestion_index']))}{rain_tag} · {loc}"
             else:
-                cam_opt_labels[cid] = f"C{cid} (⚠️ {r['issue_label']}) — {loc}"
+                cam_opt_labels[cid] = f"C{cid} · ⚠️ {r['issue_label']} · {loc}"
 
         img_mode_labels = {
-            "annotated_best": tr("Boxes", "ตีกรอบรถ"),
+            "annotated_best": tr("Boxes", "กรอบรถ"),
             "raw": tr("Raw", "ภาพดิบ"),
         }
-        c_sel, c_mode = st.columns([2.1, 1.0])
-        sel_cam = c_sel.selectbox(
-            tr("📸 Select Camera", "📸 เลือกกล้อง"),
+        c_sel, c_mode = st.columns([2.1, 1.0], vertical_alignment="bottom")
+        sel_cam = pick(
+            c_sel.selectbox,
+            tr("Camera", "กล้อง"),
             cam_options,
             index=0,
             format_func=lambda cid: cam_opt_labels.get(cid, f"C{cid}"),
             key="t1_obs_cam",
         )
-        img_mode = c_mode.radio(
+        img_mode = pick(
+            c_mode.segmented_control,
             tr("View", "ภาพ"),
             ["annotated_best", "raw"],
             format_func=lambda m: img_mode_labels[m],
-            horizontal=True,
             key="t1_obs_img_mode",
             label_visibility="collapsed",
         )
@@ -463,43 +458,37 @@ def _render_observed_7day_explorer(
 
         # Card 1: Real Observed Frame
         with st.container(border=True):
-            st.markdown(f"**📷 {tr('Observed Camera Feed', 'ข้อมูลจริงจากกล้อง')} Cam {sel_cam}** · `{cam_title_name}`")
             if bool(sel_row["is_valid_obs"]):
-                ts_lbl = str(sel_row.get("timestamp", sel_slot))[:16]
-                render_frame_telemetry_header(
-                    sel_row,
-                    ts_label=ts_lbl,
-                    badge_text=ci_to_status_badge(float(sel_row["congestion_index"])),
-                )
+                ci_now = float(sel_row["congestion_index"])
+                h_l, h_r = st.columns([3, 1], vertical_alignment="center")
+                h_l.markdown(f"#### Cam {sel_cam}\n{cam_title_name}")
+                h_r.metric("CI", f"{ci_now:.0f}", ci_badge(ci_now), delta_color="off", delta_arrow="off")
                 p0, _ = resolve_frame_image_path(sel_cam, sel_row.get("clean_filename"), sel_row.get("clean_rel_path"), mode=img_mode)
                 if p0 is not None:
-                    st.image(load_display_frame_image(p0), use_container_width=True)
-            else:
-                st.warning(
-                    tr(
-                        f"⚠️ **Camera fault at this slot:** {sel_row['issue_label']} (no valid frame)",
-                        f"⚠️ **กล้องนี้มีปัญหาเวลานี้:** {sel_row['issue_label']} (ไม่พบภาพที่ใช้งานได้)",
+                    st.image(load_display_frame_image(p0), width="stretch")
+                with st.expander(tr("Frame details", "รายละเอียดภาพ")):
+                    render_frame_telemetry_header(
+                        sel_row,
+                        ts_label=str(sel_row.get("timestamp", sel_slot))[:16],
+                        badge_text=ci_badge(ci_now),
                     )
-                )
+            else:
+                st.markdown(f"#### Cam {sel_cam}\n{cam_title_name}")
+                st.warning(tr(f"Camera fault: {sel_row['issue_label']}", f"กล้องเสีย: {sel_row['issue_label']}"))
                 bg_p = resolve_median_bg_path(sel_cam, is_night=bool(sel_slot.hour >= 18))
                 if bg_p is not None:
-                    st.image(str(bg_p), caption=tr("Reference empty-road background", "ภาพถนนว่างอ้างอิงของกล้องนี้"), use_container_width=True)
+                    st.image(str(bg_p), caption=tr("Empty-road reference", "ภาพถนนว่างอ้างอิง"), width="stretch")
 
         # Card 2: Strictly Separated AI Next-30m Average Box (Held-Out Test Only)
         with st.container(border=True):
-            st.markdown(
-                tr(
-                    "**🔮 AI Next-30m Average Forecast (`t+10 to t+30` · Held-Out Test Set Only)**",
-                    "**🔮 AI ทำนายค่าเฉลี่ย 30 นาทีข้างหน้า (`t+10 ถึง t+30` · เฉพาะวันทดสอบ Test Set)**",
-                )
-            )
+            st.markdown(tr("#### AI forecast\nMean CI over the next 30 minutes", "#### AI พยากรณ์\nCI เฉลี่ยใน 30 นาทีข้างหน้า"))
             t30_ts = sel_slot + pd.Timedelta(minutes=30)
 
             if sel_date not in test_dates:
-                st.info(
+                st.caption(
                     tr(
-                        "ℹ️ **Aug 25–29** belongs to the **Train Set** — next-30m forecasts are intentionally hidden to prevent **In-Sample Bias / Data Leakage**. Select **Aug 30 or Aug 31 `[Held-Out Test]`** to inspect true out-of-sample predictions.",
-                        "ℹ️ วันที่ `25–29 ส.ค.` เป็นช่วงข้อมูลสอนโมเดล (**Train Set**) — ระบบจึงไม่แสดงผลทำนาย 30 นาทีล่วงหน้าเพื่อป้องกัน **In-Sample Bias / Data Leakage** · กรุณาเลือกวันที่ **`2026-08-30` หรือ `2026-08-31 [วันทดสอบ Test]`** เพื่อเทียบผลทำนายกับเฉลยจริงที่โมเดลไม่เคยเห็น",
+                        "Hidden on training days (Aug 25–29) to avoid leakage. Pick Aug 30 or 31 to compare with actuals.",
+                        "ซ่อนในวันเทรน (25–29 ส.ค.) เพื่อกัน data leakage · เลือก 30 หรือ 31 ส.ค. เพื่อเทียบกับค่าจริง",
                     )
                 )
             else:
@@ -531,28 +520,28 @@ def _render_observed_7day_explorer(
                     now_i = round(now_sm)
                     act_i = round(actual_t30_val)
                     diff_v = ai_i - act_i
-                    eval_tag = tr("Held-Out Test", "วันทดสอบจริง (Held-Out Test)")
-
                     m1, m2, m3 = st.columns(3)
-                    m1.metric(tr("Current (Past-30m Avg)", "ตอนนี้ (เฉลี่ย 30 นาทีล่าสุด)"), f"{now_i} / 100")
+                    m1.metric(tr("Now · past 30 min", "ตอนนี้ · 30 นาทีที่ผ่านมา"), now_i)
                     m2.metric(
-                        tr("AI Forecast (Next-30m Avg)", "AI ทาย (เฉลี่ย 30 นาทีหน้า)"),
-                        f"{ai_i} / 100",
-                        tr(f"{ai_i - now_i:+d} vs t0", f"{ai_i - now_i:+d} จาก t0"),
+                        tr("AI forecast", "AI พยากรณ์"),
+                        ai_i,
+                        tr(f"{ai_i - now_i:+d} vs now", f"{ai_i - now_i:+d} จากตอนนี้"),
                         delta_color="inverse",
                     )
                     m3.metric(
-                        tr("Ground Truth (Next-30m Avg)", "เฉลยจริง (เฉลี่ย 30 นาทีหน้า)"),
-                        f"{act_i} / 100",
-                        tr(f"err {diff_v:+d}", f"ต่าง {diff_v:+d}"),
+                        tr("Actual", "ค่าจริง"),
+                        act_i,
+                        tr(f"error {diff_v:+d}", f"ต่าง {diff_v:+d}"),
+                        delta_color="off",
+                        delta_arrow="off",
                     )
 
                     if abs(diff_v) <= 6:
-                        st.success(tr(f"✅ **Accurate!** AI `{ai_i}` vs True `{act_i}` ({eval_tag})", f"✅ **ทายแม่นตรงจุด!** AI ทาย `{ai_i}` vs จริง `{act_i}` ({eval_tag})"))
+                        st.success(tr(f"Accurate · off by {abs(diff_v)}", f"แม่นยำ · ต่าง {abs(diff_v)}"))
                     elif abs(diff_v) <= 12:
-                        st.info(tr(f"🟡 **Close!** AI `{ai_i}` vs True `{act_i}` ({eval_tag})", f"🟡 **ทายใกล้เคียง** AI ทาย `{ai_i}` vs จริง `{act_i}` ({eval_tag})"))
+                        st.info(tr(f"Close · off by {abs(diff_v)}", f"ใกล้เคียง · ต่าง {abs(diff_v)}"))
                     else:
-                        st.warning(tr(f"🟠 **Error `±{abs(diff_v)}` pts** AI `{ai_i}` vs True `{act_i}` ({eval_tag})", f"🟠 **คลาดเคลื่อน `±{abs(diff_v)}` คะแนน** AI ทาย `{ai_i}` vs จริง `{act_i}` ({eval_tag})"))
+                        st.warning(tr(f"Off by {abs(diff_v)} points", f"คลาดเคลื่อน {abs(diff_v)} คะแนน"))
 
                     bd_txt = format_forward_30m_breakdown(sel_cam, t0_ref, df)
                     if bd_txt:
@@ -570,43 +559,40 @@ def _render_observed_7day_explorer(
                                     if pd.notna(v):
                                         fut_meta[k] = v
                             exp_lbl = tr(
-                                f"👁️ View endpoint frame (+30m · {str(fut_man.iloc[0]['timestamp'])[:16]})",
-                                f"👁️ กดดูภาพเดี่ยวปลายช่วง (+30m · {str(fut_man.iloc[0]['timestamp'])[:16]})",
+                                f"Frame at +30 min · {str(fut_man.iloc[0]['timestamp'])[11:16]}",
+                                f"ภาพที่ +30 นาที · {str(fut_man.iloc[0]['timestamp'])[11:16]}",
                             )
                             with st.expander(exp_lbl):
                                 if "congestion_index" in fut_meta:
                                     render_frame_telemetry_header(
                                         fut_meta,
-                                        ts_label=tr(
-                                            f"Single frame +30m · {str(fut_man.iloc[0]['timestamp'])[:16]}",
-                                            f"ภาพเดี่ยว +30m · {str(fut_man.iloc[0]['timestamp'])[:16]}",
-                                        ),
-                                        badge_text=ci_to_status_badge(float(fut_meta["congestion_index"])),
+                                        ts_label=f"+30m · {str(fut_man.iloc[0]['timestamp'])[:16]}",
+                                        badge_text=ci_badge(float(fut_meta["congestion_index"])),
                                     )
-                                st.image(load_display_frame_image(p30), use_container_width=True)
+                                st.image(load_display_frame_image(p30), width="stretch")
                                 st.caption(
                                     tr(
-                                        "ℹ️ The card above shows the **single frame at +30m**, whereas Ground Truth above averages all 3 future frames (`t+10m, t+20m, t+30m`).",
-                                        "ℹ️ การ์ดเหนือภาพแสดงค่า **ภาพเดี่ยว ณ นาทีปลายช่วง (+30m)** ส่วนค่า \"เฉลยจริง\" ด้านบนเป็นค่าเฉลี่ยของ 3 เฟรมอนาคต (`t+10m, t+20m, t+30m`)",
+                                        "Single frame at +30 min. “Actual” averages t+10, t+20 and t+30.",
+                                        "ภาพเดี่ยวที่ +30 นาที · “ค่าจริง” เฉลี่ยจาก t+10, t+20 และ t+30",
                                     )
                                 )
                 else:
                     st.caption(
                         tr(
-                            "No Held-Out Test forecast at this slot (camera fault at t0/t+30m or end-of-day after 20:30).",
-                            "ไม่มีผลทำนาย Test Set ณ ช่วงเวลานี้ (อาจเป็นกล้องเสียที่ t0/t+30m หรือช่วงท้ายวันหลัง 20:30)",
+                            "No forecast here (camera fault at t0 / +30 min, or after 20:30).",
+                            "ไม่มีผลพยากรณ์ช่วงนี้ (กล้องเสียที่ t0 / +30 นาที หรือหลัง 20:30)",
                         )
                     )
 
     exp_tbl_lbl = tr(
-        f"📋 Inspect Faulty ({len(faulty_rows)}) / Raining ({len(rain_rows)}) / Corridor Summary at {sel_slot_lbl}",
-        f"📋 ดูรายชื่อกล้องที่มีปัญหา ({len(faulty_rows)}) / กล้องฝนตก ({len(rain_rows)}) / สรุปรายถนน ณ เวลา {sel_slot_lbl}",
+        f"Details at {sel_slot_lbl} · {len(faulty_rows)} faulty · {len(rain_rows)} raining · by corridor",
+        f"รายละเอียด {sel_slot_lbl} · เสีย {len(faulty_rows)} · ฝนตก {len(rain_rows)} · รายถนน",
     )
     with st.expander(exp_tbl_lbl):
         loc_col = "location_th" if get_lang() == "th" else "location_en"
         t_left, t_right = st.columns(2)
         with t_left:
-            st.markdown(tr(f"**⚠️ Faulty Cameras Now ({len(faulty_rows)})**", f"**⚠️ กล้องมีปัญหาในเวลานี้ ({len(faulty_rows)} จุด)**"))
+            st.markdown(tr(f"**Faulty** ({len(faulty_rows)})", f"**กล้องเสีย** ({len(faulty_rows)})"))
             if not faulty_rows.empty:
                 st.dataframe(
                     faulty_rows[["cam_id", loc_col, "district", "issue_label"]].rename(
@@ -617,13 +603,13 @@ def _render_observed_7day_explorer(
                             "issue_label": tr("Issue", "อาการ"),
                         }
                     ),
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                 )
             else:
-                st.success(tr("No faulty cameras at this slot.", "ไม่มีกล้องเสียในเวลานี้"))
+                st.caption(tr("None", "ไม่มี"))
         with t_right:
-            st.markdown(tr(f"**🌧️ Raining Cameras Now ({len(rain_rows)})**", f"**🌧️ กล้องที่ฝนตกในเวลานี้ ({len(rain_rows)} จุด)**"))
+            st.markdown(tr(f"**Raining** ({len(rain_rows)})", f"**ฝนตก** ({len(rain_rows)})"))
             if not rain_rows.empty:
                 r_disp = rain_rows[["cam_id", loc_col, "congestion_index", "total_vehicle_count"]].sort_values("congestion_index", ascending=False).copy()
                 r_disp["congestion_index"] = r_disp["congestion_index"].round().astype(int)
@@ -632,24 +618,25 @@ def _render_observed_7day_explorer(
                         columns={
                             "cam_id": tr("Cam", "กล้อง"),
                             loc_col: tr("Intersection", "แยก"),
-                            "congestion_index": tr("Observed CI", "CI จริง"),
+                            "congestion_index": "CI",
                             "total_vehicle_count": tr("Vehicles", "รถ (คัน)"),
                         }
                     ),
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                 )
             else:
-                st.info(tr("No active rain detected at this slot.", "ไม่มีกล้องที่พบฝนตกในเวลานี้"))
+                st.caption(tr("None", "ไม่มี"))
 
         if not valid_rows.empty:
-            st.markdown(tr("**🛣️ Observed Corridor Summary Now**", "**🛣️ สรุปความหนาแน่นจริงรายถนน ณ เวลานี้**"))
+            st.markdown(tr("**By corridor**", "**รายถนน**"))
             obs_ci_map = valid_rows.set_index("cam_id")["congestion_index"].to_dict()
             cor_board = compute_corridor_summary(
                 scope_meta, obs_ci_map, obs_ci_map, flood_map, corridor_order_df=corridor_order_df
             )
             if not cor_board.empty:
                 cor_board["mean_ci_int"] = cor_board["mean_ci"].round().astype(int)
+                cor_board["status"] = cor_board["mean_ci"].map(lambda v: ci_badge(float(v)))
                 st.dataframe(
                     cor_board[["corridor", "status", "mean_ci_int", "top_jam_name", "gridlock_cams"]].rename(
                         columns={
@@ -660,7 +647,7 @@ def _render_observed_7day_explorer(
                             "gridlock_cams": tr("Gridlock (75+)", "วิกฤต (75+)"),
                         }
                     ),
-                    use_container_width=True,
+                    width="stretch",
                     hide_index=True,
                 )
 
@@ -676,49 +663,45 @@ def _render_trip_advisor(
     del corridor_order_df
     fut_booster, fut_p80, fut_schema = future_bundle
     if fut_booster is None or not fut_schema:
-        st.error("Future Planner model (`models/lgbm_future_planner.txt`) not found.")
+        st.error(tr("Planner model not found (`models/lgbm_future_planner.txt`).", "ไม่พบโมเดล (`models/lgbm_future_planner.txt`)"))
         return
-
-    st.caption(
-        tr(
-            "AI Trip Advisor (`Option A`): Compare **06:00–21:00** profiles under **Dry vs Rainy** conditions to choose departure time and spot rain-sensitive bottlenecks.",
-            "วางแผนเดินทางด้วย AI (`Option A`): เปรียบเทียบตลอดทั้งวัน **06:00–21:00** ว่าระหว่าง **วันแดดออก vs ฝนตก** ควรออกกี่โมง เลี่ยงช่วงไหน และแยกไหนบนเส้นทางเสี่ยงติดหนักเมื่อฝนตก",
-        )
-    )
 
     cor_keys, cor_counts = _build_corridor_keys(meta_scoped, all_first=False)
     def_cor_idx = next((i for i, k in enumerate(cor_keys) if "Ratchadaphisek" in k), 0)
 
     day_labels = {
-        "weekday": tr("💼 Weekday (Mon–Fri)", "💼 วันทำงาน (จ.–ศ.)"),
-        "saturday": tr("🛍️ Saturday", "🛍️ วันเสาร์"),
-        "sunday_holiday": tr("🌴 Sunday / Holiday", "🌴 วันอาทิตย์ / วันหยุด"),
+        "weekday": tr("Weekday", "วันทำงาน"),
+        "saturday": tr("Saturday", "วันเสาร์"),
+        "sunday_holiday": tr("Sunday / holiday", "อาทิตย์ / วันหยุด"),
     }
     rain_labels = {
-        "light": tr("🌦️ Light Rain (5 mm/hr)", "🌦️ ฝนปรอย (5 mm/hr)"),
-        "heavy": tr("🌧️ Heavy Rain (15 mm/hr)", "🌧️ ฝนตกหนัก (15 mm/hr)"),
-        "storm": tr("⛈️ Storm / Flood Risk (30 mm/hr)", "⛈️ พายุหนัก / เสี่ยงน้ำขัง (30 mm/hr)"),
+        "light": tr("Light · 5 mm/h", "ปรอย · 5 mm/h"),
+        "heavy": tr("Heavy · 15 mm/h", "หนัก · 15 mm/h"),
+        "storm": tr("Storm · 30 mm/h", "พายุ · 30 mm/h"),
     }
 
     adv_cor_labels = {k: _format_corridor_option(k, cor_counts) for k in cor_keys}
     with st.container(border=True):
         c1, c2, c3 = st.columns([1.4, 1.15, 1.15])
-        corridor_key = c1.selectbox(
-            tr("🛣️ Target Corridor", "🛣️ เส้นทางที่จะเดินทาง"),
+        corridor_key = pick(
+            c1.selectbox,
+            tr("Corridor", "เส้นทาง"),
             cor_keys,
             index=def_cor_idx,
             format_func=lambda k: adv_cor_labels.get(k, str(k)),
             key="t1_adv_corridor",
         )
-        sel_day_key = c2.selectbox(
-            tr("📅 Day Regime", "📅 รูปแบบวัน"),
+        sel_day_key = pick(
+            c2.selectbox,
+            tr("Day", "วัน"),
             list(ADVISOR_DAY_PRESETS.keys()),
             index=0,
             format_func=lambda k: day_labels[k],
             key="t1_adv_day",
         )
-        sel_rain_key = c3.selectbox(
-            tr("🌧️ Rain Intensity", "🌧️ ความแรงฝนที่อยากเทียบ"),
+        sel_rain_key = pick(
+            c3.selectbox,
+            tr("Rain", "ฝน"),
             list(ADVISOR_RAIN_LEVELS.keys()),
             index=1,
             format_func=lambda k: rain_labels[k],
@@ -740,7 +723,7 @@ def _render_trip_advisor(
     )
 
     if prof_dry.empty or prof_rain.empty:
-        st.info(tr("Unable to compute hourly profile for this corridor.", "ไม่สามารถคำนวณโปรไฟล์เส้นทางนี้ได้"))
+        st.info(tr("No profile for this corridor.", "ไม่มีข้อมูลเส้นทางนี้"))
         return
 
     best_row = prof_dry.loc[prof_dry["mean_ci"].idxmin()]
@@ -761,98 +744,96 @@ def _render_trip_advisor(
     pct_better = (1.0 - float(best_row["mean_ci"]) / max(float(worst_dry_row["mean_ci"]), 1.0)) * 100.0
     d1, d2, d3 = st.columns(3)
     d1.metric(
-        tr("✅ Best Departure Time", "✅ เวลาออกเดินทางที่โล่งที่สุด"),
+        tr("Best time to leave", "เวลาออกที่ดีที่สุด"),
         tr(f"{best_row['time_label']}", f"{best_row['time_label']} น."),
-        tr(f"{round(float(best_row['mean_ci']))}/100 (-{pct_better:.0f}% vs peak)", f"{round(float(best_row['mean_ci']))}/100 (โล่งกว่าช่วงพีค -{pct_better:.0f}%)"),
+        tr(f"CI {round(float(best_row['mean_ci']))} · {pct_better:.0f}% below peak", f"CI {round(float(best_row['mean_ci']))} · ต่ำกว่าพีค {pct_better:.0f}%"),
+        delta_color="off",
+        delta_arrow="off", border=True
     )
     d2.metric(
-        tr("🚫 Worst Window to Avoid", "🚫 ช่วงเวลาที่ควรเลี่ยงที่สุด"),
+        tr("Avoid (in rain)", "ควรเลี่ยง (ฝนตก)"),
         tr(f"{worst_row['time_label']}", f"{worst_row['time_label']} น."),
-        tr(f"Up to {round(float(worst_row['mean_ci']))}/100 (Peak P80: {round(float(worst_row['mean_p80']))})", f"พุ่งถึง {round(float(worst_row['mean_ci']))}/100 (พีค P80: {round(float(worst_row['mean_p80']))})"),
+        f"CI {round(float(worst_row['mean_ci']))} · P80 {round(float(worst_row['mean_p80']))}",
+        delta_color="off",
+        delta_arrow="off", border=True
     )
     d3.metric(
-        tr("🌧️ #1 Rain-Risk Junction", "🌧️ แยกเสี่ยงสุดบนสายนี้ถ้าฝนตก"),
+        tr("Top rain-risk junction", "แยกเสี่ยงสุดเมื่อฝนตก"),
         f"Cam {top_rain_cam}",
-        tr(f"{cam_name_en.get(top_rain_cam, '')[:22]} ({top_rain_delta:+.0f} CI · floods {int(flood_map.get(top_rain_cam,0))})", f"{cam_name_en.get(top_rain_cam, '')[:22]} ({top_rain_delta:+.0f} CI · น้ำท่วม {int(flood_map.get(top_rain_cam,0))})"),
+        tr(f"{cam_name_en.get(top_rain_cam, '')[:22]} · {top_rain_delta:+.0f} CI · {int(flood_map.get(top_rain_cam,0))} floods", f"{cam_name_en.get(top_rain_cam, '')[:22]} · {top_rain_delta:+.0f} CI · น้ำท่วม {int(flood_map.get(top_rain_cam,0))}"),
+        delta_color="off",
+        delta_arrow="off", border=True
     )
 
     fig_adv = go.Figure()
     fig_adv.add_trace(
         go.Scatter(
             x=prof_dry["time_label"], y=prof_dry["mean_ci"], mode="lines",
-            name=tr("☀️ Dry Road (0 mm)", "☀️ วันถนนแห้ง (0 mm)"), line=dict(color="#38bdf8", width=3),
+            name=tr("Dry", "ไม่มีฝน"), line=dict(color="#38bdf8", width=3),
             hovertemplate=tr("Time %{x}<br>Dry: %{y:.0f}/100<extra></extra>", "เวลา %{x}<br>ถนนแห้ง: %{y:.0f}/100<extra></extra>"),
         )
     )
     fig_adv.add_trace(
         go.Scatter(
             x=prof_rain["time_label"], y=prof_rain["mean_ci"], mode="lines",
-            name=tr(f"🌧️ Rain ({sim_rain:.0f} mm/hr)", f"🌧️ วันฝนตก ({sim_rain:.0f} mm/hr)"), line=dict(color="#f97316", width=3),
+            name=tr(f"Rain {sim_rain:.0f} mm/h", f"ฝน {sim_rain:.0f} mm/h"), line=dict(color="#f97316", width=3),
             hovertemplate=tr("Time %{x}<br>Rain: %{y:.0f}/100<extra></extra>", "เวลา %{x}<br>ฝนตก: %{y:.0f}/100<extra></extra>"),
         )
     )
     fig_adv.add_trace(
         go.Scatter(
             x=prof_rain["time_label"], y=prof_rain["mean_p80"], mode="lines",
-            name=tr("⚠️ Peak Risk (P80)", "⚠️ ความเสี่ยงช่วงพีค (P80)"), line=dict(color="#ef4444", width=1.8, dash="dash"),
+            name=tr("Peak risk (P80)", "ความเสี่ยงพีค (P80)"), line=dict(color="#ef4444", width=1.8, dash="dash"),
             hovertemplate=tr("Time %{x}<br>Peak P80: %{y:.0f}/100<extra></extra>", "เวลา %{x}<br>Peak P80: %{y:.0f}/100<extra></extra>"),
         )
     )
     fig_adv.add_trace(
         go.Scatter(
             x=[best_row["time_label"]], y=[best_row["mean_ci"]],
-            mode="markers+text", text=[tr("✅ Best", "✅ โล่งสุด")], textposition="bottom center",
+            mode="markers+text", text=[tr("Best", "ดีสุด")], textposition="bottom center",
             marker=dict(size=12, color="#10b981"), showlegend=False,
         )
     )
     fig_adv.add_trace(
         go.Scatter(
             x=[worst_row["time_label"]], y=[worst_row["mean_ci"]],
-            mode="markers+text", text=[tr("🚫 Avoid", "🚫 ควรเลี่ยง")], textposition="top center",
+            mode="markers+text", text=[tr("Avoid", "เลี่ยง")], textposition="top center",
             marker=dict(size=12, color="#ef4444"), showlegend=False,
         )
     )
-    fig_adv.add_hline(y=75, line_dash="dot", line_color="#ef4444", annotation_text=tr("Gridlock 75+", "ติดวิกฤต 75+"))
+    fig_adv.add_hline(y=75, line_dash="dot", line_color="#ef4444", annotation_text=tr("Gridlock 75", "ติดหนัก 75"))
     fig_adv.update_layout(
         height=340, margin=dict(l=10, r=10, t=20, b=10),
-        yaxis_range=[0, 102], yaxis_title=tr("Predicted Congestion (0–100)", "คะแนนรถติดคาดการณ์ (0–100)"), xaxis_tickangle=-45,
+        yaxis_range=[0, 102], yaxis_title=tr("Predicted CI", "CI คาดการณ์"), xaxis=dict(tickangle=0, nticks=16),
         legend=dict(orientation="h", y=1.14),
     )
-    st.plotly_chart(fig_adv, use_container_width=True)
+    st.plotly_chart(fig_adv, width="stretch")
 
-    st.markdown(tr(f"**🚨 Top 5 Bottlenecks Along Route at Peak (`{peak_hr_str}`)**", f"**🚨 Top 5 แยกที่ต้องระวังบนเส้นทางช่วงพีค (`{peak_hr_str} น.`)**"))
     top5_p = peak_cams.sort_values("pred_ci", ascending=False).head(5)
     t5_rows = [
         {
-            tr("Watchlist Junction", "แยกที่ต้องระวัง"): f"C{int(cid)} · {cam_name_en.get(int(cid), '')[:26]}",
-            tr("Dry CI", "ตอนถนนแห้ง"): round(float(r.pred_dry_ci)),
-            tr("Rain CI", "ตอนฝนตก"): round(float(r.pred_ci)),
-            tr("Flood Reports (6m)", "แจ้งน้ำท่วม 6 ด."): int(r.flood_6m),
+            tr("Junction", "แยก"): f"C{int(cid)} · {cam_name_en.get(int(cid), '')[:26]}",
+            tr("Dry CI", "CI ไม่มีฝน"): round(float(r.pred_dry_ci)),
+            tr("Rain CI", "CI ฝนตก"): round(float(r.pred_ci)),
+            tr("Floods (6 mo)", "น้ำท่วม (6 ด.)"): int(r.flood_6m),
         }
         for cid, r in top5_p.iterrows()
     ]
-    st.dataframe(pd.DataFrame(t5_rows), use_container_width=True, hide_index=True)
+    with st.expander(tr(f"Top 5 bottlenecks at {peak_hr_str}", f"5 แยกที่ติดสุดช่วง {peak_hr_str} น.")):
+        st.dataframe(pd.DataFrame(t5_rows), width="stretch", hide_index=True)
 
-    with st.expander(tr("📋 AI Model Card (For Presentation)", "📋 ข้อมูลโมเดล AI ทั้ง 2 ตัว (Model Card สำหรับพรีเซนต์)")):
+    with st.expander(tr("Model card", "ข้อมูลโมเดล")):
         _render_model_card(t5, fut_schema)
 
 
-def render_tab1(
+def _prepare(
     meta_df: pd.DataFrame,
     manifest_df: pd.DataFrame,
     vc_df: pd.DataFrame,
     analytics_df: pd.DataFrame,
     ext_df: pd.DataFrame,
     t4: dict[str, pd.DataFrame],
-    t5: dict[str, Any],
-    booster_bundle: tuple[Any, dict[str, Any]],
-    future_bundle: tuple[Any, Any, dict[str, Any]] | None = None,
-    future_oof_df: pd.DataFrame | None = None,
-) -> None:
-    del booster_bundle, future_oof_df
-    if vc_df.empty or analytics_df.empty:
-        st.warning("Vehicle counts or analytics metrics are missing. Run Stages 03 & 04 first.")
-        return
+) -> dict[str, Any]:
 
     corridor_order_df = t4.get("corridor_camera_order", pd.DataFrame())
     rain_rank_df = t4.get("rain_resilience_ranking", pd.DataFrame())
@@ -917,31 +898,80 @@ def render_tab1(
         elif not ext_df.empty and "traffy_flood_count" in ext_df.columns:
             flood_map = ext_df.groupby("cam_id")["traffy_flood_count"].max().astype(float).to_dict()
 
-    fut_bundle = future_bundle or (None, None, {})
+    return {
+        "meta_scoped": meta_scoped,
+        "corridor_order_df": corridor_order_df,
+        "df": df,
+        "cam_name_en": cam_name_en,
+        "cam_name_th": cam_name_th,
+        "flood_map": flood_map,
+    }
 
-    sub_obs, sub_adv = st.tabs(
-        [
-            tr("🗺️ 7-Day Observed + 30m AI Check", "🗺️ ข้อมูลจริง 7 วัน + เทียบผล AI 30 นาที"),
-            tr("🧭 Trip & Rain Advisor", "🧭 แนะนำเวลาเดินทาง & หลบฝน (Trip Advisor)"),
-        ]
+
+def _missing_inputs(vc_df: pd.DataFrame, analytics_df: pd.DataFrame) -> bool:
+    if vc_df.empty or analytics_df.empty:
+        st.warning(tr("Vehicle counts or analytics are missing. Run stages 03–04 first.", "ไม่พบข้อมูลนับรถหรือ analytics · รัน stage 03–04 ก่อน"))
+        return True
+    return False
+
+
+def render_live_map(
+    meta_df: pd.DataFrame,
+    manifest_df: pd.DataFrame,
+    vc_df: pd.DataFrame,
+    analytics_df: pd.DataFrame,
+    ext_df: pd.DataFrame,
+    t4: dict[str, pd.DataFrame],
+    t5: dict[str, Any],
+) -> None:
+    page_header(
+        tr("Live map", "แผนที่สด"),
+        tr(
+            "Observed traffic, rain and camera faults across 7 days, with the AI's 30-minute forecast on test days.",
+            "รถติด ฝน และกล้องเสียจากข้อมูลจริง 7 วัน พร้อมผลพยากรณ์ AI 30 นาทีในวันทดสอบ",
+        ),
     )
-    with sub_obs:
-        _render_observed_7day_explorer(
-            meta_scoped=meta_scoped,
-            manifest_df=manifest_df,
-            df=df,
-            t4=t4,
-            t5=t5,
-            cam_name_en=cam_name_en,
-            cam_name_th=cam_name_th,
-            flood_map=flood_map,
-        )
-    with sub_adv:
-        _render_trip_advisor(
-            meta_scoped=meta_scoped,
-            corridor_order_df=corridor_order_df,
-            cam_name_en=cam_name_en,
-            flood_map=flood_map,
-            future_bundle=fut_bundle,
-            t5=t5,
-        )
+    ci_legend()
+    if _missing_inputs(vc_df, analytics_df):
+        return
+    ctx = _prepare(meta_df, manifest_df, vc_df, analytics_df, ext_df, t4)
+    _render_observed_7day_explorer(
+        meta_scoped=ctx["meta_scoped"],
+        manifest_df=manifest_df,
+        df=ctx["df"],
+        t4=t4,
+        t5=t5,
+        cam_name_en=ctx["cam_name_en"],
+        cam_name_th=ctx["cam_name_th"],
+        flood_map=ctx["flood_map"],
+    )
+
+
+def render_trip_planner(
+    meta_df: pd.DataFrame,
+    manifest_df: pd.DataFrame,
+    vc_df: pd.DataFrame,
+    analytics_df: pd.DataFrame,
+    ext_df: pd.DataFrame,
+    t4: dict[str, pd.DataFrame],
+    t5: dict[str, Any],
+    future_bundle: tuple[Any, Any, dict[str, Any]] | None = None,
+) -> None:
+    page_header(
+        tr("Trip planner", "วางแผนเดินทาง"),
+        tr(
+            "Compare a full day (06:00–21:00) dry vs rainy to choose when to leave and which junctions to watch.",
+            "เทียบทั้งวัน (06:00–21:00) ระหว่างฝนไม่ตกกับฝนตก เพื่อเลือกเวลาออกเดินทางและแยกที่ต้องระวัง",
+        ),
+    )
+    if _missing_inputs(vc_df, analytics_df):
+        return
+    ctx = _prepare(meta_df, manifest_df, vc_df, analytics_df, ext_df, t4)
+    _render_trip_advisor(
+        meta_scoped=ctx["meta_scoped"],
+        corridor_order_df=ctx["corridor_order_df"],
+        cam_name_en=ctx["cam_name_en"],
+        flood_map=ctx["flood_map"],
+        future_bundle=future_bundle or (None, None, {}),
+        t5=t5,
+    )

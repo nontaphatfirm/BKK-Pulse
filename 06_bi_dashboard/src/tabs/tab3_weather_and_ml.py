@@ -1,4 +1,4 @@
-"""Tab 3: Interactive What-If Simulator, Rain/Air Risk & AI Backtest."""
+"""Rain & AI pages: what-if simulator, rain / air-quality risk, and model accuracy."""
 
 from __future__ import annotations
 
@@ -12,15 +12,16 @@ from sklearn.metrics import mean_absolute_error, r2_score
 import streamlit as st
 
 from data_loader import (
-    classify_ci_tier,
     resolve_frame_image_path,
     run_what_if_forecast,
 )
-from i18n import get_lang, tr
+from i18n import get_lang, pick, pick_many, tr
 from ui_helpers import (
+    ci_badge,
     format_forward_30m_breakdown,
     load_display_frame_image,
     lookup_frame_metrics,
+    page_header,
     render_frame_telemetry_header,
 )
 
@@ -104,7 +105,7 @@ RAIN_PRESET_VALUES: dict[str, tuple[float, float]] = {
 }
 
 
-def render_tab3(
+def _render(
     meta_df: pd.DataFrame,
     manifest_df: pd.DataFrame,
     vc_df: pd.DataFrame,
@@ -113,6 +114,7 @@ def render_tab3(
     t4: dict[str, pd.DataFrame],
     t5: dict[str, Any],
     booster_bundle: tuple[Any, dict[str, Any]],
+    view: str,
 ) -> None:
     preds_df: pd.DataFrame = t5.get("predictions", pd.DataFrame())
     metrics: dict[str, Any] = t5.get("metrics", {})
@@ -121,71 +123,58 @@ def render_tab3(
     rain_rank_df: pd.DataFrame = t4.get("rain_resilience_ranking", pd.DataFrame())
     booster, schema = booster_bundle
 
-    sub_sim, sub_rain, sub_ai = st.tabs(
-        [
-            tr("🎛️ Rain What-If Simulator", "🎛️ จำลองฝนเอง (What-If)"),
-            tr("🌧️ Rain & PM2.5 Risk", "🌧️ แยกเสี่ยงฝน & ฝุ่น PM2.5"),
-            tr("📈 AI Backtest & SHAP", "📈 พิสูจน์ความแม่น AI & SHAP"),
-        ]
-    )
-
     # =========================================================================
     # SUB-TAB 1: Simple What-If Simulator
     # =========================================================================
-    with sub_sim:
-        st.caption(
-            tr(
-                "Adjust intersection, hour, and rainfall to simulate how **average congestion over the next 30 minutes (`t+10 to t+30`)** changes.",
-                "ลองปรับแยก เวลา และสภาพฝน เพื่อดูว่า **ค่าเฉลี่ยรถติดตลอด 30 นาทีข้างหน้า (`t+10` ถึง `t+30`)** จะเพิ่มขึ้นเท่าไร",
-            )
-        )
+    if view == "sim":
         if booster is not None and schema:
             sim_cams = sorted([int(c) for c in meta_df["cam_id"].tolist()])
             sim_lbls = {int(r.cam_id): f"Cam {int(r.cam_id)} — {r.location_en} ({r.district})" for r in meta_df.itertuples()}
             sim_def_idx = sim_cams.index(913) if 913 in sim_cams else 0
             rain_preset_labels = {
-                "dry": tr("☀️ Dry (0 mm)", "☀️ ไม่ตก (0 mm)"),
-                "light": tr("🌦️ Light (5 mm)", "🌦️ ฝนปรอย (5 mm)"),
-                "heavy": tr("🌧️ Heavy (15 mm)", "🌧️ ฝนหนัก (15 mm)"),
-                "storm": tr("⛈️ Storm (30 mm)", "⛈️ พายุหนัก (30 mm)"),
+                "dry": tr("Dry · 0", "ไม่ตก · 0"),
+                "light": tr("Light · 5", "ปรอย · 5"),
+                "heavy": tr("Heavy · 15", "หนัก · 15"),
+                "storm": tr("Storm · 30", "พายุ · 30"),
             }
 
             with st.container(border=True):
                 sc1, sc2, sc3 = st.columns([2.0, 1.0, 1.0])
-                sim_cam = sc1.selectbox(tr("Select Intersection", "เลือกแยก"), sim_cams, index=sim_def_idx, format_func=lambda c: sim_lbls.get(c, str(c)), key="t3_sim_cam")
+                sim_cam = sc1.selectbox(tr("Intersection", "แยก"), sim_cams, index=sim_def_idx, format_func=lambda c: sim_lbls.get(c, str(c)), key="t3_sim_cam")
                 sim_hour = sc2.slider(tr("Hour", "ชั่วโมง"), 6, 21, 17, key="t3_sim_hr")
-                sim_ci = sc3.slider(tr("Current Congestion (0–100)", "รถติดตอนนี้ (0–100)"), 0, 100, 48, 2, key="t3_sim_ci")
+                sim_ci = sc3.slider(tr("Current CI", "CI ตอนนี้"), 0, 100, 48, 2, key="t3_sim_ci")
 
-                rain_preset = st.radio(
-                    tr("Simulated Rainfall", "สภาพฝนที่อยากจำลอง"),
+                rain_preset = pick(
+                    st.segmented_control,
+                    tr("Rain (mm/h)", "ฝน (mm/h)"),
                     list(RAIN_PRESET_VALUES.keys()),
                     index=2,
                     format_func=lambda k: rain_preset_labels[k],
-                    horizontal=True,
                     key="t3_rain_preset",
                 )
                 def_rain, def_con = RAIN_PRESET_VALUES[rain_preset]
 
-                with st.expander(tr("⚙️ Advanced Overrides (Day Type / Exact Rain / Camera Contrast)", "⚙️ ปรับละเอียดเพิ่มเติม (วันหยุด / ปริมาณฝนเป๊ะๆ / ความชัดภาพกล้อง)")):
+                with st.expander(tr("Advanced · day type, exact rain, contrast", "ขั้นสูง · ประเภทวัน, ปริมาณฝน, ความคมชัด")):
                     a1, a2, a3 = st.columns(3)
                     sim_day_labels = {"Weekday": tr("Weekday", "วันทำงาน"), "Weekend": tr("Weekend", "วันหยุด")}
-                    sim_daytype = a1.radio(
-                        tr("Day Type", "ประเภทวัน"),
+                    sim_daytype = pick(
+                        a1.radio,
+                        tr("Day", "วัน"),
                         ["Weekday", "Weekend"],
                         format_func=lambda d: sim_day_labels[d],
                         horizontal=True,
                         key="t3_sim_daytype",
                     )
-                    use_custom = a2.checkbox(tr("Override rain & contrast", "กำหนดค่าฝน & ความคมชัดเอง"), value=False, key="t3_use_custom")
+                    use_custom = a2.toggle(tr("Use custom values", "กำหนดค่าเอง"), value=False, key="t3_use_custom")
                     sim_rain_c = a2.slider(tr("Rainfall (mm/hr)", "ปริมาณฝน (mm/hr)"), 0.0, 35.0, def_rain, 0.5, key="t3_sim_rain")
                     sim_con_c = a3.slider(
-                        tr("Image Contrast", "ความคมชัดภาพกล้อง (Contrast)"),
+                        tr("Contrast", "ความคมชัด"),
                         15.0,
                         75.0,
                         def_con,
                         1.0,
                         key="t3_sim_con",
-                        help=tr("Lower contrast = darker / rain-obscured image.", "ค่าน้อย = ภาพมัว/ฝนตกหนัก"),
+                        help=tr("Lower = darker / rain-obscured image.", "ค่าน้อย = ภาพมืด/มัวจากฝน"),
                     )
 
             eff_rain = sim_rain_c if use_custom else def_rain
@@ -207,43 +196,18 @@ def render_tab3(
             pred_dry = int(round(res["pred_dry_at_ci"]))
             pred_sim = int(round(res["pred_simulated"]))
             rain_diff = pred_sim - pred_dry
-            tier_lbl, _ = classify_ci_tier(float(pred_sim))
 
-            if pred_sim >= 75:
-                st.error(
-                    tr(
-                        f"🔴 **Next-30m average forecast: Gridlock ({pred_sim} / 100)** — {tier_lbl} (rain impact `{rain_diff:+d}` pts)",
-                        f"🔴 **ค่าเฉลี่ย 30 นาทีข้างหน้าคาดว่าติดวิกฤต ({pred_sim} / 100)** — {tier_lbl} (ฝนทำให้เพิ่มขึ้น `{rain_diff:+d}` คะแนน)",
-                    )
-                )
-            elif pred_sim >= 65:
-                st.warning(
-                    tr(
-                        f"🟠 **Next-30m average forecast: Heavy ({pred_sim} / 100)** — {tier_lbl} (rain impact `{rain_diff:+d}` pts)",
-                        f"🟠 **ค่าเฉลี่ย 30 นาทีข้างหน้าคาดว่ารถติดหนัก ({pred_sim} / 100)** — {tier_lbl} (ฝนทำให้เพิ่มขึ้น `{rain_diff:+d}` คะแนน)",
-                    )
-                )
-            elif pred_sim >= 40:
-                st.info(
-                    tr(
-                        f"🟡 **Next-30m average forecast: Moderate ({pred_sim} / 100)** — {tier_lbl} (rain impact `{rain_diff:+d}` pts)",
-                        f"🟡 **ค่าเฉลี่ย 30 นาทีข้างหน้าจราจรปานกลาง ({pred_sim} / 100)** — {tier_lbl} (ฝนทำให้เพิ่มขึ้น `{rain_diff:+d}` คะแนน)",
-                    )
-                )
-            else:
-                st.success(
-                    tr(
-                        f"🟢 **Next-30m average forecast: Free Flow ({pred_sim} / 100)** — {tier_lbl} (rain impact `{rain_diff:+d}` pts)",
-                        f"🟢 **ค่าเฉลี่ย 30 นาทีข้างหน้าคล่องตัว ({pred_sim} / 100)** — {tier_lbl} (ฝนทำให้เพิ่มขึ้น `{rain_diff:+d}` คะแนน)",
-                    )
-                )
+            m1, m2, m3 = st.columns(3)
+            m1.metric(tr("Forecast · next 30 min", "พยากรณ์ · 30 นาทีหน้า"), pred_sim, ci_badge(float(pred_sim)), delta_color="off", delta_arrow="off", border=True)
+            m2.metric(tr("Without rain", "ถ้าไม่มีฝน"), pred_dry, border=True)
+            m3.metric(tr("Rain impact", "ผลจากฝน"), f"{rain_diff:+d}", border=True)
 
             fig_bar = go.Figure(
                 data=[
                     go.Bar(
                         x=[
-                            tr("Dry Baseline (0 mm)", "ถ้าฝนไม่ตก (0 mm)"),
-                            tr(f"With Rain ({eff_rain:.0f} mm/hr)", f"เมื่อฝนตก ({eff_rain:.0f} mm/hr)"),
+                            tr("Dry · 0 mm", "ไม่มีฝน · 0 mm"),
+                            tr(f"Rain · {eff_rain:.0f} mm/h", f"ฝน · {eff_rain:.0f} mm/h"),
                         ],
                         y=[pred_dry, pred_sim],
                         marker_color=["#38bdf8", "#f97316"],
@@ -253,34 +217,34 @@ def render_tab3(
                     )
                 ]
             )
-            fig_bar.add_hline(y=75, line_dash="dot", line_color="#ef4444", annotation_text=tr("Gridlock >= 75", "เกณฑ์ติดหนัก >= 75"))
+            fig_bar.add_hline(y=75, line_dash="dot", line_color="#ef4444", annotation_text=tr("Gridlock 75", "ติดหนัก 75"))
             fig_bar.update_layout(
                 height=280,
                 margin=dict(l=10, r=10, t=25, b=10),
                 yaxis_range=[0, 110],
-                yaxis_title=tr("Predicted CI (Next-30m Avg)", "คะแนนรถติดคาดการณ์ (เฉลี่ย 30 นาทีหน้า)"),
+                yaxis_title=tr("Predicted CI", "CI คาดการณ์"),
             )
-            st.plotly_chart(fig_bar, use_container_width=True)
+            st.plotly_chart(fig_bar, width="stretch")
             st.caption(
                 tr(
-                    f"ℹ️ This forecast estimates the **average congestion over the next 30 minutes (`t+10m, t+20m, t+30m`)**, comparing Dry (`0 mm`) vs Rain (`{eff_rain:.1f} mm/hr`) from the same starting traffic state.",
-                    f"ℹ️ ผลทำนายนี้คือ **ค่าเฉลี่ยรถติดตลอดช่วง 30 นาทีข้างหน้า (`t+10m, t+20m, t+30m`)** เทียบระหว่างกรณีฝนไม่ตก (`0 mm`) กับเมื่อฝนตก (`{eff_rain:.1f} mm/hr`) ที่สภาพกล้องเริ่มต้นเดียวกัน",
+                    f"Mean of t+10, t+20, t+30 min · same starting state, dry vs {eff_rain:.1f} mm/h",
+                    f"เฉลี่ย t+10, t+20, t+30 นาที · สภาพเริ่มต้นเดียวกัน ไม่มีฝน vs {eff_rain:.1f} mm/h",
                 )
             )
         else:
-            st.warning(tr("LightGBM model (`models/lgbm_congestion_forecaster.txt`) not found.", "ไม่พบไฟล์โมเดล LightGBM (`models/lgbm_congestion_forecaster.txt`)"))
+            st.warning(tr("Model not found (`models/lgbm_congestion_forecaster.txt`).", "ไม่พบโมเดล (`models/lgbm_congestion_forecaster.txt`)"))
 
     # =========================================================================
     # SUB-TAB 2: Top 10 Rain-Vulnerable Intersections & Air Quality
     # =========================================================================
-    with sub_rain:
+    if view == "risk":
         c_rn, c_aq = st.columns([1.05, 1.0])
         with c_rn:
-            st.markdown(tr("**🌧️ Top 10 Rain-Vulnerable Intersections (Verified Rain Ground Truth)**", "**🌧️ 10 แยกที่แพ้ฝนมากที่สุด (อ้างอิงป้ายกำกับฝนจริง)**"))
+            st.subheader(tr("Top 10 rain-vulnerable junctions", "10 แยกที่แพ้ฝนที่สุด"), anchor=False)
             st.caption(
                 tr(
-                    "Composite vulnerability combining rain CI surge, recovery lag time, and 6-month flood complaints.",
-                    "วัดจากคะแนนความเสี่ยงรวม (รถติดเพิ่มตอนฝน + เวลาฟื้นตัว + สถิติน้ำท่วม 6 เดือน)",
+                    "Score = rain CI surge + recovery time + 6-month flood reports",
+                    "คะแนน = CI ที่เพิ่มตอนฝน + เวลาฟื้นตัว + แจ้งน้ำท่วม 6 เดือน",
                 )
             )
             if not rain_rank_df.empty:
@@ -294,13 +258,13 @@ def render_tab3(
                     color_continuous_scale="OrRd",
                     orientation="h",
                     hover_data=["district", "delta_congestion_rain", "tau_recovery_min", "traffy_flood_count"],
-                    labels={"vulnerability_score": tr("Vulnerability Score (0–100)", "คะแนนเสี่ยง (0–100)"), "label": ""},
-                    height=370,
+                    labels={"vulnerability_score": tr("Risk score", "คะแนนเสี่ยง"), "label": ""},
+                    height=440,
                 )
                 fig_rn.update_layout(margin=dict(l=10, r=10, t=10, b=10), coloraxis_showscale=False)
-                st.plotly_chart(fig_rn, use_container_width=True)
+                st.plotly_chart(fig_rn, width="stretch")
 
-                with st.expander(tr("📋 View Top 10 Rain-Vulnerability Metrics", "📋 ดูตารางตัวเลข Top 10 แยกแพ้ฝน")):
+                with st.expander(tr("Full numbers", "ดูตัวเลขทั้งหมด")):
                     cols = [c for c in ("resilience_rank", "cam_id", "location_en", "district", "vulnerability_score", "delta_congestion_rain", "tau_recovery_min", "traffy_flood_count") if c in top10.columns]
                     st.dataframe(
                         top10[cols].rename(
@@ -309,22 +273,22 @@ def render_tab3(
                                 "cam_id": tr("Cam", "กล้อง"),
                                 "location_en": tr("Intersection", "แยก"),
                                 "district": tr("District", "เขต"),
-                                "vulnerability_score": tr("Risk Score", "คะแนนเสี่ยง"),
-                                "delta_congestion_rain": tr("Rain Surge (+CI)", "ติดเพิ่ม (+CI)"),
+                                "vulnerability_score": tr("Risk", "เสี่ยง"),
+                                "delta_congestion_rain": tr("Rain +CI", "ฝน +CI"),
                                 "tau_recovery_min": tr("Recovery (min)", "ฟื้นตัว (นาที)"),
-                                "traffy_flood_count": tr("Floods (6m)", "น้ำท่วม 6 ด."),
+                                "traffy_flood_count": tr("Floods (6 mo)", "น้ำท่วม (6 ด.)"),
                             }
                         ),
-                        use_container_width=True,
+                        width="stretch",
                         hide_index=True,
                     )
 
         with c_aq:
-            st.markdown(tr("**💨 Heavy Vehicles vs Hourly PM2.5 & NO₂**", "**💨 รถขนาดใหญ่ vs ฝุ่น PM2.5 และ NO2 รายชั่วโมง**"))
+            st.subheader(tr("Heavy vehicles vs PM2.5 & NO₂", "รถใหญ่ vs PM2.5 และ NO₂"), anchor=False)
             st.caption(
                 tr(
-                    "Yellow bars = mean Buses + Trucks per frame · Lines = PM2.5 and NO₂ concentrations.",
-                    "แท่งเหลือง = จำนวนรถเมล์/รถบรรทุกเฉลี่ย · เส้น = ค่าฝุ่น PM2.5 และก๊าซ NO2",
+                    "Bars = buses + trucks per frame · lines = hourly PM2.5 and NO₂",
+                    "แท่ง = รถเมล์ + รถบรรทุกต่อภาพ · เส้น = PM2.5 และ NO₂ รายชั่วโมง",
                 )
             )
             if not vc_df.empty and not ext_df.empty:
@@ -336,29 +300,23 @@ def render_tab3(
                 merged_aq["heavy"] = merged_aq["bus_count"] + merged_aq["truck_count"]
                 aq_hr = merged_aq.groupby("hour", as_index=False)[["heavy", "no2", "pm25"]].mean()
                 fig_aq = go.Figure()
-                fig_aq.add_trace(go.Bar(x=aq_hr["hour"], y=aq_hr["heavy"], name=tr("Heavy Vehicles (Bus+Truck)", "รถใหญ่ (Bus+Truck)"), marker_color="#f59e0b", opacity=0.65))
+                fig_aq.add_trace(go.Bar(x=aq_hr["hour"], y=aq_hr["heavy"], name=tr("Bus + truck", "รถเมล์ + บรรทุก"), marker_color="#f59e0b", opacity=0.65))
                 fig_aq.add_trace(go.Scatter(x=aq_hr["hour"], y=aq_hr["no2"], name="NO2", yaxis="y2", line=dict(color="#ef4444", width=2.5)))
                 fig_aq.add_trace(go.Scatter(x=aq_hr["hour"], y=aq_hr["pm25"], name="PM2.5", yaxis="y2", line=dict(color="#38bdf8", width=2.5)))
                 fig_aq.update_layout(
-                    height=370,
+                    height=440,
                     margin=dict(l=10, r=10, t=15, b=10),
-                    xaxis_title=tr("Hour (06:00–21:00)", "ชั่วโมง (06:00–21:00)"),
-                    yaxis=dict(title=tr("Heavy Veh / Frame", "รถใหญ่ / ภาพ")),
+                    xaxis_title=tr("Hour", "ชั่วโมง"),
+                    yaxis=dict(title=tr("Per frame", "ต่อภาพ")),
                     yaxis2=dict(title="µg/m³", overlaying="y", side="right"),
                     legend=dict(orientation="h", y=1.15),
                 )
-                st.plotly_chart(fig_aq, use_container_width=True)
+                st.plotly_chart(fig_aq, width="stretch")
 
     # =========================================================================
     # SUB-TAB 3: Held-Out Backtest & Global SHAP Drivers
     # =========================================================================
-    with sub_ai:
-        st.caption(
-            tr(
-                "Evaluate AI forecasts on unseen Held-Out Test days (`Aug 30–31`) predicting the **next-30m average (`t+10..t+30`)**, plus Global TreeSHAP drivers.",
-                "ทดสอบความแม่นของ AI กับวันที่ไม่เคยเห็นมาก่อน (`30–31 ส.ค.`) ในการทำนาย **ค่าเฉลี่ย 30 นาทีหน้า (`t+10..t+30`)** และดูปัจจัย SHAP",
-            )
-        )
+    if view == "ai":
         if not preds_df.empty:
             cam_ids = sorted(preds_df["cam_id"].unique().tolist())
             cam_lbls = {
@@ -370,29 +328,31 @@ def render_tab3(
             test_date_labels = {
                 "2026-08-30": tr("Sun Aug 30", "อา. 30 ส.ค."),
                 "2026-08-31": tr("Mon Aug 31", "จ. 31 ส.ค."),
-                "Both Days": tr("Both Days (Aug 30–31)", "ทั้ง 2 วัน (30–31 ส.ค.)"),
+                "Both Days": tr("Both days", "ทั้ง 2 วัน"),
             }
             with st.container(border=True):
                 f1, f2 = st.columns([2.0, 1.0])
-                sel_cam = f1.selectbox(tr("Select Camera for Backtest", "เลือกกล้องที่ต้องการดูกราฟเทียบเฉลย"), cam_ids, index=default_idx, format_func=lambda c: cam_lbls.get(c, str(c)), key="t3_test_cam")
-                sel_date = f2.selectbox(
-                    tr("Test Date", "วันทดสอบ"),
+                sel_cam = f1.selectbox(tr("Camera", "กล้อง"), cam_ids, index=default_idx, format_func=lambda c: cam_lbls.get(c, str(c)), key="t3_test_cam")
+                sel_date = pick(
+                    f2.selectbox,
+                    tr("Test day", "วันทดสอบ"),
                     ["2026-08-30", "2026-08-31", "Both Days"],
                     index=2,
                     format_func=lambda d: test_date_labels[d],
                     key="t3_test_date",
                 )
-                with st.expander(tr("⚙️ Compare Multiple Models", "⚙️ เปรียบเทียบหลายโมเดลบนกราฟ")):
+                with st.expander(tr("Compare models", "เทียบโมเดล")):
                     model_trace_labels = {
                         "y_pred_ensemble": "AI Ensemble",
                         "y_pred_lgbm": "LightGBM Tuned",
                         "y_pred_lgbm_residual": "LightGBM Residual",
                         "y_pred_catboost": "CatBoost",
                         "y_pred_xgboost": "XGBoost",
-                        "y_pred_naive": tr("Naive Persistence", "เดาว่าเท่าเดิม (Naive)"),
+                        "y_pred_naive": tr("Naive persistence", "Naive (เท่าเดิม)"),
                     }
-                    show_models = st.multiselect(
-                        tr("Visible Model Traces", "เลือกเส้นที่แสดง"),
+                    show_models = pick_many(
+                        st.multiselect,
+                        tr("Lines", "เส้นที่แสดง"),
                         list(model_trace_labels.keys()),
                         default=["y_pred_ensemble", "y_pred_naive"],
                         format_func=lambda k: model_trace_labels[k],
@@ -416,38 +376,40 @@ def render_tab3(
 
                 m1, m2 = st.columns(2)
                 m1.metric(
-                    tr("Camera MAE", "คลาดเคลื่อนเฉลี่ยกล้องนี้ (MAE)"),
-                    tr(f"{mae_ens:.1f} pts", f"{mae_ens:.1f} คะแนน"),
-                    tr(f"{imp_pct:+.1f}% vs Naive", f"แม่นกว่าเดาปกติ {imp_pct:+.1f}%"),
+                    tr("MAE · this camera", "MAE · กล้องนี้"),
+                    f"{mae_ens:.1f}",
+                    tr(f"{imp_pct:+.1f}% vs naive", f"{imp_pct:+.1f}% เทียบ naive"), border=True
                 )
                 m2.metric(
-                    tr("Camera R²", "ค่า R² กล้องนี้"),
+                    tr("R² · this camera", "R² · กล้องนี้"),
                     f"{r2_ens:.2f}",
-                    tr(f"Across {len(sub_p):,} slots", f"วัดจาก {len(sub_p):,} ช่วงเวลา"),
+                    tr(f"{len(sub_p):,} slots", f"{len(sub_p):,} ช่วงเวลา"),
+                    delta_color="off",
+                    delta_arrow="off", border=True
                 )
 
                 fig_fc = go.Figure()
-                fig_fc.add_trace(go.Scatter(x=sub_p["target_timestamp"], y=sub_p["y_true"], name=tr("Ground Truth (Next-30m Avg)", "เฉลยจริง (เฉลี่ย 30 นาทีหน้า)"), line=dict(color="#38bdf8", width=2.8)))
+                fig_fc.add_trace(go.Scatter(x=sub_p["target_timestamp"], y=sub_p["y_true"], name=tr("Actual", "ค่าจริง"), line=dict(color="#38bdf8", width=2.8)))
                 palette = {
                     "y_pred_ensemble": ("AI Ensemble", "#f97316", "solid"),
                     "y_pred_lgbm": ("LightGBM", "#22c55e", "solid"),
                     "y_pred_lgbm_residual": ("LGBM Residual", "#a855f7", "dot"),
                     "y_pred_catboost": ("CatBoost", "#eab308", "dot"),
                     "y_pred_xgboost": ("XGBoost", "#ec4899", "dot"),
-                    "y_pred_naive": (tr("Naive Persistence", "เดาว่าเท่าเดิม (Naive)"), "#94a3b8", "dash"),
+                    "y_pred_naive": (tr("Naive", "Naive"), "#94a3b8", "dash"),
                 }
                 for col_k in show_models:
                     if col_k in sub_p.columns:
                         lbl, clr, dsh = palette[col_k]
                         fig_fc.add_trace(go.Scatter(x=sub_p["target_timestamp"], y=sub_p[col_k], name=lbl, line=dict(color=clr, width=2, dash=dsh)))
                 fig_fc.add_hline(y=75, line_dash="dot", line_color="#ef4444")
-                fig_fc.update_layout(height=320, margin=dict(l=10, r=10, t=20, b=10), yaxis_title=tr("Congestion Index (CI)", "คะแนนรถติด"), yaxis_range=[0, 105], legend=dict(orientation="h", y=1.12))
-                st.plotly_chart(fig_fc, use_container_width=True)
+                fig_fc.update_layout(height=320, margin=dict(l=10, r=10, t=20, b=10), yaxis_title="CI", yaxis_range=[0, 105], legend=dict(orientation="h", y=1.12))
+                st.plotly_chart(fig_fc, width="stretch")
 
-                with st.expander(tr("📷 Inspect t0 vs +30m Real CCTV Frames", "📷 กดดูภาพกล้องจริงเทียบคำทำนายทีละช่วงเวลา")):
+                with st.expander(tr("CCTV frames · t0 vs +30 min", "ภาพกล้อง · t0 vs +30 นาที")):
                     ts_opts = [pd.Timestamp(t).strftime("%Y-%m-%d %H:%M") for t in sub_p["timestamp"]]
                     mid_i = min(len(ts_opts) - 1, max(0, len(ts_opts) // 2))
-                    sel_ts_lbl = st.select_slider(tr("Origin Time (t0)", "เลือกเวลาตั้งต้น (t0)"), options=ts_opts, value=ts_opts[mid_i], key="t3_frame_ts")
+                    sel_ts_lbl = st.select_slider(tr("Start time (t0)", "เวลาเริ่ม (t0)"), options=ts_opts, value=ts_opts[mid_i], key="t3_frame_ts")
                     sel_row = sub_p.iloc[ts_opts.index(sel_ts_lbl)]
 
                     man_cam = manifest_df[manifest_df["cam_id"] == sel_cam].sort_values("timestamp")
@@ -460,22 +422,22 @@ def render_tab3(
                         render_frame_telemetry_header(m_t0, ts_label=f"t0 · {str(sel_row['timestamp'])[:16]}")
                         p0, _ = resolve_frame_image_path(sel_cam, row_t0.get("clean_filename"), row_t0.get("clean_rel_path"))
                         if p0 is not None:
-                            st.image(load_display_frame_image(p0), use_container_width=True)
+                            st.image(load_display_frame_image(p0), width="stretch")
                     with c_pred:
-                        st.metric(tr("AI Forecast (Next-30m Avg)", "AI ทาย (เฉลี่ย 30 นาทีหน้า)"), f"{int(round(sel_row['y_pred_ensemble']))} / 100")
-                        st.metric(tr("Ground Truth (Next-30m Avg)", "เฉลยจริง (เฉลี่ย 30 นาทีหน้า)"), f"{int(round(sel_row['y_true']))} / 100")
+                        st.metric(tr("AI forecast", "AI พยากรณ์"), int(round(sel_row["y_pred_ensemble"])))
+                        st.metric(tr("Actual", "ค่าจริง"), int(round(sel_row["y_true"])))
                     with c_t30:
                         m_t30 = lookup_frame_metrics(sel_cam, sel_row["target_timestamp"], analytics_df, vc_df, manifest_df)
                         render_frame_telemetry_header(m_t30, ts_label=f"+30m · {str(sel_row['target_timestamp'])[:16]}")
                         p30, _ = resolve_frame_image_path(sel_cam, row_t30.get("clean_filename"), row_t30.get("clean_rel_path"))
                         if p30 is not None:
-                            st.image(load_display_frame_image(p30), use_container_width=True)
+                            st.image(load_display_frame_image(p30), width="stretch")
                     bd_txt = format_forward_30m_breakdown(sel_cam, sel_row["timestamp"], analytics_df)
                     if bd_txt:
                         st.caption(bd_txt)
 
-        st.divider()
-        st.markdown(tr("**🧠 Top 10 Global TreeSHAP Drivers**", "**🧠 ปัจจัยสำคัญที่ AI ใช้ทำนายรถติด (Top 10 Global TreeSHAP)**"))
+        st.subheader(tr("What drives the forecast", "ปัจจัยที่ AI ใช้ทำนาย"), anchor=False)
+        st.caption(tr("Top 10 features by global TreeSHAP share", "10 ฟีเจอร์สำคัญสุดตาม TreeSHAP"))
         if not shap_df.empty:
             shap_names = SHAP_DISPLAY_NAMES_TH if get_lang() == "th" else SHAP_DISPLAY_NAMES_EN
             top_s = shap_df.head(10).iloc[::-1].copy()
@@ -487,16 +449,16 @@ def render_tab3(
                 color="feature_group",
                 orientation="h",
                 labels={
-                    "pct_importance": tr("Importance Share (%)", "น้ำหนักความสำคัญ (%)"),
+                    "pct_importance": tr("Share (%)", "สัดส่วน (%)"),
                     "feature_label": "",
-                    "feature_group": tr("Feature Group", "กลุ่มข้อมูล"),
+                    "feature_group": tr("Group", "กลุ่ม"),
                 },
                 height=340,
             )
             fig_sh.update_layout(margin=dict(l=10, r=10, t=10, b=10), legend=dict(orientation="h", y=-0.22))
-            st.plotly_chart(fig_sh, use_container_width=True)
+            st.plotly_chart(fig_sh, width="stretch")
 
-        with st.expander(tr("🏆 Full Test Leaderboard (All 100 Cameras)", "🏆 ดูตารางคะแนนเปรียบเทียบครบทุกโมเดล (ทั้ง 100 กล้อง)")):
+        with st.expander(tr("Leaderboard · all models, 100 cameras", "ตารางคะแนน · ทุกโมเดล 100 กล้อง")):
             lb = metrics.get("test_leaderboard", {})
             if lb:
                 model_names = MODEL_DISPLAY_NAMES_TH if get_lang() == "th" else MODEL_DISPLAY_NAMES_EN
@@ -506,8 +468,72 @@ def render_tab3(
                         "MAE": round(float(v["mae"]), 2),
                         "RMSE": round(float(v["rmse"]), 2),
                         "R²": round(float(v["r2"]), 4),
-                        tr("vs Naive (%)", "ดีกว่า Naive (%)"): round(float(v["mae_improvement_vs_naive_pct"]), 1),
+                        tr("vs naive (%)", "เทียบ naive (%)"): round(float(v["mae_improvement_vs_naive_pct"]), 1),
                     }
                     for k, v in lb.items()
                 ]
-                st.dataframe(pd.DataFrame(lb_rows).sort_values("RMSE"), use_container_width=True, hide_index=True)
+                st.dataframe(pd.DataFrame(lb_rows).sort_values("RMSE"), width="stretch", hide_index=True)
+
+
+def _benchmarks(t5: dict[str, Any], future_bundle: tuple[Any, Any, dict[str, Any]] | None) -> None:
+    """Headline accuracy for both models (formerly the sidebar)."""
+    m = t5.get("metrics", {})
+    ens = m.get("test_leaderboard", {}).get("ensemble_weighted", {})
+    ew = m.get("early_warning_classification", {})
+    ens_ew = ew.get("ensemble_calibrated") or ew.get("ensemble_weighted", {})
+    fut_root = (future_bundle or (None, None, {}))[2].get("lodo_cv_metrics", {})
+    fut = fut_root.get("lgbm_vs_smooth", {})
+    p80 = fut_root.get("p80_empirical_coverage")
+    if ens:
+        h1, h2, h3 = st.columns(3)
+        h1.metric(tr("Average error (MAE)", "คลาดเคลื่อนเฉลี่ย (MAE)"), f"{ens.get('mae', 0.0):.2f}", tr("CI points · next 30 min", "คะแนน CI · 30 นาทีหน้า"), delta_color="off", delta_arrow="off", border=True)
+        h2.metric(tr("Gridlock detection", "ตรวจจับรถติดหนัก"), f"{ens_ew.get('gridlock_75_roc_auc', 0.0):.2f}", "ROC-AUC", delta_color="off", delta_arrow="off", border=True)
+        if fut:
+            h3.metric(tr("Trip planner fit", "ความแม่น Trip planner"), f"{fut.get('r2', 0.0):.2f}", tr("R² · 7-day CV", "R² · 7-day CV"), delta_color="off", delta_arrow="off", border=True)
+    exp = st.expander(tr("All benchmark numbers", "ตัวเลขทั้งหมด"))
+    cols = exp.columns(5)
+    if ens:
+        cols[0].metric(tr("Nowcast R²", "Nowcast R²"), f"{ens.get('r2', 0.0):.4f}", tr("test, next-30 min mean", "test เฉลี่ย 30 นาทีหน้า"), delta_color="off", delta_arrow="off", border=True)
+        cols[1].metric(tr("Nowcast MAE", "Nowcast MAE"), f"{ens.get('mae', 0.0):.2f}", border=True)
+        cols[2].metric(
+            tr("Gridlock ROC-AUC", "ROC-AUC ติดหนัก"),
+            f"{ens_ew.get('gridlock_75_roc_auc', 0.0):.4f}",
+            f"F1 {ens_ew.get('gridlock_75_f1', 0.0):.3f}",
+            delta_color="off",
+            delta_arrow="off", border=True
+        )
+    if fut:
+        cols[3].metric(tr("Planner R²", "Planner R²"), f"{fut.get('r2', 0.0):.4f}", tr("7-day LODO CV", "7-day LODO CV"), delta_color="off", delta_arrow="off", border=True)
+        cols[4].metric(
+            tr("Planner MAE", "Planner MAE"),
+            f"{fut.get('mae', 0.0):.2f}",
+            tr(f"P80 coverage {p80 * 100:.1f}%", f"ครอบคลุม P80 {p80 * 100:.1f}%") if p80 is not None else None,
+            delta_color="off",
+            delta_arrow="off", border=True
+        )
+
+
+def render_rain_whatif(meta_df, manifest_df, vc_df, analytics_df, ext_df, t4, t5, booster_bundle) -> None:  # noqa: ANN001
+    page_header(
+        tr("Rain what-if", "จำลองฝน"),
+        tr("Pick a junction, hour and rainfall to see the mean CI over the next 30 minutes.", "เลือกแยก เวลา และปริมาณฝน เพื่อดู CI เฉลี่ยใน 30 นาทีข้างหน้า"),
+    )
+    _render(meta_df, manifest_df, vc_df, analytics_df, ext_df, t4, t5, booster_bundle, "sim")
+
+
+def render_rain_air_risk(meta_df, manifest_df, vc_df, analytics_df, ext_df, t4, t5, booster_bundle) -> None:  # noqa: ANN001
+    page_header(
+        tr("Rain & air risk", "เสี่ยงฝนและฝุ่น"),
+        tr("Junctions that suffer most in rain, and how heavy vehicles track PM2.5 and NO₂.", "แยกที่แพ้ฝนที่สุด และความสัมพันธ์ของรถใหญ่กับ PM2.5 / NO₂"),
+    )
+    _render(meta_df, manifest_df, vc_df, analytics_df, ext_df, t4, t5, booster_bundle, "risk")
+
+
+def render_model_accuracy(meta_df, manifest_df, vc_df, analytics_df, ext_df, t4, t5, booster_bundle, future_bundle=None) -> None:  # noqa: ANN001
+    page_header(
+        tr("Model accuracy", "ความแม่นยำโมเดล"),
+        tr("Forecasts vs actuals on unseen test days (Aug 30–31), plus what drives them.", "ผลพยากรณ์เทียบค่าจริงในวันทดสอบที่โมเดลไม่เคยเห็น (30–31 ส.ค.) และปัจจัยที่ใช้"),
+    )
+    _benchmarks(t5, future_bundle)
+    st.subheader(tr("Check one camera", "ตรวจรายกล้อง"), anchor=False)
+    _render(meta_df, manifest_df, vc_df, analytics_df, ext_df, t4, t5, booster_bundle, "ai")

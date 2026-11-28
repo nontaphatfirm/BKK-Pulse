@@ -1,10 +1,12 @@
-"""BKK-Pulse: Interactive Urban Intelligence Command Center (Task 06 Streamlit App)."""
+"""BKK-Pulse: Bangkok traffic intelligence dashboard (Task 06 Streamlit app)."""
 
 from __future__ import annotations
 
 from pathlib import Path
 import sys
 
+import plotly.graph_objects as go
+import plotly.io as pio
 import streamlit as st
 
 SRC_DIR = Path(__file__).resolve().parent
@@ -17,7 +19,6 @@ from data_loader import (  # noqa: E402
     load_cleaning_summary,
     load_external_context,
     load_future_planner_model,
-    load_future_planner_oof,
     load_lgbm_forecaster,
     load_quality_manifest,
     load_task04_tables,
@@ -25,19 +26,145 @@ from data_loader import (  # noqa: E402
     load_vehicle_counts,
 )
 from i18n import tr  # noqa: E402
-from tabs.tab1_live_pulse_map import render_tab1  # noqa: E402
-from tabs.tab2_corridor_and_tidal import render_tab2  # noqa: E402
-from tabs.tab3_weather_and_ml import render_tab3  # noqa: E402
-from tabs.tab4_network_health import render_tab4  # noqa: E402
+from tabs.tab1_live_pulse_map import render_live_map, render_trip_planner  # noqa: E402
+from tabs.tab2_corridor_and_tidal import (  # noqa: E402
+    render_corridor_waves,
+    render_road_types,
+    render_tidal_flow,
+)
+from tabs.tab3_weather_and_ml import (  # noqa: E402
+    render_model_accuracy,
+    render_rain_air_risk,
+    render_rain_whatif,
+)
+from tabs.tab4_network_health import render_camera_health  # noqa: E402
+
+# Fonts (Figtree body, EB Garamond headings) live in .streamlit/config.toml at the repo root.
+_CSS = """
+<style>
+.block-container {padding-top: 1.5rem; max-width: 1360px;}
+header[data-testid="stHeader"] {background: transparent;}
+.st-key-brand h1 {font-size: 2.1rem; margin: 0; padding: 0;}
+.st-key-brand p {margin: 0;}
+/* Main sections: slim glass capsule (content width) with icons */
+.st-key-maintabs {
+  background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.08);
+  border-radius: 999px; padding: 5px !important; margin: .9rem 0 .4rem; gap: 2px !important;
+  width: fit-content !important; backdrop-filter: blur(20px);
+}
+.st-key-maintabs [data-testid="stPageLink"] a {
+  border: none; border-radius: 999px; padding: .45rem 1.25rem; white-space: nowrap;
+  transition: background .2s ease, color .2s ease;
+}
+.st-key-maintabs [data-testid="stPageLink"] a p {font-size: 1rem; font-weight: 500; color: rgba(245,245,247,.62);}
+.st-key-maintabs [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {color: rgba(245,245,247,.5);}
+.st-key-maintabs [data-testid="stPageLink"] a:hover {background: rgba(255,255,255,.06);}
+[class*="st-key-tabon-"] [data-testid="stPageLink"] a,
+[class*="st-key-tabon-"] [data-testid="stPageLink"] a:hover {background: rgba(255,255,255,.14);}
+[class*="st-key-tabon-"] [data-testid="stPageLink"] a p {color: #F5F5F7; font-weight: 600;}
+[class*="st-key-tabon-"] [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {color: #0A84FF;}
+/* Sub-pages: small pills under the page title */
+.st-key-subnav {margin: .25rem 0 1rem; gap: .4rem !important;}
+.st-key-subnav [data-testid="stPageLink"] a {
+  background: rgba(255,255,255,.06); border: none; border-radius: 999px; padding: .1rem .85rem; white-space: nowrap;
+}
+.st-key-subnav [data-testid="stPageLink"] a p {font-size: .9rem; color: rgba(245,245,247,.75);}
+.st-key-subnav [data-testid="stPageLink"] a:hover {background: rgba(255,255,255,.11);}
+[class*="st-key-subon-"] [data-testid="stPageLink"] a,
+[class*="st-key-subon-"] [data-testid="stPageLink"] a:hover {background: #0A84FF;}
+[class*="st-key-subon-"] [data-testid="stPageLink"] a p {color: #fff; font-weight: 600;}
+/* Cards */
+[data-testid="stMetric"] {background: #242426;}
+/* Type scale & hierarchy */
+.bkk-lede {font-size: 1.12rem; opacity: .68; margin: -.4rem 0 .6rem; line-height: 1.5;}
+[data-testid="stMetricLabel"] p {font-size: .98rem !important; font-weight: 500; opacity: .75;}
+[data-testid="stMetricValue"] {font-weight: 650; font-size: 2.5rem !important; line-height: 1.15;}
+[data-testid="stMetricDelta"] {font-size: .9rem;}
+[data-testid="stMetric"] {padding: 1.1rem 1.25rem !important;}
+[data-testid="stCaptionContainer"] p {font-size: .92rem;}
+[data-testid="stExpander"] summary p {font-size: 1.02rem; font-weight: 600;}
+[data-testid="stWidgetLabel"] p {font-size: .95rem; font-weight: 500;}
+h3 {margin-top: .6rem;}
+/* Rounded media: maps, charts, CCTV frames */
+[data-testid="stPlotlyChart"], [data-testid="stImage"] img {border-radius: 16px; overflow: hidden;}
+/* Apple-style continuous ("squircle") corners where the browser supports them */
+@supports (corner-shape: squircle) {
+  [data-testid="stVerticalBlock"], [data-testid="stMetric"], [data-testid="stAlertContainer"],
+  [data-testid="stExpander"] details, [data-testid="stDataFrameResizable"],
+  [data-testid="stPlotlyChart"], [data-testid="stImage"] img,
+  [data-testid="stMarkdownContainer"] div[style*="border-radius"] {
+    corner-shape: squircle; border-radius: 24px !important;
+  }
+  [data-baseweb="select"] > div, [data-baseweb="input"], [data-baseweb="base-input"] {
+    corner-shape: squircle; border-radius: 18px !important;
+  }
+  [data-testid="stMarkdownContainer"] div[style*="border-radius"] div[style*="border-radius"] {border-radius: 16px !important;}
+}
+h2 {padding-top: .5rem;}
+</style>
+"""
+
+
+def _brand_header(is_sample: bool) -> None:
+    scope = tr("5-camera sample", "ตัวอย่าง 5 กล้อง") if is_sample else tr("100 CCTV cameras", "กล้อง CCTV 100 จุด")
+    left, right = st.columns([6, 1], vertical_alignment="center")
+    with left, st.container(key="brand"):
+        st.title("BKK-Pulse", anchor=False)
+        st.caption(tr(f"Bangkok traffic intelligence · {scope}", f"ระบบวิเคราะห์จราจรกรุงเทพฯ · {scope}"))
+    with right:
+        st.segmented_control(
+            "Language",
+            ["en", "th"],
+            default="en",
+            required=True,
+            format_func=lambda code: "EN" if code == "en" else "ไทย",
+            key="app_lang",
+            label_visibility="collapsed",
+            width="stretch",
+        )
+
+
+def _main_tabs(groups: dict[str, list[st.Page]], current: st.Page) -> list[st.Page]:
+    """Four large tabs. Each opens the sub-page last viewed in that group. Returns the active group's pages."""
+    last: dict[int, str] = st.session_state.setdefault("_last_subpage", {})
+    icons = (":material/traffic:", ":material/route:", ":material/thunderstorm:", ":material/videocam:")
+    active: list[st.Page] = []
+    with st.container(key="maintabs", horizontal=True, width="content"):
+        for gi, (group, pages) in enumerate(groups.items()):
+            is_on = any(pg.url_path == current.url_path for pg in pages)
+            if is_on:
+                last[gi] = current.url_path
+                active = pages
+            target = next((pg for pg in pages if pg.url_path == last.get(gi)), pages[0])
+            with st.container(key=f"{'tabon' if is_on else 'taboff'}-{gi}", width="content"):
+                st.page_link(target, label=group, icon=icons[gi])
+    return active
+
+
+def _sub_nav(pages: list[st.Page], current: st.Page) -> None:
+    """Small sub-page switcher, rendered by `page_header` under the page title."""
+    if len(pages) < 2:
+        return
+    with st.container(key="subnav", horizontal=True):
+        for pg in pages:
+            state = "subon" if pg.url_path == current.url_path else "suboff"
+            with st.container(key=f"{state}-{pg.url_path or 'home'}", width="content"):
+                st.page_link(pg)
+
+
+# Larger default chart text for readability.
+pio.templates["bkk"] = go.layout.Template(layout=dict(font=dict(size=14), legend=dict(font=dict(size=14))))
+pio.templates.default = "plotly+bkk"
 
 
 def main() -> None:
     st.set_page_config(
-        page_title="BKK-Pulse — Bangkok Traffic Intelligence",
+        page_title="BKK-Pulse",
         page_icon="🚦",
         layout="wide",
         initial_sidebar_state="collapsed",
     )
+    st.markdown(_CSS, unsafe_allow_html=True)
 
     meta_df = load_camera_meta()
     manifest_df = load_quality_manifest()
@@ -49,127 +176,39 @@ def main() -> None:
     t5 = load_task05_artifacts()
     booster_bundle = load_lgbm_forecaster()
     future_bundle = load_future_planner_model()
-    future_oof_df = load_future_planner_oof()
 
-    ens_r2 = t5.get("metrics", {}).get("test_leaderboard", {}).get("ensemble_weighted", {}).get("r2")
-    _, _, fut_schema = future_bundle
-    fut_cv_root = fut_schema.get("lodo_cv_metrics", {})
-    fut_cv = fut_cv_root.get("lgbm_vs_smooth", {})
-    fut_r2 = fut_cv.get("r2")
-    fut_mae = fut_cv.get("mae")
-    fut_p80_cov = fut_cv_root.get("p80_empirical_coverage")
+    base = (meta_df, manifest_df, vc_df, analytics_df, ext_df, t4, t5)
+    ml = (*base, booster_bundle)
 
-    # Top-right language switcher rendered before localized header text
-    hdr_l, hdr_r = st.columns([5.2, 1.3], vertical_alignment="center")
-    with hdr_r:
-        st.radio(
-            "Language",
-            ["en", "th"],
-            index=0,
-            format_func=lambda code: "🇬🇧 EN" if code == "en" else "🇹🇭 ไทย",
-            horizontal=True,
-            key="app_lang",
-            label_visibility="collapsed",
-        )
+    # Language must be known before page titles are translated.
+    _brand_header(is_sample)
 
-    scope_txt = (
-        tr("5-Camera Sample Mode", "โหมดตัวอย่าง 5 กล้อง")
-        if is_sample
-        else tr("100 Bangkok CCTV Cameras", "กล้อง CCTV ทั่ว กทม. 100 จุด")
-    )
+    def page(fn, title: str, slug: str, default: bool = False) -> st.Page:  # noqa: ANN001
+        return st.Page(fn, title=title, url_path=slug, default=default)
 
-    with hdr_l:
-        st.title(tr("🚦 BKK-Pulse — Bangkok Traffic Intelligence", "🚦 BKK-Pulse — เช็ครถติด กทม."))
-        st.caption(
-            f"{scope_txt} · "
-            + tr("Congestion Index (`0–100`): ", "ระดับสีคะแนนรถติด (`0–100`): ")
-            + tr("🟢 `< 40` Free Flow &nbsp;·&nbsp; ", "🟢 `< 40` โล่ง &nbsp;·&nbsp; ")
-            + tr("🟡 `40–64` Moderate &nbsp;·&nbsp; ", "🟡 `40–64` ปานกลาง &nbsp;·&nbsp; ")
-            + tr("🟠 `65–74` Heavy &nbsp;·&nbsp; ", "🟠 `65–74` หนาแน่น &nbsp;·&nbsp; ")
-            + tr("🔴 `75+` Gridlock", "🔴 `75+` ติดหนัก")
-        )
-
-    with st.sidebar:
-        st.header(tr("📖 Dashboard Guide", "📖 คู่มือแต่ละแท็บ"))
-        st.markdown(
-            tr(
-                """
-                1. **🗺️ 7-Day Data & AI Forecast:** Explore observed traffic, rain hotspots, camera faults, and live CCTV frames across all 7 days, compare Held-Out AI next-30m average forecasts (`t+10..t+30`), and plan trips.
-                2. **🌊 Corridors & Tidal Lanes:** Inspect corridor congestion waves, reversible-lane footbridge candidates, and 4 urban road archetypes.
-                3. **🧪 Rain What-If & AI Audit:** Simulate rain shocks (next-30m average), inspect rain/PM2.5 risk, and audit Held-Out backtests + TreeSHAP.
-                4. **🛠️ CCTV Network Health:** Monitor camera uptime across 100 intersections and export maintenance dispatch sheets.
-                """,
-                """
-                1. **🗺️ ข้อมูลจริง 7 วัน & พยากรณ์ AI:** ดูความหนาแน่นรถ จุดฝนตก กล้องเสีย และภาพ CCTV จริงตลอด 7 วัน พร้อมเทียบผล AI ทายค่าเฉลี่ย 30 นาทีหน้า (`t+10..t+30`) และตัวช่วยแนะนำเวลาเดินทาง
-                2. **🌊 ถนนสายหลัก & เลนสวน:** ดูคลื่นรถติดรายถนน จุดคุ้มค่าเปิดเลนสวน และ 4 สไตล์ถนน
-                3. **🧪 จำลองฝน & ความแม่น AI:** ลองปรับฝนเอง (What-If ค่าเฉลี่ย 30 นาทีหน้า) ดูจุดเสี่ยงฝน-ฝุ่น และผลทดสอบ AI
-                4. **🛠️ สุขภาพกล้อง CCTV:** เช็คภาพเสีย 100 กล้อง และดาวน์โหลดใบงานซ่อมบำรุง
-                """,
-            )
-        )
-        st.divider()
-        st.subheader(tr("AI Model Benchmarks (Reference)", "ค่าความแม่นโมเดล AI (สำหรับอ้างอิง)"))
-        if ens_r2 is not None:
-            ens_mae = t5["metrics"]["test_leaderboard"]["ensemble_weighted"]["mae"]
-            ew = t5.get("metrics", {}).get("early_warning_classification", {})
-            ens_ew = ew.get("ensemble_calibrated") or ew.get("ensemble_weighted", {})
-            roc_auc = ens_ew.get("gridlock_75_roc_auc", 0.0)
-            cal_f1 = ens_ew.get("gridlock_75_f1", 0.0)
-            st.info(
-                tr(
-                    f"**Live Nowcast (Next-30m Avg · Primary)**\n"
-                    f"- Target: mean of `t+10m, t+20m, t+30m`\n"
-                    f"- Test R²: `{ens_r2:.4f}` | MAE: `{ens_mae:.2f}`\n"
-                    f"- Gridlock ROC-AUC: `{roc_auc:.4f}` (F1 `{cal_f1:.3f}`)",
-                    f"**Live Nowcast (เตือนล่วงหน้า: เฉลี่ย 30 นาทีหน้า · หลัก)**\n"
-                    f"- เป้าหมาย: ค่าเฉลี่ย `t+10m, t+20m, t+30m`\n"
-                    f"- Test R²: `{ens_r2:.4f}` | MAE: `{ens_mae:.2f}`\n"
-                    f"- Gridlock ROC-AUC: `{roc_auc:.4f}` (F1 `{cal_f1:.3f}`)",
-                )
-            )
-        if fut_r2 is not None:
-            p80_line = (
-                tr(f"\n- Empirical P80 coverage: `{fut_p80_cov*100:.1f}%`", f"\n- ช่วง P80 ครอบคลุมจริง: `{fut_p80_cov*100:.1f}%`")
-                if fut_p80_cov is not None
-                else ""
-            )
-            st.success(
-                tr(
-                    f"**Scenario Planner (Day-Time & Rain)**\n"
-                    f"- 7-Day LODO CV R²: `{fut_r2:.4f}` | MAE: `{fut_mae:.2f}`{p80_line}",
-                    f"**Scenario Planner (จำลองวัน-เวลา & ฝน)**\n"
-                    f"- 7-Day LODO CV R²: `{fut_r2:.4f}` | MAE: `{fut_mae:.2f}`{p80_line}",
-                )
-            )
-
-    tab1, tab2, tab3, tab4 = st.tabs(
-        [
-            tr("🗺️ 7-Day Data & AI Forecast", "🗺️ ข้อมูลจริง 7 วัน & พยากรณ์ AI"),
-            tr("🌊 Corridors & Tidal Lanes", "🌊 ถนนสายหลัก & เลนสวน"),
-            tr("🧪 Rain What-If & AI Audit", "🧪 จำลองฝน & ความแม่น AI"),
-            tr("🛠️ CCTV Network Health", "🛠️ สุขภาพกล้อง CCTV"),
-        ]
-    )
-
-    with tab1:
-        render_tab1(
-            meta_df,
-            manifest_df,
-            vc_df,
-            analytics_df,
-            ext_df,
-            t4,
-            t5,
-            booster_bundle,
-            future_bundle=future_bundle,
-            future_oof_df=future_oof_df,
-        )
-    with tab2:
-        render_tab2(t4)
-    with tab3:
-        render_tab3(meta_df, manifest_df, vc_df, analytics_df, ext_df, t4, t5, booster_bundle)
-    with tab4:
-        render_tab4(meta_df, manifest_df, cleaning_summary)
+    groups = {
+        tr("Traffic", "การจราจร"): [
+            page(lambda: render_live_map(*base), tr("Live map", "แผนที่สด"), "live", default=True),
+            page(lambda: render_trip_planner(*base, future_bundle=future_bundle), tr("Trip planner", "วางแผนเดินทาง"), "trip"),
+        ],
+        tr("Corridors", "ถนนสายหลัก"): [
+            page(lambda: render_corridor_waves(t4), tr("Corridor waves", "คลื่นรถติด"), "corridors"),
+            page(lambda: render_tidal_flow(t4), tr("Tidal flow", "เลนสวน"), "tidal"),
+            page(lambda: render_road_types(t4), tr("Road types", "ประเภทถนน"), "road-types"),
+        ],
+        tr("Rain & AI", "ฝนและ AI"): [
+            page(lambda: render_rain_whatif(*ml), tr("Rain what-if", "จำลองฝน"), "what-if"),
+            page(lambda: render_rain_air_risk(*ml), tr("Rain & air risk", "เสี่ยงฝนและฝุ่น"), "risk"),
+            page(lambda: render_model_accuracy(*ml, future_bundle=future_bundle), tr("Model accuracy", "ความแม่นยำโมเดล"), "accuracy"),
+        ],
+        tr("Network", "เครือข่าย"): [
+            page(lambda: render_camera_health(meta_df, manifest_df, cleaning_summary), tr("Camera health", "สุขภาพกล้อง"), "cameras"),
+        ],
+    }
+    current = st.navigation(groups, position="hidden")
+    group_pages = _main_tabs(groups, current)
+    st.session_state["_subnav"] = lambda: _sub_nav(group_pages, current)
+    current.run()
 
 
 if __name__ == "__main__":

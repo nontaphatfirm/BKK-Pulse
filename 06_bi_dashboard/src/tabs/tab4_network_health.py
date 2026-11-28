@@ -1,4 +1,4 @@
-"""Tab 4: BMA CCTV Network Health & Infrastructure Audit."""
+"""Network page: BMA CCTV health audit and maintenance dispatch."""
 
 from __future__ import annotations
 
@@ -8,17 +8,18 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from i18n import tr
+from i18n import status_label, tr
+from ui_helpers import page_header
 
 
 def _summarize_main_defects(row: pd.Series) -> str:
     parts: list[str] = []
     for col, lbl in (
         ("frozen_image_count", tr("Frozen", "ภาพค้าง")),
-        ("white_error_count", tr("White Screen", "จอขาว")),
-        ("manual_excluded_count", tr("Blurry / QA Excluded", "ภาพเสีย/มัว")),
-        ("no_signal_error_count", tr("No Signal", "ไม่มีสัญญาณ")),
-        ("corrupt_color_count", tr("Corrupt Color", "สีเพี้ยน")),
+        ("white_error_count", tr("White screen", "จอขาว")),
+        ("manual_excluded_count", tr("Blurry / QA excluded", "ภาพมัว / คัดออก")),
+        ("no_signal_error_count", tr("No signal", "ไม่มีสัญญาณ")),
+        ("corrupt_color_count", tr("Corrupt colour", "สีเพี้ยน")),
     ):
         val = int(row.get(col, 0) or 0)
         if val > 0:
@@ -26,16 +27,14 @@ def _summarize_main_defects(row: pd.Series) -> str:
     return ", ".join(parts) if parts else tr("Normal", "ปกติ")
 
 
-def render_tab4(
+def render_camera_health(
     meta_df: pd.DataFrame,
     manifest_df: pd.DataFrame,
     cleaning_summary: dict[str, Any],
 ) -> None:
-    st.caption(
-        tr(
-            "Network health audit across all 100 Bangkok CCTV cameras with prioritized maintenance dispatch.",
-            "สรุปผลการตรวจสุขภาพกล้อง CCTV ทั้ง 100 จุด และจัดลำดับกล้องที่ กทม. ควรส่งช่างไปซ่อมบำรุงก่อน",
-        )
+    page_header(
+        tr("Camera health", "สุขภาพกล้อง"),
+        tr("Uptime across all 100 CCTV cameras, and which ones to repair first.", "สถานะกล้อง CCTV ทั้ง 100 จุด และกล้องที่ควรซ่อมก่อน"),
     )
 
     total_raw = int(cleaning_summary.get("total_raw_images", len(manifest_df)))
@@ -46,72 +45,69 @@ def render_tab4(
 
     k1, k2, k3 = st.columns(3)
     k1.metric(
-        tr("✅ Valid Frame Uptime", "✅ ภาพใช้งานได้ปกติ"),
+        tr("Uptime", "ภาพใช้งานได้"),
         f"{valid_cnt/max(total_raw,1)*100:.1f}%",
         tr(f"{valid_cnt:,} of {total_raw:,} frames", f"{valid_cnt:,} จาก {total_raw:,} ภาพ"),
+        delta_color="off",
+        delta_arrow="off", border=True
     )
     k2.metric(
-        tr("⚠️ Faulty / Rejected Frames", "⚠️ ภาพเสียทั้งหมด"),
-        tr(f"{err_cnt:,} frames", f"{err_cnt:,} ภาพ"),
-        tr(f"{err_cnt/max(total_raw,1)*100:.1f}% (frozen / white / no-signal)", f"{err_cnt/max(total_raw,1)*100:.1f}% (ค้าง/จอขาว/สัญญาณขาด)"),
+        tr("Faulty frames", "ภาพเสีย"),
+        f"{err_cnt:,}",
+        tr(f"{err_cnt/max(total_raw,1)*100:.1f}% · frozen, white, no signal", f"{err_cnt/max(total_raw,1)*100:.1f}% · ค้าง, จอขาว, ไม่มีสัญญาณ"),
+        delta_color="off",
+        delta_arrow="off", border=True
     )
     k3.metric(
-        tr("🔧 Priority Repair (<95%)", "🔧 กล้องที่ควรเร่งซ่อม (<95%)"),
-        tr(f"{need_repair_cnt} cameras", f"{need_repair_cnt} ตัว"),
-        tr("Out of 100 cameras", "จากทั้งหมด 100 กล้อง"),
+        tr("Need repair", "ควรซ่อม"),
+        tr(f"{need_repair_cnt} cameras", f"{need_repair_cnt} กล้อง"),
+        tr("uptime below 95%", "ใช้งานได้ต่ำกว่า 95%"),
+        delta_color="off",
+        delta_arrow="off", border=True
     )
 
-    st.divider()
     c_time, c_sub = st.columns([1.3, 1.0])
     with c_time:
-        st.markdown(tr("**1. 7-Day Hourly Frame Availability**", "**1. ความพร้อมใช้งานของภาพตลอด 7 วัน**"))
-        st.caption(
-            tr(
-                "Green = valid frames · Aug 27 morning gap marks a city-wide BMA ingestion outage.",
-                "สีเขียว = ภาพปกติ · ช่องโหว่เช้า `27 ส.ค.` คือช่วงระบบส่วนกลาง กทม. ขัดข้องพร้อมกัน",
-            )
-        )
+        st.subheader(tr("Hourly availability · 7 days", "ภาพที่ใช้ได้รายชั่วโมง · 7 วัน"), anchor=False)
+        st.caption(tr("Green = valid · Aug 27 morning gap = city-wide feed outage", "เขียว = ปกติ · ช่องว่างเช้า 27 ส.ค. = ระบบส่วนกลางล่ม"))
         tmp = manifest_df.copy()
         tmp["date_hr"] = tmp["timestamp"].dt.floor("h")
         hr_avail = tmp.groupby(["date_hr", "status"], as_index=False).size().rename(columns={"size": "frames"})
+        status_colors = {
+            "valid": "#10b981",
+            "frozen": "#f59e0b",
+            "white_error": "#cbd5e1",
+            "manual_excluded": "#a855f7",
+            "no_signal_error": "#ef4444",
+            "corrupt_color": "#ec4899",
+        }
+        hr_avail["status_lbl"] = hr_avail["status"].map(status_label)
         fig_av = px.bar(
             hr_avail,
             x="date_hr",
             y="frames",
-            color="status",
-            color_discrete_map={
-                "valid": "#10b981",
-                "frozen": "#f59e0b",
-                "white_error": "#e2e8f0",
-                "manual_excluded": "#a855f7",
-                "no_signal_error": "#ef4444",
-                "corrupt_color": "#ec4899",
-            },
+            color="status_lbl",
+            color_discrete_map={status_label(k): v for k, v in status_colors.items()},
             labels={
-                "date_hr": tr("Date & Hour", "วัน-เวลา"),
+                "date_hr": "",
                 "frames": tr("Frames", "จำนวนภาพ"),
-                "status": tr("Status", "สถานะ"),
+                "status_lbl": "",
             },
-            height=330,
+            height=400,
         )
         fig_av.add_annotation(
             x="2026-08-27 07:00",
             y=350,
-            text=tr("Central Feed Outage", "ระบบส่วนกลางล่ม"),
+            text=tr("Feed outage", "ระบบล่ม"),
             showarrow=True,
             arrowhead=2,
         )
         fig_av.update_layout(margin=dict(l=10, r=10, t=10, b=10))
-        st.plotly_chart(fig_av, use_container_width=True)
+        st.plotly_chart(fig_av, width="stretch")
 
     with c_sub:
-        st.markdown(tr("**2. Highest Fault-Rate IP Subnets**", "**2. วงเครือข่าย (IP Subnet) ที่เสียบ่อยสุด**"))
-        st.caption(
-            tr(
-                "Separates isolated camera hardware faults from zone-wide network failures.",
-                "ช่วยแยกแยะว่าเสียแค่กล้องตัวเดียว หรือเครือข่ายล่มทั้งโซน",
-            )
-        )
+        st.subheader(tr("Worst IP subnets", "IP subnet ที่เสียบ่อยสุด"), anchor=False)
+        st.caption(tr("Single-camera faults vs zone-wide network failures", "แยกกล้องเสียตัวเดียว กับเครือข่ายล่มทั้งโซน"))
         sub_err = (
             meta_df.groupby("ip_subnet", as_index=False)[["actual_raw_image_count", "error_image_count"]]
             .sum()
@@ -125,16 +121,15 @@ def render_tab4(
             y="ip_subnet",
             orientation="h",
             hover_data=["error_image_count", "actual_raw_image_count"],
-            labels={"error_rate_pct": tr("Error Rate (%)", "อัตราภาพเสีย (%)"), "ip_subnet": "IP Subnet"},
-            height=330,
+            labels={"error_rate_pct": tr("Error rate (%)", "ภาพเสีย (%)"), "ip_subnet": ""},
+            height=400,
             color="error_rate_pct",
             color_continuous_scale="OrRd",
         )
         fig_sub.update_layout(margin=dict(l=10, r=10, t=10, b=10), showlegend=False, coloraxis_showscale=False)
-        st.plotly_chart(fig_sub, use_container_width=True)
+        st.plotly_chart(fig_sub, width="stretch")
 
-    st.divider()
-    st.markdown(tr("**3. Top 20 Maintenance Priority Cameras**", "**3. กล้องที่ควรส่งช่างซ่อมก่อน (Top 20 Maintenance Priority)**"))
+    st.subheader(tr("Repair these first", "ควรซ่อมก่อน"), anchor=False)
     disp_cols = [
         "cam_id",
         "location_en",
@@ -163,15 +158,18 @@ def render_tab4(
             loc_col: tr("Location", "จุดติดตั้ง"),
             "district": tr("District", "เขต"),
             "valid_rate_pct": tr("Uptime (%)", "ใช้งานได้ (%)"),
-            "error_image_count": tr("Faults (frames)", "ภาพเสีย (ภาพ)"),
-            "main_defects": tr("Primary Defects", "อาการหลักที่พบ"),
+            "error_image_count": tr("Faulty frames", "ภาพเสีย"),
+            "main_defects": tr("Defects", "อาการ"),
         }
     )
-    st.dataframe(slim_disp, use_container_width=True, hide_index=True)
+    st.dataframe(slim_disp.head(5), width="stretch", hide_index=True)
+    with st.expander(tr("Full priority list (top 20)", "รายการทั้งหมด (20 อันดับ)")):
+        st.dataframe(slim_disp, width="stretch", hide_index=True)
 
     st.download_button(
-        tr("📥 Download Full Maintenance Dispatch (.csv)", "📥 ดาวน์โหลดใบงานแจ้งซ่อมกล้องฉบับเต็ม (.csv)"),
+        tr("Download dispatch list (CSV)", "ดาวน์โหลดใบงานซ่อม (CSV)"),
         data=ranked[ranked["error_image_count"] > 0].to_csv(index=False).encode("utf-8"),
         file_name="bma_cctv_maintenance_dispatch.csv",
         mime="text/csv",
+        icon=":material/download:",
     )
