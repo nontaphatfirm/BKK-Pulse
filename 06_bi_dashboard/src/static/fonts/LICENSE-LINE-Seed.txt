@@ -1,0 +1,8 @@
+LINE Seed Sans TH (LINESeedSansTH_W_Rg.woff2, LINESeedSansTH_W_Bd.woff2)
+Version 1.003, web (WOFF2) build, from the official download: https://seed.line.me/
+
+Copyright LY Corp. All rights reserved.
+Released under the SIL Open Font License, Version 1.1 — https://openfontlicense.org/
+(The font files may be bundled and redistributed with software; they may not be sold by themselves.)
+
+Used by the BKK-Pulse dashboard for Thai body text (see .streamlit/config.toml, [[theme.fontFaces]]).

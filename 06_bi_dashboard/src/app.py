@@ -39,9 +39,14 @@ from tabs.tab3_weather_and_ml import (  # noqa: E402
 )
 from tabs.tab4_network_health import render_camera_health  # noqa: E402
 
-# Fonts (Figtree body, EB Garamond headings) live in .streamlit/config.toml at the repo root.
+# Fonts live in .streamlit/config.toml at the repo root: Figtree body + LINE Seed Sans TH for Thai,
+# EB Garamond headings + Noto Serif Thai for Thai. CSS below that sets font-family repeats those stacks.
 _CSS = """
 <style>
+/* Google fonts named in .streamlit/config.toml (LINE Seed Sans TH is self-hosted via [[theme.fontFaces]]).
+   The heading fonts (EB Garamond, Noto Serif Thai) load only their 700 weight, so every heading renders bold
+   whatever weight the CSS asks for (browsers fall back to the nearest available weight). */
+@import url("https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=EB+Garamond:wght@700&family=Noto+Serif+Thai:wght@700&display=swap");
 .block-container {padding-top: 1.5rem; max-width: 1360px;}
 header[data-testid="stHeader"], header [data-testid="stToolbar"] {background: transparent; pointer-events: none;}
 /* The invisible toolbar strip must not swallow clicks meant for the language switch; keep its own buttons clickable */
@@ -238,7 +243,7 @@ body.bkk-fs-lock {overflow: hidden;}
 .bkk-type-foot {margin-top: auto; padding-top: .75rem; border-top: 1px solid rgba(255,255,255,.07);
   font-size: .82rem; color: rgba(245,245,247,.5);}
 /* Section title a step above st.subheader */
-.bkk-sec-title {font-size: 2.05rem; font-weight: 700; line-height: 1.2; letter-spacing: -.01em; margin: 1.2rem 0 .1rem;}
+.bkk-sec-title {font-family: "EB Garamond", "Noto Serif Thai", serif; font-size: 2.05rem; font-weight: 600; line-height: 1.2; letter-spacing: -.01em; margin: 1.2rem 0 .1rem;}
 /* Road-type comparison table */
 .bkk-cmp {width: 100%; border-collapse: separate; border-spacing: 0; font-size: .92rem;
   background: #2C2C2E; border: 1px solid rgba(255,255,255,.08); border-radius: 22px; overflow: hidden;}
@@ -258,7 +263,7 @@ body.bkk-fs-lock {overflow: hidden;}
 /* Camera detail */
 .st-key-campanel {background: #2C2C2E; border: 1px solid rgba(255,255,255,.08); border-radius: 22px; padding: 1.1rem 1.1rem .6rem !important; margin-top: .2rem;}
 .st-key-campanel [data-testid="stExpander"] details {background: #353538;}
-.bkk-cam-title {font-family: "EB Garamond", serif; font-size: 1.85rem; line-height: 1.12; margin: 0;}
+.bkk-cam-title {font-family: "EB Garamond", "Noto Serif Thai", serif; font-size: 1.85rem; line-height: 1.12; margin: 0;}
 .bkk-cam-sub {opacity: .58; font-size: .9rem; margin: .35rem 0 .2rem;}
 .bkk-stats {display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .55rem; margin: .5rem 0 .3rem;}
 .bkk-stat {background: #3A3A3D; border-radius: 16px; padding: .7rem .85rem .75rem;}
@@ -270,8 +275,8 @@ body.bkk-fs-lock {overflow: hidden;}
 .st-key-sec-ai [data-testid="stMetric"], .st-key-sec-traffy [data-testid="stMetric"] {background: #3A3A3D; border: none !important; border-radius: 16px; padding: .7rem .9rem !important;}
 .st-key-sec-ai [data-testid="stMetricValue"], .st-key-sec-traffy [data-testid="stMetricValue"] {font-size: 1.9rem !important;}
 .st-key-sec-ai [data-testid="stExpander"] details, .st-key-sec-traffy [data-testid="stExpander"] details {background: #353538;}
-.bkk-sec {font-family: "EB Garamond", serif; font-size: 1.9rem; font-weight: 500; line-height: 1.1; margin: 0 0 .2rem;}
-.bkk-sec small {font-family: Figtree, sans-serif; font-size: .9rem; opacity: .6; font-weight: 400; margin-left: .4rem;}
+.bkk-sec {font-family: "EB Garamond", "Noto Serif Thai", serif; font-size: 1.9rem; font-weight: 500; line-height: 1.1; margin: 0 0 .2rem;}
+.bkk-sec small {font-family: Figtree, "LINE Seed Sans TH", sans-serif; font-size: .9rem; opacity: .6; font-weight: 400; margin-left: .4rem;}
 /* Frame-detail tiles with hover explanations */
 .bkk-frame {margin: .2rem 0 .3rem;}
 .bkk-frame-head {display: flex; justify-content: space-between; font-size: .85rem; opacity: .7; margin-bottom: .5rem;}
