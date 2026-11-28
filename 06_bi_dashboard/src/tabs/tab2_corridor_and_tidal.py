@@ -901,72 +901,138 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                     "Outer Freight & Weekend Roads": "#B7A1D6",
                 }.items()
             }
+            sig_cols = [
+                "morning_rush_score",
+                "midday_score",
+                "evening_rush_score",
+                "weekend_weekday_ratio",
+                "motorcycle_share",
+                "heavy_vehicle_share",
+            ]
+            # Per-type averages, keyed by the raw (English) type name from the data.
+            prof_raw = clust_df.groupby("archetype_label")[sig_cols].mean()
+            prof_raw["avg_score"] = prof_raw[["morning_rush_score", "midday_score", "evening_rush_score"]].mean(axis=1)
+
+            # Each card leads with the one number that makes this type different, plus a plain-language label.
+            card_text = {
+                "Central Motorcycle Intersections": (
+                    lambda p: f"{p['motorcycle_share'] * 100:.0f}%",
+                    tr("of vehicles are motorbikes — the most of any type", "ของรถเป็นมอเตอร์ไซค์ มากที่สุด"),
+                ),
+                "All-Day Heavy Traffic": (
+                    lambda p: f"{p['avg_score']:.0f}",
+                    tr("traffic score all day — the most jammed type", "คะแนนรถติดทั้งวัน ติดหนักที่สุด"),
+                ),
+                "Weekday Evening Outbound": (
+                    lambda p: f"{p['evening_rush_score']:.0f}",
+                    tr("evening score — peaks after work, quiet at weekends", "คะแนนช่วงเย็น พีคหลังเลิกงาน วันหยุดโล่ง"),
+                ),
+                "Outer Freight & Weekend Roads": (
+                    lambda p: f"{p['heavy_vehicle_share'] * 100:.0f}%",
+                    tr("buses & trucks — the most of any type", "เป็นรถใหญ่ มากที่สุด"),
+                ),
+            }
+            raw_order = (
+                clust_df.groupby("archetype_label")["cluster_id"].first().sort_values().index.tolist()
+            )
+            raw_counts = clust_df.groupby("archetype_label")["cam_id"].count()
+            cards_html = ""
+            for raw in raw_order:
+                p = prof_raw.loc[raw]
+                lbl = road_type_name(raw)
+                clr = archetype_colors.get(lbl, "#8EB8CC")
+                big_fmt, big_lbl = card_text.get(raw, (lambda _p: "", ""))
+                foot = tr(
+                    f"{int(raw_counts[raw])} cameras · avg score {p['avg_score']:.0f}",
+                    f"{int(raw_counts[raw])} กล้อง · คะแนนเฉลี่ย {p['avg_score']:.0f}",
+                )
+                cards_html += (
+                    f"<div class='bkk-type' style='--tone:{clr}'>"
+                    f"<div class='bkk-type-head'><span class='bkk-type-dot'></span>"
+                    f"<span class='bkk-type-name'>{html.escape(lbl)}</span></div>"
+                    f"<div class='bkk-type-big'>{big_fmt(p)}</div>"
+                    f"<div class='bkk-type-lbl'>{html.escape(big_lbl)}</div>"
+                    f"<div class='bkk-type-foot'>{html.escape(foot)}</div></div>"
+                )
+            # One grid (not 4 Streamlit columns) so every card is the same height.
+            st.markdown(f"<div class='bkk-types'>{cards_html}</div>", unsafe_allow_html=True)
+
             # Show readable, translated type names everywhere below
             clust_df = clust_df.assign(archetype_label=clust_df["archetype_label"].map(road_type_name))
             grp_counts = clust_df.groupby(["cluster_id", "archetype_label"], as_index=False)["cam_id"].count().sort_values("cluster_id")
-            desc_map = {
-                0: tr("Most motorcycles · inner-city core", "มอเตอร์ไซค์มากสุด · ใจกลางเมือง"),
-                1: tr("Morning, midday and evening alike", "เช้า กลางวัน เย็น ติดพอ ๆ กัน"),
-                2: tr("Quiet weekends · weekday evening spikes", "วันหยุดโล่ง · เย็นวันทำงานติดหนัก"),
-                3: tr("Most heavy vehicles · busy weekends", "รถใหญ่มากสุด · วันหยุดก็แน่น"),
-            }
-            cols_card = st.columns(4)
-            for idx, r in enumerate(grp_counts.itertuples()):
-                clr = archetype_colors.get(str(r.archetype_label), "#8EB8CC")
-                cols_card[idx % 4].markdown(
-                    f"<div class='bkk-type' style='--tone:{clr}'>"
-                    f"<div class='bkk-type-name'><span class='bkk-type-dot'></span>{html.escape(str(r.archetype_label))}</div>"
-                    f"<div class='bkk-type-n'>{int(r.cam_id)} <small>{html.escape(tr('cameras', 'กล้อง'))}</small></div>"
-                    f"<div class='bkk-type-desc'>{html.escape(desc_map.get(int(r.cluster_id), ''))}</div></div>",
-                    unsafe_allow_html=True,
-                )
 
             view_labels = {
                 "map": tr("Map", "แผนที่"),
                 "pca_3d": tr("3D view", "มุมมอง 3 มิติ"),
-                "physical": tr("Weekday vs weekend", "วันทำงาน เทียบ วันหยุด"),
             }
-            c_vis, c_sig = st.columns([1.25, 1.0])
+            c_vis = st.container()
             with c_vis:
                 clust_view = pick(
                     st.segmented_control,
                     tr("View", "มุมมอง"),
-                    ["map", "pca_3d", "physical"],
+                    ["map", "pca_3d"],
                     index=0,
                     format_func=lambda k: view_labels[k],
                     key="t2_clust_view",
                     label_visibility="collapsed",
                 )
                 if clust_view == "map":
+                    type_lbls = grp_counts["archetype_label"].tolist()
+                    cam_score = clust_df[["morning_rush_score", "midday_score", "evening_rush_score"]].mean(axis=1)
+                    # Dot size follows how jammed the camera is (avg score ~20 → small, ~70 → large).
+                    # (no leading "_" in these names: itertuples() renames such columns)
+                    clust_df = clust_df.assign(
+                        score_avg=cam_score, dot_size=(9 + (cam_score - 20.0) / 50.0 * 13).clip(9, 22)
+                    )
+
+                    def _hover(sub: pd.DataFrame, lbl: str) -> list[str]:
+                        return [
+                            f"<b>C{int(r.cam_id)} · {r.location_en}</b><br>"
+                            + tr(
+                                f"{lbl} · avg score {r.score_avg:.0f}<br>"
+                                f"Morning {r.morning_rush_score:.0f} · evening {r.evening_rush_score:.0f}<br>"
+                                f"Motorbikes {r.motorcycle_share*100:.0f}% · buses & trucks {r.heavy_vehicle_share*100:.0f}%",
+                                f"{lbl} · คะแนนเฉลี่ย {r.score_avg:.0f}<br>"
+                                f"เช้า {r.morning_rush_score:.0f} · เย็น {r.evening_rush_score:.0f}<br>"
+                                f"มอเตอร์ไซค์ {r.motorcycle_share*100:.0f}% · รถใหญ่ {r.heavy_vehicle_share*100:.0f}%",
+                            )
+                            for r in sub.itertuples()
+                        ]
+
                     fig_map = go.Figure()
-                    for lbl in grp_counts["archetype_label"].tolist():
+                    for lbl in type_lbls:
                         sub_c = clust_df[clust_df["archetype_label"] == lbl]
                         fig_map.add_trace(
                             go.Scattermap(
                                 lat=sub_c["lat"],
                                 lon=sub_c["lon"],
                                 mode="markers",
-                                marker=dict(size=12, color=archetype_colors.get(str(lbl), "#8EB8CC"), opacity=0.9),
+                                marker=dict(
+                                    size=sub_c["dot_size"],
+                                    color=archetype_colors.get(str(lbl), "#8EB8CC"),
+                                    opacity=0.9,
+                                ),
                                 name=f"{lbl} ({len(sub_c)})",
-                                text=[
-                                    f"<b>Cam {int(r.cam_id)}: {r.location_en}</b><br>"
-                                    + tr(
-                                        f"{lbl}<br>"
-                                        f"Traffic Score: morning {r.morning_rush_score:.0f} · evening {r.evening_rush_score:.0f}<br>"
-                                        f"Motorbikes {r.motorcycle_share*100:.0f}% · buses & trucks {r.heavy_vehicle_share*100:.0f}%",
-                                        f"{lbl}<br>"
-                                        f"คะแนนรถติด: เช้า {r.morning_rush_score:.0f} · เย็น {r.evening_rush_score:.0f}<br>"
-                                        f"มอเตอร์ไซค์ {r.motorcycle_share*100:.0f}% · รถเมล์/รถบรรทุก {r.heavy_vehicle_share*100:.0f}%",
-                                    )
-                                    for r in sub_c.itertuples()
-                                ],
+                                text=_hover(sub_c, str(lbl)),
                                 hoverinfo="text",
                             )
                         )
+
+                    # Fit the view to the cameras instead of a fixed city-wide zoom (less empty map around them).
+                    lat_lo, lat_hi = float(clust_df["lat"].min()), float(clust_df["lat"].max())
+                    lon_lo, lon_hi = float(clust_df["lon"].min()), float(clust_df["lon"].max())
+                    map_h, map_w = 480, 1150  # px, approx. rendered size
+                    zoom_lon = np.log2(map_w * 360.0 / (256.0 * max(lon_hi - lon_lo, 1e-3)))
+                    zoom_lat = np.log2(map_h * 360.0 / (256.0 * max(lat_hi - lat_lo, 1e-3) * 1.03))
+                    fit_zoom = float(min(zoom_lon, zoom_lat)) - 0.85  # padding so edge cameras aren't clipped
                     fig_map.update_layout(
-                        map=dict(style="carto-darkmatter", center=dict(lat=13.7563, lon=100.532), zoom=11.3),
-                        height=380,
-                        margin=dict(l=0, r=0, t=5, b=0),
+                        map=dict(
+                            style="carto-darkmatter",
+                            center=dict(lat=(lat_lo + lat_hi) / 2, lon=(lon_lo + lon_hi) / 2),
+                            zoom=fit_zoom,
+                        ),
+                        height=map_h,
+                        margin=dict(l=0, r=0, t=0, b=0),
                         legend=dict(orientation="h", y=0.99, x=0.01, bgcolor="rgba(17,20,24,0.72)", font=dict(color="#ffffff", size=11)),
                     )
                     st.plotly_chart(fig_map, width="stretch")
@@ -987,10 +1053,54 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                                 "pca_3": tr("Motorbikes & evenings", "มอเตอร์ไซค์ & ช่วงเย็น"),
                                 "archetype_label": tr("Type", "ประเภท"),
                             },
-                            height=380,
+                            category_orders={"archetype_label": grp_counts["archetype_label"].tolist()},
+                            height=480,
                         )
-                        fig_3d.update_traces(marker=dict(size=5))
-                        fig_3d.update_layout(margin=dict(l=0, r=0, t=10, b=0), legend=dict(orientation="h", y=-0.05))
+                        fig_3d.update_traces(marker=dict(size=5, line=dict(width=0)))
+                        # Highlight each type's cluster: a translucent hull around its core points (the 90% nearest
+                        # its centre, so a few outliers don't balloon the shape). No centre labels — the centres sit
+                        # close together and the names overlap; the legend names the colours.
+                        # Same legendgroup as the points, so clicking a legend entry shows/hides the whole group.
+                        for lbl in grp_counts["archetype_label"].tolist():
+                            pts = clust_df.loc[clust_df["archetype_label"] == lbl, ["pca_1", "pca_2", "pca_3"]].to_numpy(dtype=float)
+                            pts = pts[np.isfinite(pts).all(axis=1)]
+                            if len(pts) < 4:
+                                continue
+                            ctr = pts.mean(axis=0)
+                            dist = np.linalg.norm(pts - ctr, axis=1)
+                            core = pts[dist <= np.quantile(dist, 0.9)]
+                            clr = archetype_colors.get(str(lbl), "#8EB8CC")
+                            if len(core) >= 4:
+                                fig_3d.add_trace(
+                                    go.Mesh3d(
+                                        x=core[:, 0], y=core[:, 1], z=core[:, 2], alphahull=0,
+                                        color=clr, opacity=0.2, flatshading=True,
+                                        lighting=dict(ambient=0.9, diffuse=0.2, specular=0.0),
+                                        hoverinfo="skip", showlegend=False, legendgroup=str(lbl),
+                                    )
+                                )
+                        # Dark, low-contrast box instead of Plotly's light default; PCA tick numbers carry no meaning.
+                        # Opaque colours: WebGL 3D scenes don't reliably honour alpha in axis backgrounds.
+                        axis_style = dict(
+                            backgroundcolor="#1A1C22",
+                            showbackground=True,
+                            gridcolor="#2C2F37",
+                            zerolinecolor="#3A3E48",
+                            showticklabels=False,
+                            showspikes=False,
+                            title_font=dict(size=13, color="rgba(245,245,247,0.75)"),
+                        )
+                        fig_3d.update_layout(
+                            scene=dict(xaxis=axis_style, yaxis=axis_style, zaxis=axis_style, bgcolor="rgba(0,0,0,0)"),
+                            paper_bgcolor="rgba(0,0,0,0)",
+                            margin=dict(l=0, r=0, t=10, b=0),
+                            # 2 × 2 legend instead of 3 + 1
+                            legend=dict(
+                                title=None, orientation="h", yanchor="top", y=0.0, x=0.5, xanchor="center",
+                                # 34% per entry → exactly 2 per row at any width
+                                entrywidth=0.34, entrywidthmode="fraction", font=dict(size=13),
+                            ),
+                        )
                         st.plotly_chart(fig_3d, width="stretch")
                     else:
                         fig_pca = px.scatter(
@@ -1003,118 +1113,49 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                             height=380,
                         )
                         st.plotly_chart(fig_pca, width="stretch")
-                else:
-                    plot_df = clust_df.copy()
-                    plot_df["avg_ci"] = plot_df[["morning_rush_score", "midday_score", "evening_rush_score"]].mean(axis=1)
-                    plot_df["moto_pct"] = (plot_df["motorcycle_share"] * 100.0).round(1)
-                    fig_phys = px.scatter(
-                        plot_df,
-                        x="avg_ci",
-                        y="weekend_weekday_ratio",
-                        size="moto_pct",
-                        color="archetype_label",
-                        color_discrete_map=archetype_colors,
-                        hover_name="location_en",
-                        hover_data=["cam_id", "district", "moto_pct"],
-                        labels={
-                            "avg_ci": tr("Avg daytime Traffic Score", "คะแนนรถติดเฉลี่ยกลางวัน"),
-                            "weekend_weekday_ratio": tr("Weekend traffic vs weekday (1 = same)", "รถวันหยุดเทียบวันทำงาน (1 = เท่ากัน)"),
-                            "moto_pct": tr("Motorbikes %", "มอเตอร์ไซค์ %"),
-                            "archetype_label": tr("Type", "ประเภท"),
-                        },
-                        height=380,
-                    )
-                    fig_phys.add_hline(y=0.80, line_dash="dot", line_color="#94a3b8")
-                    fig_phys.update_layout(margin=dict(l=10, r=10, t=10, b=10), legend=dict(orientation="h", y=-0.22))
-                    st.plotly_chart(fig_phys, width="stretch")
 
-            with c_sig:
-                st.markdown(tr("#### What sets each type apart", "#### จุดเด่นของแต่ละประเภท"))
-                st.caption(
-                    tr(
-                        "Red = higher than the other types · blue = lower. Weekend column: 1.0× = as busy as weekdays, below 0.7× = much quieter.",
-                        "แดง = สูงกว่าประเภทอื่น · น้ำเงิน = ต่ำกว่า · ช่องวันหยุด: 1.0× = แน่นเท่าวันทำงาน, ต่ำกว่า 0.7× = โล่งกว่ามาก",
+            # ── "What sets each type apart": real numbers side by side, a mini bar per cell, top value in bold ──
+            st.markdown(
+                f"<div class='bkk-sec-title'>{html.escape(tr('What sets each type apart', 'จุดเด่นของแต่ละประเภท'))}</div>",
+                unsafe_allow_html=True,
+            )
+            st.caption(tr("Bold = emphasize", "ตัวหนา = จุดเด่น"))
+            cmp_cols = (
+                # column key, header, value -> display text
+                ("morning_rush_score", tr("Morning", "เช้า"), lambda v: f"{v:.0f}"),
+                ("midday_score", tr("Midday", "กลางวัน"), lambda v: f"{v:.0f}"),
+                ("evening_rush_score", tr("Evening", "เย็น"), lambda v: f"{v:.0f}"),
+                ("weekend_weekday_ratio", tr("Weekend vs weekday", "วันหยุด เทียบวันทำงาน"), lambda v: f"{v * 100:.0f}%"),
+                ("motorcycle_share", tr("Motorbikes", "มอเตอร์ไซค์"), lambda v: f"{v * 100:.0f}%"),
+                ("heavy_vehicle_share", tr("Buses & trucks", "รถใหญ่"), lambda v: f"{v * 100:.0f}%"),
+            )
+            col_max = {c: float(prof_raw[c].max()) for c, _, _ in cmp_cols}
+            # Emphasised cells = the highest in each column, plus each type's defining trait even when another
+            # type scores higher (e.g. "Evening Outbound" peaks in the evening, though "All-Day Jam" is higher).
+            extra_emphasis = {("Weekday Evening Outbound", "evening_rush_score")}
+            head_grp = (
+                "<tr><th></th>"
+                f"<th class='grp' colspan='3'>{html.escape(tr('Traffic score (0–100)', 'คะแนนรถติด (0–100)'))}</th>"
+                f"<th class='grp'>{html.escape(tr('Weekend', 'วันหยุด'))}</th>"
+                f"<th class='grp' colspan='2'>{html.escape(tr('Vehicle mix', 'สัดส่วนรถ'))}</th></tr>"
+            )
+            head = "<tr><th></th>" + "".join(f"<th>{html.escape(h)}</th>" for _, h, _ in cmp_cols) + "</tr>"
+            body = ""
+            for raw in raw_order:
+                p = prof_raw.loc[raw]
+                lbl = road_type_name(raw)
+                clr = archetype_colors.get(lbl, "#8EB8CC")
+                cells = ""
+                for c, _, fmt in cmp_cols:
+                    v = float(p[c])
+                    top = " top" if np.isclose(v, col_max[c]) or (raw, c) in extra_emphasis else ""
+                    pct = 100.0 * v / col_max[c] if col_max[c] > 0 else 0.0
+                    cells += (
+                        f"<td><div class='v{top}'>{fmt(v)}</div>"
+                        f"<div class='bar'><div class='{top.strip()}' style='width:{pct:.0f}%'></div></div></td>"
                     )
-                )
-                sig_cols = [
-                    "morning_rush_score",
-                    "midday_score",
-                    "evening_rush_score",
-                    "weekend_weekday_ratio",
-                    "motorcycle_share",
-                    "heavy_vehicle_share",
-                ]
-                sig_labels = [
-                    tr("Morning", "เช้า"),
-                    tr("Midday", "กลางวัน"),
-                    tr("Evening", "เย็น"),
-                    tr("Weekend", "วันหยุด"),
-                    tr("Motorbikes", "มอเตอร์ไซค์"),
-                    tr("Buses & trucks", "รถใหญ่"),
-                ]
-                prof = clust_df.groupby(["cluster_id", "archetype_label"], as_index=False)[sig_cols].mean().sort_values("cluster_id")
-                vals_mat = prof[sig_cols].to_numpy(dtype=float)
-                col_std = np.where(vals_mat.std(axis=0) > 1e-9, vals_mat.std(axis=0), 1.0)
-                z_mat = (vals_mat - vals_mat.mean(axis=0)) / col_std
-
-                text_mat = []
-                for row_v in vals_mat:
-                    text_mat.append([
-                        f"{row_v[0]:.0f}",
-                        f"{row_v[1]:.0f}",
-                        f"{row_v[2]:.0f}",
-                        f"{row_v[3]:.2f}×",
-                        f"{row_v[4]*100:.0f}%",
-                        f"{row_v[5]*100:.1f}%",
-                    ])
-
-                y_names = [f"{r.archetype_label} ({int(grp_counts.set_index('archetype_label').loc[r.archetype_label, 'cam_id'])})" for r in prof.itertuples()]
-                fig_sig = go.Figure(
-                    data=go.Heatmap(
-                        z=z_mat,
-                        x=sig_labels,
-                        y=y_names,
-                        text=text_mat,
-                        texttemplate="%{text}",
-                        colorscale=DIVERGING_SCALE,
-                        zmid=0,
-                        showscale=False,
-                        hovertemplate="<b>%{y}</b><br>%{x}: %{text}<extra></extra>",
-                    )
-                )
-                fig_sig.update_layout(height=380, margin=dict(l=10, r=10, t=10, b=10))
-                st.plotly_chart(fig_sig, width="stretch")
-
-            with st.expander(tr("Average numbers by type", "ค่าเฉลี่ยของแต่ละประเภท")):
-                summary_tbl = (
-                    clust_df.groupby(["cluster_id", "archetype_label"], as_index=False)
-                    .agg(
-                        n_cams=("cam_id", "count"),
-                        morning=("morning_rush_score", "mean"),
-                        midday=("midday_score", "mean"),
-                        evening=("evening_rush_score", "mean"),
-                        wknd_pct=("weekend_weekday_ratio", lambda s: s.mean() * 100.0),
-                        moto_pct=("motorcycle_share", lambda s: s.mean() * 100.0),
-                        heavy_pct=("heavy_vehicle_share", lambda s: s.mean() * 100.0),
-                        avg_pois=("poi_total_count", "mean"),
-                    )
-                    .round(1)
-                    .rename(
-                        columns={
-                            "archetype_label": tr("Type", "ประเภท"),
-                            "n_cams": tr("Cameras", "กล้อง"),
-                            "morning": tr("Morning score", "คะแนนช่วงเช้า"),
-                            "midday": tr("Midday score", "คะแนนกลางวัน"),
-                            "evening": tr("Evening score", "คะแนนช่วงเย็น"),
-                            "wknd_pct": tr("Weekend vs weekday (%)", "วันหยุดเทียบวันทำงาน (%)"),
-                            "moto_pct": tr("Motorbikes %", "มอเตอร์ไซค์ %"),
-                            "heavy_pct": tr("Buses & trucks %", "รถใหญ่ %"),
-                            "avg_pois": tr("Places within 500 m", "สถานที่ในรัศมี 500 ม."),
-                        }
-                    )
-                    .drop(columns=["cluster_id"])
-                )
-                st.dataframe(summary_tbl, width="stretch", hide_index=True)
+                body += f"<tr style='--tone:{clr}'><td class='type'><i></i>{html.escape(lbl)}</td>{cells}</tr>"
+            st.markdown(f"<table class='bkk-cmp'><thead>{head_grp}{head}</thead><tbody>{body}</tbody></table>", unsafe_allow_html=True)
         else:
             st.info(tr("Road-type data missing — run stage 04 first.", "ไม่พบข้อมูลประเภทถนน · รัน stage 04 ก่อน"))
 

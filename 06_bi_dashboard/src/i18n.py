@@ -108,10 +108,10 @@ ROAD_NAMES: dict[str, tuple[str, str]] = {
 }
 
 ROAD_TYPE_NAMES: dict[str, tuple[str, str]] = {
-    "Central Motorcycle Intersections": ("Inner-city motorbike junctions", "แยกใจกลางเมือง มอเตอร์ไซค์เยอะ"),
-    "All-Day Heavy Traffic": ("Busy all day", "ติดเกือบทั้งวัน"),
-    "Weekday Evening Outbound": ("Evening rush out of town", "ติดขาออกเมืองช่วงเย็น"),
-    "Outer Freight & Weekend Roads": ("Outer roads: trucks & weekends", "ถนนรอบนอก รถบรรทุกเยอะ วันหยุดก็แน่น"),
+    "Central Motorcycle Intersections": ("Motorbike Intersections", "ทางแยกมอเตอร์ไซค์"),
+    "All-Day Heavy Traffic": ("All-Day Jam", "ติดทั้งวัน"),
+    "Weekday Evening Outbound": ("Evening Outbound", "ติดขาออกช่วงเย็น"),
+    "Outer Freight & Weekend Roads": ("Trucks & Weekends", "รถใหญ่ & วันหยุด"),
 }
 
 PAIR_NAMES: dict[str, tuple[str, str]] = {

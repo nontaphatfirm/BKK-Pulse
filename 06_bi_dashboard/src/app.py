@@ -224,12 +224,35 @@ html {scroll-behavior: smooth;}
 }
 body.bkk-fs-lock {overflow: hidden;}
 /* Road-type cards */
-.bkk-type {background: #2C2C2E; border: 1px solid rgba(255,255,255,.08); border-radius: 22px; padding: 1rem 1.15rem 1.05rem; height: 100%; margin-bottom: 1rem;}
-.bkk-type-name {display: flex; gap: .5rem; align-items: flex-start; font-weight: 600; font-size: 1rem; line-height: 1.35; min-height: 2.7em;}
-.bkk-type-dot {flex: none; width: .7rem; height: .7rem; border-radius: 50%; background: var(--tone); margin-top: .35rem;}
-.bkk-type-n {font-size: 2.2rem; font-weight: 700; line-height: 1.15; margin-top: .4rem;}
-.bkk-type-n small {font-size: .95rem; font-weight: 500; opacity: .65;}
-.bkk-type-desc {font-size: .88rem; opacity: .65; margin-top: .2rem;}
+/* One grid for all four cards → equal heights; wraps to 2×2 / 1 column on narrow screens */
+.bkk-types {display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin: .2rem 0 1.2rem;}
+.bkk-type {
+  background: #2C2C2E; border: 1px solid rgba(255,255,255,.08); border-radius: 22px;
+  padding: 1.15rem 1.25rem 1rem; display: flex; flex-direction: column;
+}
+.bkk-type-head {display: flex; align-items: center; gap: .55rem; min-height: 2.8em;}
+.bkk-type-dot {flex: none; width: .65rem; height: .65rem; border-radius: 50%; background: var(--tone);}
+.bkk-type-name {font-weight: 600; font-size: 1rem; line-height: 1.35;}
+.bkk-type-big {font-size: 2.6rem; font-weight: 700; line-height: 1.05; color: var(--tone); margin-top: .9rem; letter-spacing: -.01em;}
+.bkk-type-lbl {font-size: .9rem; line-height: 1.4; color: rgba(245,245,247,.62); margin-top: .25rem; min-height: 2.8em;}
+.bkk-type-foot {margin-top: auto; padding-top: .75rem; border-top: 1px solid rgba(255,255,255,.07);
+  font-size: .82rem; color: rgba(245,245,247,.5);}
+/* Section title a step above st.subheader */
+.bkk-sec-title {font-size: 2.05rem; font-weight: 700; line-height: 1.2; letter-spacing: -.01em; margin: 1.2rem 0 .1rem;}
+/* Road-type comparison table */
+.bkk-cmp {width: 100%; border-collapse: separate; border-spacing: 0; font-size: .92rem;
+  background: #2C2C2E; border: 1px solid rgba(255,255,255,.08); border-radius: 22px; overflow: hidden;}
+.bkk-cmp th {font-weight: 500; font-size: .8rem; color: rgba(245,245,247,.6); text-align: left; padding: .75rem .8rem .35rem; border: none;}
+.bkk-cmp th.grp {font-size: .74rem; letter-spacing: .04em; text-transform: uppercase; color: rgba(245,245,247,.42); padding-bottom: 0;}
+.bkk-cmp td {padding: .6rem .8rem; border: none; border-top: 1px solid rgba(255,255,255,.06); vertical-align: middle;}
+.bkk-cmp td.type {font-weight: 600; white-space: nowrap;}
+.bkk-cmp td.type i {display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; margin-right: .5rem; background: var(--tone);}
+/* Non-top values recede; the highest per column stands out (bright, bold, larger, full-colour bar) */
+.bkk-cmp .v {color: rgba(245,245,247,.38); font-variant-numeric: tabular-nums;}
+.bkk-cmp .v.top {color: #FFFFFF; font-weight: 800; font-size: 1.12rem;}
+.bkk-cmp .bar {height: 5px; border-radius: 99px; background: rgba(255,255,255,.05); margin-top: .3rem;}
+.bkk-cmp .bar > div {height: 100%; border-radius: 99px; background: var(--tone); opacity: .25;}
+.bkk-cmp .bar > div.top {opacity: 1; box-shadow: 0 0 8px var(--tone);}
 /* "All cameras" section */
 .st-key-allcams {gap: 1.1rem !important; padding-top: .3rem;}
 /* Camera detail */
@@ -281,7 +304,7 @@ h3 {margin-top: .6rem;}
   [data-testid="stVerticalBlock"], [data-testid="stMetric"], [data-testid="stAlertContainer"],
   [data-testid="stExpander"] details, [data-testid="stDataFrameResizable"],
   [data-testid="stPlotlyChart"], [data-testid="stImage"] img,
-  [data-testid="stMarkdownContainer"] div[style*="border-radius"], .bkk-tile, .bkk-kpi, .bkk-stat, .bkk-ranks, .bkk-type,
+  [data-testid="stMarkdownContainer"] div[style*="border-radius"], .bkk-tile, .bkk-kpi, .bkk-stat, .bkk-ranks, .bkk-type, .bkk-cmp,
   .st-key-campick, .st-key-campanel, .st-key-sec-ai, .st-key-sec-traffy {
     corner-shape: squircle; border-radius: 24px !important;
   }
