@@ -11,10 +11,11 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from i18n import get_lang, pair_name, pick, road_name, road_type_name, tr
+from i18n import PAIR_NAMES, get_lang, pair_name, pick, road_name, road_type_name, tr
 from ui_helpers import DIVERGING_SCALE, SEQUENTIAL_SCALE, ci_badge, page_header
 
 _GRID = "rgba(148,163,184,0.2)"
+PAIR_NAMES_EN = {k: v[0] for k, v in PAIR_NAMES.items()}  # CSV export stays in English
 
 
 def _slot_end(t: str) -> str:
@@ -94,6 +95,54 @@ def _find_crossover_hours(hours: np.ndarray, diff: np.ndarray) -> list[float]:
 def _fmt_hour_hm(hr_float: float) -> str:
     tot_m = int(round(hr_float * 60))
     return f"{tot_m // 60:02d}:{tot_m % 60:02d}"
+
+
+# Same rule as stage 04 (analyze_corridor_and_tidal.py): one side clearly heavier and actually jammed.
+_TIDAL_IMBALANCE_MIN = 0.40
+_TIDAL_JAM_MIN = 40.0
+_LANE_MIN_WINDOW = 30  # minutes — shorter blips aren't worth switching a lane for
+_LANE_MAX_GAP = 20  # minutes — one missing 10-min slot doesn't split a window
+
+
+def _reversible_schedule(fb_sub: pd.DataFrame) -> pd.DataFrame:
+    """Time windows when each camera pair should open a reversible lane, on a typical day.
+
+    Averages each 10-minute slot over the days given, flags slots where one direction is clearly heavier
+    (|imbalance| > 0.40) and jammed (score >= 40), then merges consecutive same-direction slots into windows.
+    Returns pair_id, direction ('in' / 'out'), start_min, end_min, peak (worst score on the heavy side).
+    """
+    cols = ["pair_id", "direction", "start_min", "end_min", "peak"]
+    if fb_sub.empty:
+        return pd.DataFrame(columns=cols)
+    g = fb_sub.groupby(["pair_id", "time_bin"], as_index=False)[["congestion_inbound", "congestion_outbound"]].mean()
+    g["m"] = g["time_bin"].str[:2].astype(int) * 60 + g["time_bin"].str[3:].astype(int)
+    g = g[g["m"] < 21 * 60]
+    c_in, c_out = g["congestion_inbound"], g["congestion_outbound"]
+    imb = (c_in - c_out) / (c_in + c_out + 1e-6)
+    jammed = np.maximum(c_in, c_out) >= _TIDAL_JAM_MIN
+    g["dir"] = np.where(jammed & (imb > _TIDAL_IMBALANCE_MIN), "in", np.where(jammed & (imb < -_TIDAL_IMBALANCE_MIN), "out", ""))
+    g["heavy"] = np.where(g["dir"] == "in", c_in, c_out)
+
+    rows: list[dict] = []
+    for pair, s in g[g["dir"] != ""].sort_values("m").groupby("pair_id"):
+        cur: dict | None = None
+        for r in s.itertuples():
+            if cur and r.dir == cur["direction"] and r.m - cur["last"] <= _LANE_MAX_GAP:
+                cur["last"], cur["peak"] = r.m, max(cur["peak"], r.heavy)
+            else:
+                if cur:
+                    rows.append(cur)
+                cur = {"pair_id": pair, "direction": r.dir, "start_min": r.m, "last": r.m, "peak": r.heavy}
+        if cur:
+            rows.append(cur)
+    out = pd.DataFrame(rows, columns=[*cols, "last"])
+    out["end_min"] = out["last"] + 10
+    out = out[out["end_min"] - out["start_min"] >= _LANE_MIN_WINDOW]
+    return out[cols].sort_values(["pair_id", "start_min"]).reset_index(drop=True)
+
+
+def _hm(m: int) -> str:
+    return f"{int(m) // 60:02d}:{int(m) % 60:02d}"
 
 
 def _render_corridor_period_profile(
@@ -675,49 +724,103 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                     st.plotly_chart(fig_div, width="stretch")
 
         st.divider()
-        st.subheader(tr("Where a reversible lane would help", "จุดที่ควรเปิดช่องทางพิเศษ (เลนสวน)"), anchor=False)
+        st.subheader(tr("When to open a reversible lane", "ควรเปิดเลนสวนช่วงไหน"), anchor=False)
         if not fb_df.empty:
             fb_sub_all = fb_df[(fb_df["is_weekend"] == tidal_wknd) & (fb_df["hour"] <= 20)].copy()
             fb_sub_all["net_diff"] = fb_sub_all["congestion_inbound"] - fb_sub_all["congestion_outbound"]
 
+            # ── Schedule: one row per camera pair, bars = when to open the lane and which way ──────────
+            day_word = tidal_day_labels[tidal_day]
             st.caption(
                 tr(
-                    "6 spots with a camera on each side of the road. Red = traffic into the city is heavier (add a lane inbound) · "
-                    "Blue = traffic out of the city is heavier (add a lane outbound)",
-                    "6 จุดที่มีกล้องทั้งสองฝั่งถนน · แดง = ขาเข้าเมืองติดกว่า (ควรเปิดช่องทางพิเศษขาเข้า) · "
-                    "น้ำเงิน = ขาออกเมืองติดกว่า (ควรเปิดช่องทางพิเศษขาออก)",
+                    f"Typical {day_word.lower()} · open when one side is clearly more jammed for 30+ min",
+                    f"{day_word}ทั่วไป · เปิดเมื่อฝั่งหนึ่งติดกว่าอีกฝั่งชัดเจนต่อเนื่อง 30 นาทีขึ้นไป",
                 )
             )
-            fb_piv = (
-                fb_sub_all.groupby(["pair_id", "hour"], as_index=False)["net_diff"]
-                .mean()
-                .pivot(index="pair_id", columns="hour", values="net_diff")
-            )
-            fb_piv.index = [pair_name(i) for i in fb_piv.index]
-            arr_fb = fb_piv.to_numpy(dtype=float)
-            fb_zmax = max(20.0, float(np.nanmax(np.abs(arr_fb))) if np.isfinite(arr_fb).any() else 35.0)
-            fig_fb_hm = px.imshow(
-                fb_piv.round(1),
-                aspect="auto",
-                color_continuous_scale=DIVERGING_SCALE,
-                zmin=-fb_zmax,
-                zmax=fb_zmax,
-                labels=dict(
-                    x=tr("Hour", "ชั่วโมง"),
-                    y="",
-                    color=tr("Into − out", "เข้า − ออก"),
+            sched = _reversible_schedule(fb_sub_all)
+            pair_ids = sorted(fb_df["pair_id"].unique().tolist())
+            pair_lbls = [pair_name(p) for p in pair_ids]
+            lane_style = {
+                "in": (tr("Extra lane into the city", "เพิ่มเลนขาเข้าเมือง"), "#D9786F"),
+                "out": (tr("Extra lane out of the city", "เพิ่มเลนขาออกเมือง"), "#7FA0C9"),
+            }
+            fig_sched = go.Figure()
+            for d_key, (d_name, d_col) in lane_style.items():
+                part = sched[sched["direction"] == d_key]
+                fig_sched.add_trace(
+                    go.Bar(
+                        orientation="h",
+                        y=[pair_name(p) for p in part["pair_id"]],
+                        base=(part["start_min"] / 60.0).tolist(),
+                        x=((part["end_min"] - part["start_min"]) / 60.0).tolist(),
+                        name=d_name,
+                        marker=dict(color=d_col, line=dict(width=0)),
+                        width=0.55,
+                        text=[f"{_hm(a)}–{_hm(b)}" for a, b in zip(part["start_min"], part["end_min"])],
+                        textposition="outside",  # beside the bar, so short windows stay readable
+                        textangle=0,
+                        cliponaxis=False,
+                        textfont=dict(color="#F5F5F7", size=13),
+                        customdata=[
+                            (f"{_hm(a)}–{_hm(b)}", f"{pk:.0f}") for a, b, pk in zip(part["start_min"], part["end_min"], part["peak"])
+                        ],
+                        hovertemplate=(
+                            "<b>%{y}</b><br>%{customdata[0]}" + (" น." if get_lang() == "th" else "") + f" · {d_name}<br>"
+                            + tr("Worst jam on the busy side", "ฝั่งที่ติดหนักสุด") + ": %{customdata[1]}/100<extra></extra>"
+                        ),
+                    )
+                )
+            for t0, t1 in ((7.0, 9.5), (16.5, 19.5)):  # rush hours, for context
+                fig_sched.add_vrect(x0=t0, x1=t1, fillcolor="rgba(212,165,116,0.05)", line_width=0, layer="below")
+            fig_sched.update_layout(
+                height=56 * len(pair_ids) + 90,
+                barmode="overlay",
+                margin=dict(l=10, r=10, t=10, b=10),
+                xaxis=dict(
+                    range=[6, 21], tickmode="array", tickvals=list(range(6, 22)),
+                    ticktext=[f"{h:02d}:00" if get_lang() == "en" else f"{h} น." for h in range(6, 22)],
+                    showgrid=True, gridcolor=_GRID, zeroline=False,
                 ),
-                height=260,
+                yaxis=dict(categoryorder="array", categoryarray=pair_lbls, autorange="reversed", title=None, tickfont=dict(size=13)),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
+                hoverlabel=dict(align="left"),
             )
-            fig_fb_hm.update_layout(margin=dict(l=10, r=10, t=10, b=10))
-            st.plotly_chart(fig_fb_hm, width="stretch")
+            st.plotly_chart(fig_sched, width="stretch")
 
-            with st.expander(tr("Look at one spot hour by hour", "ดูทีละจุด รายชั่วโมง")):
-                pairs = sorted(fb_df["pair_id"].unique().tolist())
-                sel_pair = st.selectbox(
+            # The evidence behind the schedule, kept out of the way: all spots hour by hour, then one spot in detail.
+            with st.expander(tr("See the hourly data", "ดูข้อมูลรายชั่วโมง")):
+                st.caption(tr("All spots · red = into the city heavier · blue = out of the city heavier", "ทุกจุด · แดง = ขาเข้าติดกว่า · น้ำเงิน = ขาออกติดกว่า"))
+                fb_piv = (
+                    fb_sub_all.groupby(["pair_id", "hour"], as_index=False)["net_diff"]
+                    .mean()
+                    .pivot(index="pair_id", columns="hour", values="net_diff")
+                )
+                fb_piv.index = [pair_name(i) for i in fb_piv.index]
+                arr_fb = fb_piv.to_numpy(dtype=float)
+                fb_zmax = max(20.0, float(np.nanmax(np.abs(arr_fb))) if np.isfinite(arr_fb).any() else 35.0)
+                fig_fb_hm = px.imshow(
+                    fb_piv.round(1),
+                    aspect="auto",
+                    color_continuous_scale=DIVERGING_SCALE,
+                    zmin=-fb_zmax,
+                    zmax=fb_zmax,
+                    labels=dict(
+                        x=tr("Hour", "ชั่วโมง"),
+                        y="",
+                        color=tr("Into − out", "เข้า − ออก"),
+                    ),
+                    height=260,
+                )
+                fig_fb_hm.update_layout(margin=dict(l=10, r=10, t=10, b=10))
+                st.plotly_chart(fig_fb_hm, width="stretch")
+
+                pairs =sorted(fb_df["pair_id"].unique().tolist())
+                pair_opt_labels = {p: pair_name(p) for p in pairs}  # fixed per run, like the road picker
+                sel_pair = pick(  # pick(): translated labels stay valid when the language flips
+                    st.selectbox,
                     tr("Spot", "จุด"),
                     pairs,
-                    format_func=pair_name,
+                    format_func=lambda p: pair_opt_labels.get(p, str(p)),
                     key="t2_fb_pair",
                 )
                 fb_pair = fb_sub_all[fb_sub_all["pair_id"] == sel_pair].copy()
@@ -727,17 +830,12 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                         .mean()
                         .sort_values("hour")
                     )
-                    rev_slots_pair = int(fb_pair["is_congested_reversible_candidate"].sum())
                     max_in_row = h_fb.loc[h_fb["net_diff"].idxmax()]
                     max_out_row = h_fb.loc[h_fb["net_diff"].idxmin()]
                     st.caption(
                         tr(
-                            f"A reversible lane would help in **{rev_slots_pair}** 10-minute slots · "
-                            f"busiest into the city at **{int(max_in_row['hour']):02d}:00** · "
-                            f"busiest out of the city at **{int(max_out_row['hour']):02d}:00**",
-                            f"ควรเปิดช่องทางพิเศษ **{rev_slots_pair}** ช่วง (ช่วงละ 10 นาที) · "
-                            f"ขาเข้าเมืองติดสุด **{int(max_in_row['hour']):02d}:00 น.** · "
-                            f"ขาออกเมืองติดสุด **{int(max_out_row['hour']):02d}:00 น.**",
+                            f"Into the city peaks **{int(max_in_row['hour']):02d}:00** · out of the city peaks **{int(max_out_row['hour']):02d}:00**",
+                            f"ขาเข้าติดสุด **{int(max_in_row['hour']):02d}:00 น.** · ขาออกติดสุด **{int(max_out_row['hour']):02d}:00 น.**",
                         )
                     )
 
@@ -762,13 +860,26 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                     )
                     st.plotly_chart(fig_p, width="stretch")
 
-            rev_windows = fb_df[fb_df["is_congested_reversible_candidate"]].copy()
+            # Download = the schedule shown above, for weekdays and weekends.
+            dl_parts = []
+            for wk, day_lbl in ((False, "Weekday"), (True, "Weekend")):
+                part = _reversible_schedule(fb_df[(fb_df["is_weekend"] == wk) & (fb_df["hour"] <= 20)])
+                dl_parts.append(part.assign(day=day_lbl))
+            dl = pd.concat(dl_parts, ignore_index=True)
+            dl = pd.DataFrame(
+                {
+                    "day": dl["day"],
+                    "spot": [PAIR_NAMES_EN.get(p, p) for p in dl["pair_id"]],
+                    "pair_id": dl["pair_id"],
+                    "open_lane": dl["direction"].map({"in": "into city", "out": "out of city"}),
+                    "start": dl["start_min"].map(_hm),
+                    "end": dl["end_min"].map(_hm),
+                    "worst_jam_score": dl["peak"].round(0),
+                }
+            )
             st.download_button(
-                tr(
-                    f"Download reversible-lane schedule · {len(rev_windows):,} time slots (CSV)",
-                    f"ดาวน์โหลดตารางเวลาเปิดช่องทางพิเศษ · {len(rev_windows):,} ช่วง (CSV)",
-                ),
-                data=rev_windows[["pair_id", "corridor", "location_en", "timestamp", "time_bin", "congestion_inbound", "congestion_outbound", "tidal_imbalance", "recommended_direction"]].to_csv(index=False).encode("utf-8"),
+                tr("Download schedule (CSV)", "ดาวน์โหลดตารางเลนสวน (CSV)"),
+                data=dl.to_csv(index=False).encode("utf-8"),
                 file_name="bma_reversible_lane_schedule.csv",
                 mime="text/csv",
                 icon=":material/download:",
