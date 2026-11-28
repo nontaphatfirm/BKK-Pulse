@@ -17,6 +17,7 @@ from data_loader import (
 )
 from i18n import get_lang, pick, pick_many, tr
 from ui_helpers import (
+    SEQUENTIAL_SCALE,
     ci_badge,
     format_forward_30m_breakdown,
     load_display_frame_image,
@@ -142,7 +143,7 @@ def _render(
                 sc1, sc2, sc3 = st.columns([2.0, 1.0, 1.0])
                 sim_cam = sc1.selectbox(tr("Intersection", "แยก"), sim_cams, index=sim_def_idx, format_func=lambda c: sim_lbls.get(c, str(c)), key="t3_sim_cam")
                 sim_hour = sc2.slider(tr("Hour", "ชั่วโมง"), 6, 21, 17, key="t3_sim_hr")
-                sim_ci = sc3.slider(tr("Current CI", "CI ตอนนี้"), 0, 100, 48, 2, key="t3_sim_ci")
+                sim_ci = sc3.slider(tr("Traffic Score now", "คะแนนรถติดตอนนี้"), 0, 100, 48, 2, key="t3_sim_ci")
 
                 rain_preset = pick(
                     st.segmented_control,
@@ -210,19 +211,19 @@ def _render(
                             tr(f"Rain · {eff_rain:.0f} mm/h", f"ฝน · {eff_rain:.0f} mm/h"),
                         ],
                         y=[pred_dry, pred_sim],
-                        marker_color=["#38bdf8", "#f97316"],
+                        marker_color=["#8EB8CC", "#E3A06F"],
                         text=[f"{pred_dry}", f"{pred_sim} ({rain_diff:+d})"],
                         textposition="outside",
                         width=0.45,
                     )
                 ]
             )
-            fig_bar.add_hline(y=75, line_dash="dot", line_color="#ef4444", annotation_text=tr("Gridlock 75", "ติดหนัก 75"))
+            fig_bar.add_hline(y=75, line_dash="dot", line_color="#D9786F", annotation_text=tr("Gridlock 75", "ติดหนัก 75"))
             fig_bar.update_layout(
                 height=280,
                 margin=dict(l=10, r=10, t=25, b=10),
                 yaxis_range=[0, 110],
-                yaxis_title=tr("Predicted CI", "CI คาดการณ์"),
+                yaxis_title=tr("Predicted Traffic Score", "คะแนนรถติดคาดการณ์"),
             )
             st.plotly_chart(fig_bar, width="stretch")
             st.caption(
@@ -243,8 +244,8 @@ def _render(
             st.subheader(tr("Top 10 rain-vulnerable junctions", "10 แยกที่แพ้ฝนที่สุด"), anchor=False)
             st.caption(
                 tr(
-                    "Score = rain CI surge + recovery time + 6-month flood reports",
-                    "คะแนน = CI ที่เพิ่มตอนฝน + เวลาฟื้นตัว + แจ้งน้ำท่วม 6 เดือน",
+                    "Score = extra traffic in rain + recovery time + 6-month flood reports",
+                    "คะแนน = รถติดเพิ่มตอนฝน + เวลาฟื้นตัว + แจ้งน้ำท่วม 6 เดือน",
                 )
             )
             if not rain_rank_df.empty:
@@ -255,7 +256,7 @@ def _render(
                     x="vulnerability_score",
                     y="label",
                     color="vulnerability_score",
-                    color_continuous_scale="OrRd",
+                    color_continuous_scale=SEQUENTIAL_SCALE,
                     orientation="h",
                     hover_data=["district", "delta_congestion_rain", "tau_recovery_min", "traffy_flood_count"],
                     labels={"vulnerability_score": tr("Risk score", "คะแนนเสี่ยง"), "label": ""},
@@ -274,7 +275,7 @@ def _render(
                                 "location_en": tr("Intersection", "แยก"),
                                 "district": tr("District", "เขต"),
                                 "vulnerability_score": tr("Risk", "เสี่ยง"),
-                                "delta_congestion_rain": tr("Rain +CI", "ฝน +CI"),
+                                "delta_congestion_rain": tr("Rain +score", "ฝน +คะแนน"),
                                 "tau_recovery_min": tr("Recovery (min)", "ฟื้นตัว (นาที)"),
                                 "traffy_flood_count": tr("Floods (6 mo)", "น้ำท่วม (6 ด.)"),
                             }
@@ -300,9 +301,9 @@ def _render(
                 merged_aq["heavy"] = merged_aq["bus_count"] + merged_aq["truck_count"]
                 aq_hr = merged_aq.groupby("hour", as_index=False)[["heavy", "no2", "pm25"]].mean()
                 fig_aq = go.Figure()
-                fig_aq.add_trace(go.Bar(x=aq_hr["hour"], y=aq_hr["heavy"], name=tr("Bus + truck", "รถเมล์ + บรรทุก"), marker_color="#f59e0b", opacity=0.65))
-                fig_aq.add_trace(go.Scatter(x=aq_hr["hour"], y=aq_hr["no2"], name="NO2", yaxis="y2", line=dict(color="#ef4444", width=2.5)))
-                fig_aq.add_trace(go.Scatter(x=aq_hr["hour"], y=aq_hr["pm25"], name="PM2.5", yaxis="y2", line=dict(color="#38bdf8", width=2.5)))
+                fig_aq.add_trace(go.Bar(x=aq_hr["hour"], y=aq_hr["heavy"], name=tr("Bus + truck", "รถเมล์ + บรรทุก"), marker_color="#E0B36A", opacity=0.65))
+                fig_aq.add_trace(go.Scatter(x=aq_hr["hour"], y=aq_hr["no2"], name="NO2", yaxis="y2", line=dict(color="#D9786F", width=2.5)))
+                fig_aq.add_trace(go.Scatter(x=aq_hr["hour"], y=aq_hr["pm25"], name="PM2.5", yaxis="y2", line=dict(color="#8EB8CC", width=2.5)))
                 fig_aq.update_layout(
                     height=440,
                     margin=dict(l=10, r=10, t=15, b=10),
@@ -389,21 +390,21 @@ def _render(
                 )
 
                 fig_fc = go.Figure()
-                fig_fc.add_trace(go.Scatter(x=sub_p["target_timestamp"], y=sub_p["y_true"], name=tr("Actual", "ค่าจริง"), line=dict(color="#38bdf8", width=2.8)))
+                fig_fc.add_trace(go.Scatter(x=sub_p["target_timestamp"], y=sub_p["y_true"], name=tr("Actual", "ค่าจริง"), line=dict(color="#8EB8CC", width=2.8)))
                 palette = {
-                    "y_pred_ensemble": ("AI Ensemble", "#f97316", "solid"),
-                    "y_pred_lgbm": ("LightGBM", "#22c55e", "solid"),
-                    "y_pred_lgbm_residual": ("LGBM Residual", "#a855f7", "dot"),
-                    "y_pred_catboost": ("CatBoost", "#eab308", "dot"),
-                    "y_pred_xgboost": ("XGBoost", "#ec4899", "dot"),
+                    "y_pred_ensemble": ("AI Ensemble", "#E3A06F", "solid"),
+                    "y_pred_lgbm": ("LightGBM", "#8FBC94", "solid"),
+                    "y_pred_lgbm_residual": ("LGBM Residual", "#B7A1D6", "dot"),
+                    "y_pred_catboost": ("CatBoost", "#E6C77F", "dot"),
+                    "y_pred_xgboost": ("XGBoost", "#D9A0B8", "dot"),
                     "y_pred_naive": (tr("Naive", "Naive"), "#94a3b8", "dash"),
                 }
                 for col_k in show_models:
                     if col_k in sub_p.columns:
                         lbl, clr, dsh = palette[col_k]
                         fig_fc.add_trace(go.Scatter(x=sub_p["target_timestamp"], y=sub_p[col_k], name=lbl, line=dict(color=clr, width=2, dash=dsh)))
-                fig_fc.add_hline(y=75, line_dash="dot", line_color="#ef4444")
-                fig_fc.update_layout(height=320, margin=dict(l=10, r=10, t=20, b=10), yaxis_title="CI", yaxis_range=[0, 105], legend=dict(orientation="h", y=1.12))
+                fig_fc.add_hline(y=75, line_dash="dot", line_color="#D9786F")
+                fig_fc.update_layout(height=320, margin=dict(l=10, r=10, t=20, b=10), yaxis_title=tr("Traffic Score", "คะแนนรถติด"), yaxis_range=[0, 105], legend=dict(orientation="h", y=1.12))
                 st.plotly_chart(fig_fc, width="stretch")
 
                 with st.expander(tr("CCTV frames · t0 vs +30 min", "ภาพกล้อง · t0 vs +30 นาที")):
@@ -486,7 +487,7 @@ def _benchmarks(t5: dict[str, Any], future_bundle: tuple[Any, Any, dict[str, Any
     p80 = fut_root.get("p80_empirical_coverage")
     if ens:
         h1, h2, h3 = st.columns(3)
-        h1.metric(tr("Average error (MAE)", "คลาดเคลื่อนเฉลี่ย (MAE)"), f"{ens.get('mae', 0.0):.2f}", tr("CI points · next 30 min", "คะแนน CI · 30 นาทีหน้า"), delta_color="off", delta_arrow="off", border=True)
+        h1.metric(tr("Average error (MAE)", "คลาดเคลื่อนเฉลี่ย (MAE)"), f"{ens.get('mae', 0.0):.2f}", tr("score points · next 30 min", "คะแนน · 30 นาทีหน้า"), delta_color="off", delta_arrow="off", border=True)
         h2.metric(tr("Gridlock detection", "ตรวจจับรถติดหนัก"), f"{ens_ew.get('gridlock_75_roc_auc', 0.0):.2f}", "ROC-AUC", delta_color="off", delta_arrow="off", border=True)
         if fut:
             h3.metric(tr("Trip planner fit", "ความแม่น Trip planner"), f"{fut.get('r2', 0.0):.2f}", tr("R² · 7-day CV", "R² · 7-day CV"), delta_color="off", delta_arrow="off", border=True)
@@ -516,7 +517,7 @@ def _benchmarks(t5: dict[str, Any], future_bundle: tuple[Any, Any, dict[str, Any
 def render_rain_whatif(meta_df, manifest_df, vc_df, analytics_df, ext_df, t4, t5, booster_bundle) -> None:  # noqa: ANN001
     page_header(
         tr("Rain what-if", "จำลองฝน"),
-        tr("Pick a junction, hour and rainfall to see the mean CI over the next 30 minutes.", "เลือกแยก เวลา และปริมาณฝน เพื่อดู CI เฉลี่ยใน 30 นาทีข้างหน้า"),
+        tr("Pick a junction, hour and rainfall to see the Traffic Score over the next 30 minutes.", "เลือกแยก เวลา และปริมาณฝน เพื่อดูคะแนนรถติดใน 30 นาทีข้างหน้า"),
     )
     _render(meta_df, manifest_df, vc_df, analytics_df, ext_df, t4, t5, booster_bundle, "sim")
 

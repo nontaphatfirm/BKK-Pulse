@@ -173,6 +173,33 @@ def load_future_planner_oof() -> pd.DataFrame:
     return df
 
 
+@st.cache_data(show_spinner=False)
+def load_traffy_complaints() -> tuple[pd.DataFrame, str]:
+    """Individual geo-tagged Traffy Fondue complaints for the nearby-reports list.
+
+    Prefers the full Task 02 export (`data/traffy_complaints_near_cctv.parquet`, git-ignored);
+    falls back to the committed Playwright sample. Returns `(frame, source)` where source is
+    `"full"`, `"sample"` or `""`.
+    """
+    cols = ["ticket_id", "timestamp", "type_raw", "status", "description", "lat", "lon"]
+    full = _read_parquet_safe(DATA_DIR / "traffy_complaints_near_cctv.parquet")
+    if full is not None and not full.empty:
+        out, source = full.copy(), "full"
+    else:
+        sample_p = PROJECT_ROOT / "02_scraping_traffy_playwright" / "artifacts" / "playwright_filtered_complaints.json"
+        if not sample_p.is_file():
+            return pd.DataFrame(columns=cols), ""
+        out, source = pd.DataFrame(json.loads(sample_p.read_text(encoding="utf-8"))), "sample"
+    for c in cols:
+        if c not in out.columns:
+            out[c] = None
+    out = out[cols].dropna(subset=["lat", "lon"]).drop_duplicates("ticket_id")
+    out["timestamp"] = pd.to_datetime(out["timestamp"], errors="coerce")
+    out["lat"] = out["lat"].astype(float)
+    out["lon"] = out["lon"].astype(float)
+    return out.reset_index(drop=True), source
+
+
 def resolve_frame_image_path(
     cam_id: int,
     clean_filename: str | None,

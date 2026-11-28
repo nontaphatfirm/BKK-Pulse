@@ -43,7 +43,9 @@ from tabs.tab4_network_health import render_camera_health  # noqa: E402
 _CSS = """
 <style>
 .block-container {padding-top: 1.5rem; max-width: 1360px;}
-header[data-testid="stHeader"] {background: transparent;}
+header[data-testid="stHeader"], header [data-testid="stToolbar"] {background: transparent; pointer-events: none;}
+/* The invisible toolbar strip must not swallow clicks meant for the language switch; keep its own buttons clickable */
+header[data-testid="stHeader"] button, header[data-testid="stHeader"] a, [data-testid="stMainMenu"] {pointer-events: auto;}
 .st-key-brand h1 {font-size: 2.1rem; margin: 0; padding: 0;}
 .st-key-brand p {margin: 0;}
 /* Main sections: slim glass capsule (content width) with icons */
@@ -53,28 +55,168 @@ header[data-testid="stHeader"] {background: transparent;}
   width: fit-content !important; backdrop-filter: blur(20px);
 }
 .st-key-maintabs [data-testid="stPageLink"] a {
-  border: none; border-radius: 999px; padding: .45rem 1.25rem; white-space: nowrap;
+  border: none; border-radius: 999px; padding: .45rem .5rem; white-space: nowrap;
+  width: 9.6rem; justify-content: center; position: relative; z-index: 1;
   transition: background .2s ease, color .2s ease;
 }
 .st-key-maintabs [data-testid="stPageLink"] a p {font-size: 1rem; font-weight: 500; color: rgba(245,245,247,.62);}
 .st-key-maintabs [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {color: rgba(245,245,247,.5);}
 .st-key-maintabs [data-testid="stPageLink"] a:hover {background: rgba(255,255,255,.06);}
-[class*="st-key-tabon-"] [data-testid="stPageLink"] a,
-[class*="st-key-tabon-"] [data-testid="stPageLink"] a:hover {background: rgba(255,255,255,.14);}
-[class*="st-key-tabon-"] [data-testid="stPageLink"] a p {color: #F5F5F7; font-weight: 600;}
-[class*="st-key-tabon-"] [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {color: #0A84FF;}
-/* Sub-pages: small pills under the page title */
-.st-key-subnav {margin: .25rem 0 1rem; gap: .4rem !important;}
-.st-key-subnav [data-testid="stPageLink"] a {
-  background: rgba(255,255,255,.06); border: none; border-radius: 999px; padding: .1rem .85rem; white-space: nowrap;
+/* Active tab: a pill that slides in from the previously selected tab (--d = tabs travelled) */
+[class*="st-key-tabon-"] {position: relative;}
+[class*="st-key-tabon-"]::before {
+  content: ""; position: absolute; inset: 0; border-radius: 999px; background: rgba(255,255,255,.14);
+  box-shadow: 0 1px 8px rgba(0,0,0,.25); animation: bkkTabSlide .45s cubic-bezier(.22,.9,.24,1);
 }
-.st-key-subnav [data-testid="stPageLink"] a p {font-size: .9rem; color: rgba(245,245,247,.75);}
-.st-key-subnav [data-testid="stPageLink"] a:hover {background: rgba(255,255,255,.11);}
+[class*="st-key-tabon-"] [data-testid="stPageLink"] a,
+[class*="st-key-tabon-"] [data-testid="stPageLink"] a:hover {background: transparent !important;}
+@keyframes bkkTabSlide {from {transform: translateX(calc(var(--d, 0) * (9.6rem + 2px)));} to {transform: translateX(0);}}
+@keyframes bkkPop {from {transform: scale(.9); opacity: .4;} to {transform: scale(1); opacity: 1;}}
+@keyframes bkkFadeUp {from {transform: translateY(6px); opacity: 0;} to {transform: none; opacity: 1;}}
+[class*="st-key-tabon-"] [data-testid="stPageLink"] a p {color: #F5F5F7; font-weight: 600;}
+[class*="st-key-tabon-"] [data-testid="stPageLink"] a [data-testid="stIconMaterial"] {color: #D4A574;}
+/* Sub-pages: small pills under the page title */
+.st-key-subnav {margin: .5rem 0 1.4rem; gap: .55rem !important;}
+.st-key-subnav [data-testid="stPageLink"] a {
+  background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.1); border-radius: 999px;
+  padding: .5rem 1.35rem; white-space: nowrap; transition: background .2s ease, border-color .2s ease, transform .12s ease;
+}
+.st-key-subnav [data-testid="stPageLink"] a p {font-size: 1.08rem; font-weight: 500; color: rgba(245,245,247,.8);}
+.st-key-subnav [data-testid="stPageLink"] a:hover {background: rgba(255,255,255,.12); border-color: rgba(212,165,116,.55);}
+[class*="st-key-subon-"] [data-testid="stPageLink"] a {border-color: #D4A574; box-shadow: 0 4px 14px rgba(212,165,116,.25);}
 [class*="st-key-subon-"] [data-testid="stPageLink"] a,
-[class*="st-key-subon-"] [data-testid="stPageLink"] a:hover {background: #0A84FF;}
-[class*="st-key-subon-"] [data-testid="stPageLink"] a p {color: #fff; font-weight: 600;}
-/* Cards */
-[data-testid="stMetric"] {background: #242426;}
+[class*="st-key-subon-"] [data-testid="stPageLink"] a:hover {background: #D4A574; animation: bkkPop .3s cubic-bezier(.22,.9,.24,1);}
+[class*="st-key-subon-"] [data-testid="stPageLink"] a p {color: #1C1C1E; font-weight: 600;}
+/* Smoothness: new content fades in instead of popping; no grey "stale" flash during reruns */
+@keyframes bkkFadeIn {from {opacity: 0;} to {opacity: 1;}}
+.stMainBlockContainer [data-testid="stElementContainer"], .stMainBlockContainer [data-testid="stLayoutWrapper"] {
+  animation: bkkFadeIn .38s ease backwards;
+}
+[data-stale="true"] {opacity: 1 !important; transition: none !important;}
+[data-testid="stImage"] img {animation: bkkFadeIn .35s ease backwards;}
+html {scroll-behavior: smooth;}
+/* Segmented controls everywhere: a soft track with a thumb that slides between options (see _SEGMENT_JS) */
+[data-testid="stButtonGroup"] > div {
+  position: relative; background: rgba(255,255,255,.06); border-radius: 999px; padding: 3px; gap: 2px;
+  width: fit-content; max-width: 100%;
+}
+[data-testid="stButtonGroup"] button {
+  position: relative; z-index: 1; border: none !important; background: transparent !important;
+  border-radius: 999px !important; min-height: 2.1rem !important; padding: .25rem 1rem !important;
+  cursor: pointer; transition: color .25s ease;
+}
+/* Extend each option's hit area over the track padding and the gap, so the whole pill is clickable */
+[data-testid="stButtonGroup"] button {overflow: visible !important;}
+[data-testid="stButtonGroup"] button::after {content: ""; position: absolute; inset: -4px -2px; border-radius: 999px;}
+[data-testid="stButtonGroup"] button p {color: rgba(245,245,247,.68); transition: color .25s ease;}
+[data-testid="stButtonGroup"] button:not([data-testid$="Active"]):hover p {color: #F5F5F7;}
+[data-testid="stButtonGroup"] button p {font-weight: 500;}
+[data-testid="stButtonGroup"] button[data-testid$="Active"] p {color: #E8C9A6;}
+.bkk-seg-thumb {
+  position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none; border-radius: 999px; opacity: 0;
+  background: rgba(212,165,116,.22); box-shadow: inset 0 0 0 1px rgba(212,165,116,.5);
+  transition: transform .38s cubic-bezier(.22,.9,.24,1), width .38s cubic-bezier(.22,.9,.24,1), opacity .2s ease;
+}
+.st-key-campick [data-testid="stButtonGroup"] > div {width: 100%; display: flex;}
+.st-key-campick [data-testid="stButtonGroup"] button {flex: 1 1 0;}
+/* Language switch: full-size buttons (whole pill is clickable) with a sand thumb */
+.st-key-langsw {align-items: flex-end;}
+.st-key-langsw [data-testid="stButtonGroup"] > div {border: 1px solid rgba(255,255,255,.1);}
+.st-key-langsw [data-testid="stButtonGroup"] button {min-width: 3.6rem; min-height: 2.2rem !important; padding: 0 1rem !important;}
+.st-key-langsw .bkk-seg-thumb {background: #D4A574; box-shadow: 0 2px 8px rgba(0,0,0,.3);}
+.st-key-langsw [data-testid="stButtonGroup"] button[data-testid$="Active"] p {color: #1C1C1E;}
+/* Interactive affordance: every dropdown, popover button, toggle group and expander reacts on hover */
+[data-baseweb="select"] > div {transition: background .18s ease, border-color .18s ease, box-shadow .18s ease; cursor: pointer;}
+[data-baseweb="select"] > div:hover {
+  background: #39393C !important; border-color: rgba(212,165,116,.65) !important; box-shadow: 0 0 0 3px rgba(212,165,116,.14);
+}
+[data-testid="stPopover"] button {transition: background .18s ease, border-color .18s ease, box-shadow .18s ease;}
+[data-testid="stPopover"] button:hover {background: #39393C !important; border-color: rgba(212,165,116,.65) !important; box-shadow: 0 0 0 3px rgba(212,165,116,.14);}
+[data-testid="stButtonGroup"] button:active {transform: scale(.96);}
+[data-testid="stExpander"] summary {transition: background .18s ease;}
+[data-testid="stExpander"] summary:hover {background: rgba(255,255,255,.05);}
+[data-testid="stSlider"] [role="slider"] {transition: transform .15s ease, box-shadow .15s ease;}
+[data-testid="stSlider"] [role="slider"]:hover {transform: scale(1.25); box-shadow: 0 0 0 6px rgba(212,165,116,.2);}
+.st-key-maintabs [data-testid="stPageLink"] a:active, .st-key-subnav [data-testid="stPageLink"] a:active {transform: scale(.97);}
+/* Cards: lifted surfaces so they don't melt into the background */
+[data-testid="stMetric"] {background: #2C2C2E; border-color: rgba(255,255,255,.09) !important;}
+[data-testid="stExpander"] details {background: #262628; border-color: rgba(255,255,255,.08) !important;}
+[data-testid="stPopover"] button, [data-baseweb="select"] > div {background: #2C2C2E;}
+/* KPI cards: full pastel fill, dark ink */
+.bkk-kpi {
+  background: var(--tone); border-radius: 22px; padding: 1.05rem 1.25rem 1.15rem; margin-bottom: 1rem;
+  color: #1C1C1E; box-shadow: 0 6px 20px rgba(0,0,0,.18); animation: bkkFadeUp .4s ease backwards;
+}
+.bkk-kpi-top {display: flex; align-items: center; gap: .55rem; font-size: .98rem; font-weight: 500; color: rgba(28,28,30,.72);}
+.bkk-kpi-ico {
+  display: inline-flex; align-items: center; justify-content: center; width: 1.75rem; height: 1.75rem; border-radius: 9px;
+  background: rgba(28,28,30,.12); color: #1C1C1E; font-size: .95rem;
+}
+.bkk-kpi-val {font-size: 2.4rem; font-weight: 700; line-height: 1.15; margin-top: .55rem; letter-spacing: -.01em; color: #1C1C1E;}
+.bkk-kpi-sub {font-size: .92rem; font-weight: 500; color: rgba(28,28,30,.7); margin-top: .15rem;}
+/* Camera picker block (filter + dropdown together) */
+.st-key-campick {background: #2C2C2E; border: 1px solid rgba(255,255,255,.08); border-radius: 22px; padding: .75rem .8rem .8rem !important; gap: .55rem !important;}
+.st-key-campick [data-baseweb="select"] > div {background: #3A3A3D; border: none;}
+/* Image-mode toggle floats on the camera frame; frame keeps a fixed 11:9 box so switching never shifts layout */
+.st-key-imgwrap {position: relative; gap: 0 !important;}
+/* No fade wrappers inside the frame box: they create stacking contexts that would cover the toggle */
+.st-key-imgwrap [data-testid="stLayoutWrapper"], .st-key-imgwrap [data-testid="stElementContainer"] {animation: none !important;}
+.st-key-imgwrap [data-testid="stImage"] img {aspect-ratio: 11 / 9; object-fit: cover; width: 100%;}
+.st-key-imgtoggle {position: absolute !important; top: .55rem; right: .55rem; z-index: 5; width: auto !important;}
+.st-key-imgtoggle [data-testid="stButtonGroup"] > div {background: rgba(20,20,22,.6); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);}
+.st-key-imgtoggle [data-testid="stButtonGroup"] button {min-height: 1.8rem !important; padding: 0 .8rem !important;}
+.st-key-imgtoggle [data-testid="stButtonGroup"] button p {font-size: .8rem !important; color: rgba(255,255,255,.85);}
+.st-key-imgtoggle .bkk-seg-thumb {background: rgba(245,245,247,.94); box-shadow: none;}
+.st-key-imgtoggle [data-testid="stButtonGroup"] button[data-testid$="Active"] p {color: #1C1C1E;}
+/* Large equal tiles inside the AI / Traffy cards */
+.bkk-stats-lg {gap: .75rem; margin: .7rem 0 .8rem;}
+.bkk-stats-lg .bkk-stat {padding: .95rem 1.1rem 1rem; min-height: 7.4rem; display: flex; flex-direction: column;}
+.bkk-stats-lg .bkk-stat-lbl {font-size: .88rem; opacity: .7; white-space: nowrap;}
+.bkk-stats-lg .bkk-stat-val {font-size: 2.3rem; margin-top: .25rem; flex: 1;}
+.bkk-stats-lg .bkk-stat-sub {font-size: .88rem; font-weight: 500;}
+/* AI / Traffy cards: same skeleton (title, info line, 3 tiles, one expandable row) so they line up;
+   aligned to the top so opening one card never stretches the other */
+[data-testid="stHorizontalBlock"]:has(.st-key-sec-ai) {align-items: flex-start;}
+.bkk-stat[data-tip] {position: relative; cursor: help;}
+.bkk-stat[data-tip]:hover::after {
+  content: attr(data-tip); position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); z-index: 50;
+  background: #F5F5F7; color: #1C1C1E; font-size: .82rem; font-weight: 400; line-height: 1.4; padding: .6rem .75rem;
+  border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.4); min-width: 14rem;
+}
+/* "All cameras" section */
+.st-key-allcams {gap: 1.1rem !important; padding-top: .3rem;}
+/* Camera detail */
+.st-key-campanel {background: #2C2C2E; border: 1px solid rgba(255,255,255,.08); border-radius: 22px; padding: 1.1rem 1.1rem .6rem !important; margin-top: .2rem;}
+.st-key-campanel [data-testid="stExpander"] details {background: #353538;}
+.bkk-cam-title {font-family: "EB Garamond", serif; font-size: 1.85rem; line-height: 1.12; margin: 0;}
+.bkk-cam-sub {opacity: .58; font-size: .9rem; margin: .35rem 0 .2rem;}
+.bkk-stats {display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .55rem; margin: .5rem 0 .3rem;}
+.bkk-stat {background: #3A3A3D; border-radius: 16px; padding: .7rem .85rem .75rem;}
+.bkk-stat-lbl {font-size: .8rem; opacity: .62; letter-spacing: .01em;}
+.bkk-stat-val {font-size: 1.75rem; font-weight: 650; line-height: 1.2; margin-top: .15rem;}
+.bkk-stat-sub {font-size: .82rem; opacity: .7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
+/* AI forecast & Traffy cards below the map */
+.st-key-sec-ai, .st-key-sec-traffy {background: #2C2C2E; border-color: rgba(255,255,255,.08) !important; border-radius: 22px; padding: 1.2rem 1.35rem !important;}
+.st-key-sec-ai [data-testid="stMetric"], .st-key-sec-traffy [data-testid="stMetric"] {background: #3A3A3D; border: none !important; border-radius: 16px; padding: .7rem .9rem !important;}
+.st-key-sec-ai [data-testid="stMetricValue"], .st-key-sec-traffy [data-testid="stMetricValue"] {font-size: 1.9rem !important;}
+.st-key-sec-ai [data-testid="stExpander"] details, .st-key-sec-traffy [data-testid="stExpander"] details {background: #353538;}
+.bkk-sec {font-family: "EB Garamond", serif; font-size: 1.9rem; font-weight: 500; line-height: 1.1; margin: 0 0 .2rem;}
+.bkk-sec small {font-family: Figtree, sans-serif; font-size: .9rem; opacity: .6; font-weight: 400; margin-left: .4rem;}
+/* Frame-detail tiles with hover explanations */
+.bkk-frame {margin: .2rem 0 .3rem;}
+.bkk-frame-head {display: flex; justify-content: space-between; font-size: .85rem; opacity: .7; margin-bottom: .5rem;}
+.bkk-tiles {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem;}
+.bkk-tile {position: relative; background: #3A3A3D; border-radius: 14px; padding: .6rem .8rem; cursor: help;}
+.bkk-tile-lbl {font-size: .82rem; opacity: .72;}
+.bkk-i {opacity: .55; font-size: .75rem;}
+.bkk-tile-val {font-size: 1.5rem; font-weight: 650; line-height: 1.2;}
+.bkk-tile-sub {font-size: .78rem; opacity: .55;}
+.bkk-tile:hover::after {
+  content: attr(data-tip); position: absolute; left: 0; right: 0; bottom: calc(100% + 8px); z-index: 50;
+  background: #F5F5F7; color: #1C1C1E; font-size: .82rem; line-height: 1.4; padding: .6rem .75rem;
+  border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.4);
+}
+.bkk-frame-veh {font-size: .9rem; opacity: .85; margin-top: .55rem;}
 /* Type scale & hierarchy */
 .bkk-lede {font-size: 1.12rem; opacity: .68; margin: -.4rem 0 .6rem; line-height: 1.5;}
 [data-testid="stMetricLabel"] p {font-size: .98rem !important; font-weight: 500; opacity: .75;}
@@ -92,7 +234,8 @@ h3 {margin-top: .6rem;}
   [data-testid="stVerticalBlock"], [data-testid="stMetric"], [data-testid="stAlertContainer"],
   [data-testid="stExpander"] details, [data-testid="stDataFrameResizable"],
   [data-testid="stPlotlyChart"], [data-testid="stImage"] img,
-  [data-testid="stMarkdownContainer"] div[style*="border-radius"] {
+  [data-testid="stMarkdownContainer"] div[style*="border-radius"], .bkk-tile, .bkk-kpi, .bkk-stat,
+  .st-key-campick, .st-key-campanel, .st-key-sec-ai, .st-key-sec-traffy {
     corner-shape: squircle; border-radius: 24px !important;
   }
   [data-baseweb="select"] > div, [data-baseweb="input"], [data-baseweb="base-input"] {
@@ -111,7 +254,7 @@ def _brand_header(is_sample: bool) -> None:
     with left, st.container(key="brand"):
         st.title("BKK-Pulse", anchor=False)
         st.caption(tr(f"Bangkok traffic intelligence · {scope}", f"ระบบวิเคราะห์จราจรกรุงเทพฯ · {scope}"))
-    with right:
+    with right, st.container(key="langsw"):
         st.segmented_control(
             "Language",
             ["en", "th"],
@@ -120,7 +263,6 @@ def _brand_header(is_sample: bool) -> None:
             format_func=lambda code: "EN" if code == "en" else "ไทย",
             key="app_lang",
             label_visibility="collapsed",
-            width="stretch",
         )
 
 
@@ -129,6 +271,11 @@ def _main_tabs(groups: dict[str, list[st.Page]], current: st.Page) -> list[st.Pa
     last: dict[int, str] = st.session_state.setdefault("_last_subpage", {})
     icons = (":material/traffic:", ":material/route:", ":material/thunderstorm:", ":material/videocam:")
     active: list[st.Page] = []
+    cur_idx = next((gi for gi, pages in enumerate(groups.values()) if any(pg.url_path == current.url_path for pg in pages)), 0)
+    prev_idx = st.session_state.get("_prev_tab", cur_idx)
+    st.session_state["_prev_tab"] = cur_idx
+    # How many tab widths the active pill travels from (negative = came from the left).
+    st.markdown(f"<style>.st-key-maintabs {{--d: {prev_idx - cur_idx};}}</style>", unsafe_allow_html=True)
     with st.container(key="maintabs", horizontal=True, width="content"):
         for gi, (group, pages) in enumerate(groups.items()):
             is_on = any(pg.url_path == current.url_path for pg in pages)
@@ -152,8 +299,52 @@ def _sub_nav(pages: list[st.Page], current: st.Page) -> None:
                 st.page_link(pg)
 
 
+# Sliding "thumb" behind the active option of every segmented control (language switch, filters, ...).
+# Runs once per browser tab; a MutationObserver re-positions the thumb whenever Streamlit changes the
+# active button, so the move animates instead of jumping.
+_SEGMENT_JS = """
+<script>
+(function () {
+  if (window.__bkkSeg) return; window.__bkkSeg = true;
+  const ACTIVE = 'button[data-testid$="Active"]';
+  function place(group, animate) {
+    const row = group.querySelector(':scope > div'); if (!row) return;
+    let thumb = row.querySelector(':scope > .bkk-seg-thumb');
+    if (!thumb) {
+      thumb = document.createElement('span'); thumb.className = 'bkk-seg-thumb'; row.prepend(thumb); animate = false;
+      new ResizeObserver(() => place(group, true)).observe(row);
+    }
+    const active = row.querySelector(ACTIVE);
+    if (!active) { thumb.style.opacity = '0'; return; }
+    if (!animate) thumb.style.transition = 'none';
+    thumb.style.width = active.offsetWidth + 'px'; thumb.style.height = active.offsetHeight + 'px';
+    thumb.style.transform = 'translate(' + active.offsetLeft + 'px,' + active.offsetTop + 'px)';
+    thumb.style.opacity = '1';
+    if (!animate) { void thumb.offsetWidth; thumb.style.transition = ''; }
+  }
+  function scan() {
+    document.querySelectorAll('[data-testid="stButtonGroup"]').forEach(function (g) {
+      const a = g.querySelector(ACTIVE); const key = a ? a.textContent : '';
+      if (g.__bkkKey !== key) { place(g, g.__bkkKey !== undefined); g.__bkkKey = key; }
+    });
+  }
+  let queued = false;
+  new MutationObserver(function () {
+    if (queued) return; queued = true; requestAnimationFrame(function () { queued = false; scan(); });
+  }).observe(document.body, {subtree: true, childList: true, attributes: true, attributeFilter: ['data-testid']});
+  scan();
+})();
+</script>
+"""
+
 # Larger default chart text for readability.
-pio.templates["bkk"] = go.layout.Template(layout=dict(font=dict(size=14), legend=dict(font=dict(size=14))))
+pio.templates["bkk"] = go.layout.Template(
+    layout=dict(
+        font=dict(size=14),
+        # Legend click isolates that series (shows only it); double-click toggles one off.
+        legend=dict(font=dict(size=14), itemclick="toggleothers", itemdoubleclick="toggle"),
+    )
+)
 pio.templates.default = "plotly+bkk"
 
 
@@ -165,6 +356,7 @@ def main() -> None:
         initial_sidebar_state="collapsed",
     )
     st.markdown(_CSS, unsafe_allow_html=True)
+    st.html(_SEGMENT_JS, unsafe_allow_javascript=True)
 
     meta_df = load_camera_meta()
     manifest_df = load_quality_manifest()
@@ -188,7 +380,7 @@ def main() -> None:
 
     groups = {
         tr("Traffic", "การจราจร"): [
-            page(lambda: render_live_map(*base), tr("Live map", "แผนที่สด"), "live", default=True),
+            page(lambda: render_live_map(*base), tr("Live map", "แผนที่จราจร"), "live", default=True),
             page(lambda: render_trip_planner(*base, future_bundle=future_bundle), tr("Trip planner", "วางแผนเดินทาง"), "trip"),
         ],
         tr("Corridors", "ถนนสายหลัก"): [

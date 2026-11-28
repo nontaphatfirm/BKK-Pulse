@@ -9,7 +9,7 @@ import plotly.express as px
 import streamlit as st
 
 from i18n import status_label, tr
-from ui_helpers import page_header
+from ui_helpers import SEQUENTIAL_SCALE, page_header
 
 
 def _summarize_main_defects(row: pd.Series) -> str:
@@ -74,12 +74,12 @@ def render_camera_health(
         tmp["date_hr"] = tmp["timestamp"].dt.floor("h")
         hr_avail = tmp.groupby(["date_hr", "status"], as_index=False).size().rename(columns={"size": "frames"})
         status_colors = {
-            "valid": "#10b981",
-            "frozen": "#f59e0b",
+            "valid": "#8FBC94",
+            "frozen": "#E0B36A",
             "white_error": "#cbd5e1",
-            "manual_excluded": "#a855f7",
-            "no_signal_error": "#ef4444",
-            "corrupt_color": "#ec4899",
+            "manual_excluded": "#B7A1D6",
+            "no_signal_error": "#D9786F",
+            "corrupt_color": "#D9A0B8",
         }
         hr_avail["status_lbl"] = hr_avail["status"].map(status_label)
         fig_av = px.bar(
@@ -124,7 +124,7 @@ def render_camera_health(
             labels={"error_rate_pct": tr("Error rate (%)", "ภาพเสีย (%)"), "ip_subnet": ""},
             height=400,
             color="error_rate_pct",
-            color_continuous_scale="OrRd",
+            color_continuous_scale=SEQUENTIAL_SCALE,
         )
         fig_sub.update_layout(margin=dict(l=10, r=10, t=10, b=10), showlegend=False, coloraxis_showscale=False)
         st.plotly_chart(fig_sub, width="stretch")

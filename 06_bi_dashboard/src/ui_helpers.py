@@ -15,19 +15,25 @@ import streamlit as st
 from i18n import tr
 
 FIT_END_DATE = "2026-08-29"
+
+# Earth-tone / pastel chart scales that sit well on the dark background.
+DIVERGING_SCALE = [[0.0, "#6F93AE"], [0.5, "#E9E2D4"], [1.0, "#C9665C"]]
+SEQUENTIAL_SCALE = [[0.0, "#F0E3C4"], [0.5, "#E3A06F"], [1.0, "#B85C50"]]
 PCU_P99_FLOOR = 20.0
 _V21_BANNER_HEIGHT = 24
 
 
 def load_display_frame_image(path: Path | str) -> Any:
-    """Crop the baked-in 24px V2.1 metrics bar from `annotated_frames_v2_1` frames."""
+    """Crop the baked-in text banner from annotated frames (V2.0 and V2.1) so they match the raw 11:9 frame."""
     p = Path(path)
-    if "annotated_frames_v2_1" in p.parts:
+    if {"annotated_frames", "annotated_frames_v2_1"} & set(p.parts):
         try:
             with Image.open(p) as im:
-                if im.height > _V21_BANNER_HEIGHT:
-                    return im.crop((0, _V21_BANNER_HEIGHT, im.width, im.height)).copy()
-                return im.copy()
+                target_h = round(im.width * 9 / 11)
+                top = im.height - target_h
+                if "annotated_frames_v2_1" in p.parts:
+                    top = max(_V21_BANNER_HEIGHT, top)
+                return im.crop((0, top, im.width, im.height)).copy() if top > 0 else im.copy()
         except Exception:
             return str(p)
     return str(p)
@@ -74,12 +80,12 @@ def _ci_accent_color(ci: float | None) -> str:
     if ci is None:
         return "#94a3b8"
     if ci >= 75.0:
-        return "#ef4444"
+        return "#D9786F"
     if ci >= 65.0:
-        return "#f97316"
+        return "#E3A06F"
     if ci >= 40.0:
-        return "#eab308"
-    return "#10b981"
+        return "#E6C77F"
+    return "#8FBC94"
 
 
 def ci_badge(ci: float) -> str:
@@ -96,10 +102,10 @@ def ci_badge(ci: float) -> str:
 def ci_legend() -> None:
     """Congestion-index colour key shown as compact chips."""
     tiers = (
-        ("#10b981", tr("Free flow", "โล่ง"), "< 40"),
-        ("#eab308", tr("Moderate", "ปานกลาง"), "40–64"),
-        ("#f97316", tr("Heavy", "หนาแน่น"), "65–74"),
-        ("#ef4444", tr("Gridlock", "ติดหนัก"), "75+"),
+        ("#8FBC94", tr("Free flow", "โล่ง"), "< 40"),
+        ("#E6C77F", tr("Moderate", "ปานกลาง"), "40–64"),
+        ("#E3A06F", tr("Heavy", "หนาแน่น"), "65–74"),
+        ("#D9786F", tr("Gridlock", "ติดหนัก"), "75+"),
     )
     chips = "".join(
         "<span style='display:inline-flex;align-items:center;gap:.4rem;padding:.2rem .7rem;"
@@ -108,7 +114,7 @@ def ci_legend() -> None:
         f"{html.escape(name)} <span style='opacity:.6'>{rng}</span></span>"
         for c, name, rng in tiers
     )
-    label = html.escape(tr("Congestion index (0–100)", "ดัชนีรถติด (0–100)"))
+    label = html.escape(tr("Traffic Score", "คะแนนรถติด"))
     st.markdown(
         f"<div style='display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin:.1rem 0 1rem'>"
         f"<span style='font-size:.85rem;opacity:.7;margin-right:.25rem'>{label}</span>{chips}</div>",
@@ -197,12 +203,22 @@ def format_forward_30m_breakdown(
     )
 
 
+def _tile(label: str, value: str, sub: str, tip: str, color: str = "") -> str:
+    style = f"color:{color};" if color else ""
+    return (
+        f"<div class='bkk-tile' data-tip='{html.escape(tip, quote=True)}'>"
+        f"<div class='bkk-tile-lbl'>{html.escape(label)} <span class='bkk-i'>ⓘ</span></div>"
+        f"<div class='bkk-tile-val' style='{style}'>{value}</div>"
+        f"<div class='bkk-tile-sub'>{html.escape(sub)}</div></div>"
+    )
+
+
 def render_frame_telemetry_header(
     row: Mapping[str, Any] | pd.Series | None,
     ts_label: str = "",
     badge_text: str = "",
 ) -> None:
-    """Render a compact CI / pcu_norm / OCC / FG & optical telemetry card directly above a CCTV image."""
+    """Four key frame metrics as tiles (hover for an explanation) + a one-line vehicle mix."""
     if row is None:
         return
     data: Mapping[str, Any] = row.to_dict() if isinstance(row, pd.Series) else row
@@ -210,129 +226,69 @@ def render_frame_telemetry_header(
         return
 
     ci = _safe_float(data, "congestion_index")
-    ci_sm = _safe_float(data, "congestion_index_smooth")
-    pcu = _safe_float(data, "pcu_score")
     pcu_norm = _safe_float(data, "pcu_norm")
     occ = _safe_float(data, "road_occupancy_ratio")
     fg = _safe_float(data, "foreground_ratio")
-    comp = _safe_float(data, "composite_density")
-
     tot_veh = _safe_int(data, "total_vehicle_count")
-    cars = _safe_int(data, "car_count")
-    motos = _safe_int(data, "motorcycle_count")
-    buses = _safe_int(data, "bus_count")
-    trucks = _safe_int(data, "truck_count")
-    static_filtered = _safe_int(data, "filtered_static_boxes")
 
-    bright = _safe_float(data, "brightness_mean")
-    contrast = _safe_float(data, "contrast_std")
-    glare = _safe_float(data, "glare_ratio")
+    tiles = [
+        _tile(
+            tr("Traffic Score", "คะแนนรถติด"),
+            f"{ci:.0f}" if ci is not None else "—",
+            "0–100",
+            tr(
+                "Overall congestion for this frame, 0 (empty) to 100 (gridlock). Combines vehicle load, road coverage and road activity.",
+                "ระดับรถติดของภาพนี้ 0 (โล่ง) ถึง 100 (ติดหนัก) คำนวณจากปริมาณรถ พื้นที่ที่รถครอบ และการเคลื่อนไหวบนถนน",
+            ),
+            _ci_accent_color(ci),
+        ),
+        _tile(
+            tr("Vehicle load", "ปริมาณรถ"),
+            f"{pcu_norm * 100:.0f}%" if pcu_norm is not None else "—",
+            tr(f"{tot_veh} vehicles", f"{tot_veh} คัน") if tot_veh is not None else "",
+            tr(
+                "Vehicles weighted by size (bus/truck count more than a motorcycle), compared with this camera's busiest normal level.",
+                "จำนวนรถถ่วงตามขนาด (รถเมล์/รถบรรทุกนับมากกว่ามอไซค์) เทียบกับระดับที่หนาแน่นปกติสูงสุดของกล้องนี้",
+            ),
+        ),
+        _tile(
+            tr("Road coverage", "รถเต็มถนน"),
+            f"{occ * 100:.0f}%" if occ is not None else "—",
+            tr("of road area", "ของพื้นที่ถนน"),
+            tr(
+                "Share of the road area covered by detected vehicles. Higher means vehicles are packed tightly.",
+                "สัดส่วนพื้นที่ถนนที่มีรถจอด/วิ่งอยู่ ยิ่งสูงยิ่งแน่น",
+            ),
+        ),
+        _tile(
+            tr("Road activity", "ความเคลื่อนไหว"),
+            f"{fg * 100:.0f}%" if fg is not None else "—",
+            tr("vs empty road", "เทียบถนนว่าง"),
+            tr(
+                "How much of the road differs from the empty-road background image. Catches traffic the detector may miss, e.g. at night or in rain.",
+                "ส่วนของถนนที่ต่างจากภาพถนนว่าง ช่วยจับรถที่ตัวตรวจจับอาจพลาด เช่น ตอนกลางคืนหรือฝนตก",
+            ),
+        ),
+    ]
 
-    is_rain = bool(data.get("visual_rain_flag")) if pd.notna(data.get("visual_rain_flag")) else False
-    is_wet = bool(data.get("wet_road_flag")) if pd.notna(data.get("wet_road_flag")) else False
-    is_lv = bool(data.get("low_visibility_flag")) if pd.notna(data.get("low_visibility_flag")) else False
-
-    ci_clr = _ci_accent_color(ci)
-    ci_str = f"{ci:.1f}" if ci is not None else "—"
-    ci_sm_str = tr(f"smoothed {ci_sm:.1f}", f"ค่าเรียบ {ci_sm:.1f}") if ci_sm is not None else "—"
-    pcu_norm_str = f"{pcu_norm:.2f}" if pcu_norm is not None else "—"
-    veh_unit = tr("veh", "คัน")
-    pcu_sub_parts: list[str] = []
-    if pcu is not None:
-        pcu_sub_parts.append(f"PCU {pcu:.1f}")
-    if tot_veh is not None:
-        pcu_sub_parts.append(f"{tot_veh} {veh_unit}")
-    pcu_sub_str = " · ".join(pcu_sub_parts) if pcu_sub_parts else "—"
-    occ_str = f"{occ * 100:.1f}%" if occ is not None else "—"
-    fg_str = f"{fg * 100:.1f}%" if fg is not None else "—"
-
-    top_bits: list[str] = []
-    if ts_label:
-        top_bits.append(f"<span>{html.escape(ts_label)}</span>")
-    if badge_text:
-        top_bits.append(f"<span style='font-weight:600;'>{html.escape(badge_text)}</span>")
-    top_bar = (
-        "<div style='display:flex;justify-content:space-between;align-items:center;"
-        "font-size:0.75rem;opacity:0.86;margin-bottom:6px;'>"
-        + "".join(top_bits)
-        + "</div>"
-        if top_bits
-        else ""
+    veh_parts = [
+        f"{icon} {v}"
+        for icon, v in (
+            ("🚗", _safe_int(data, "car_count")),
+            ("🏍️", _safe_int(data, "motorcycle_count")),
+            ("🚌", _safe_int(data, "bus_count")),
+            ("🚛", _safe_int(data, "truck_count")),
+        )
+        if v is not None
+    ]
+    head = ""
+    if ts_label or badge_text:
+        head = (
+            "<div class='bkk-frame-head'>"
+            f"<span>{html.escape(ts_label)}</span><span>{html.escape(badge_text)}</span></div>"
+        )
+    veh_html = f"<div class='bkk-frame-veh'>{' &nbsp; '.join(veh_parts)}</div>" if veh_parts else ""
+    st.markdown(
+        f"<div class='bkk-frame'>{head}<div class='bkk-tiles'>{''.join(tiles)}</div>{veh_html}</div>",
+        unsafe_allow_html=True,
     )
-
-    veh_parts: list[str] = []
-    if cars is not None:
-        veh_parts.append(f"🚗 {cars}")
-    if motos is not None:
-        veh_parts.append(f"🏍️ {motos}")
-    if buses is not None:
-        veh_parts.append(f"🚌 {buses}")
-    if trucks is not None:
-        veh_parts.append(f"🚛 {trucks}")
-    if static_filtered is not None and static_filtered > 0:
-        veh_parts.append(tr(f"🅿️ {static_filtered} parked removed", f"🅿️ ตัดรถจอด {static_filtered}"))
-
-    wx_desc = (
-        tr("🌧️ Rain", "🌧️ ฝนตก")
-        if is_rain
-        else (tr("💧 Wet Road", "💧 ถนนเปียก") if is_wet else tr("☀️ Dry", "☀️ ถนนแห้ง"))
-    )
-    vis_mode = tr("Low visibility · FG rescue", "ทัศนวิสัยต่ำ · กู้ FG") if is_lv else tr("Normal visibility", "ทัศนวิสัยปกติ")
-
-    meta_parts: list[str] = [wx_desc, vis_mode]
-    if comp is not None:
-        meta_parts.insert(0, f"<b>Comp</b> {comp:.2f}")
-    opt_bits: list[str] = []
-    if bright is not None:
-        opt_bits.append(tr(f"Brightness {bright:.0f}", f"สว่าง {bright:.0f}"))
-    if contrast is not None:
-        opt_bits.append(tr(f"Contrast {contrast:.0f}", f"คมชัด {contrast:.0f}"))
-    if glare is not None:
-        opt_bits.append(tr(f"Glare {glare * 100:.1f}%", f"แสงจ้า {glare * 100:.1f}%"))
-    if opt_bits:
-        meta_parts.append(" · ".join(opt_bits))
-
-    veh_html = (
-        f"<div style='font-size:0.75rem;margin-top:6px;line-height:1.45;'>{' · '.join(veh_parts)}</div>"
-        if veh_parts
-        else ""
-    )
-    meta_html = (
-        f"<div style='font-size:0.72rem;opacity:0.85;margin-top:3px;line-height:1.45;'>{' · '.join(meta_parts)}</div>"
-    )
-
-    ci_lbl = "CI"
-    occ_lbl = tr("Box area", "พื้นที่กรอบรถ")
-    fg_lbl = tr("Road foreground", "วัตถุบนถนน")
-
-    card_html = (
-        "<div style='border:1px solid rgba(148,163,184,0.32);border-radius:16px;"
-        "padding:8px 10px;margin-bottom:6px;background:rgba(148,163,184,0.08);'>"
-        f"{top_bar}"
-        "<div style='display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;'>"
-        "<div style='background:rgba(148,163,184,0.10);border-radius:11px;padding:5px 7px;'>"
-        f"<div style='font-size:0.68rem;opacity:0.75;'>{ci_lbl}</div>"
-        f"<div style='font-size:1.02rem;font-weight:700;color:{ci_clr};line-height:1.2;'>{ci_str}</div>"
-        f"<div style='font-size:0.66rem;opacity:0.75;'>{ci_sm_str}</div>"
-        "</div>"
-        "<div style='background:rgba(148,163,184,0.10);border-radius:11px;padding:5px 7px;'>"
-        "<div style='font-size:0.68rem;opacity:0.75;'>pcu_norm</div>"
-        f"<div style='font-size:1.02rem;font-weight:700;line-height:1.2;'>{pcu_norm_str}</div>"
-        f"<div style='font-size:0.66rem;opacity:0.75;'>{pcu_sub_str}</div>"
-        "</div>"
-        "<div style='background:rgba(148,163,184,0.10);border-radius:11px;padding:5px 7px;'>"
-        "<div style='font-size:0.68rem;opacity:0.75;'>OCC</div>"
-        f"<div style='font-size:1.02rem;font-weight:700;line-height:1.2;'>{occ_str}</div>"
-        f"<div style='font-size:0.66rem;opacity:0.75;'>{occ_lbl}</div>"
-        "</div>"
-        "<div style='background:rgba(148,163,184,0.10);border-radius:11px;padding:5px 7px;'>"
-        "<div style='font-size:0.68rem;opacity:0.75;'>FG</div>"
-        f"<div style='font-size:1.02rem;font-weight:700;line-height:1.2;'>{fg_str}</div>"
-        f"<div style='font-size:0.66rem;opacity:0.75;'>{fg_lbl}</div>"
-        "</div>"
-        "</div>"
-        f"{veh_html}"
-        f"{meta_html}"
-        "</div>"
-    )
-    st.markdown(card_html, unsafe_allow_html=True)

@@ -9,7 +9,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from i18n import pick, tr
-from ui_helpers import page_header
+from ui_helpers import DIVERGING_SCALE, SEQUENTIAL_SCALE, page_header
 
 
 def _find_crossover_hours(hours: np.ndarray, diff: np.ndarray) -> list[float]:
@@ -37,7 +37,7 @@ def _render_corridor_period_profile(sub_h: pd.DataFrame, piv: pd.DataFrame, orde
         "eve": tr("Evening 16:30–19:30", "เย็น 16:30–19:30"),
     }
     mode_labels = {
-        "zoomed_ci": tr("CI", "CI"),
+        "zoomed_ci": tr("Score", "คะแนน"),
         "delta_midday": tr("Δ vs midday", "Δ จากกลางวัน"),
     }
 
@@ -119,9 +119,9 @@ def _render_corridor_period_profile(sub_h: pd.DataFrame, piv: pd.DataFrame, orde
             )
 
         trace_styles = (
-            ("morn", "#f59e0b", "solid", 2.8, 8),
-            ("mid", "#10b981", "dash", 2.0, 7),
-            ("eve", "#ef4444", "solid", 2.8, 8),
+            ("morn", "#E0B36A", "solid", 2.8, 8),
+            ("mid", "#8FBC94", "dash", 2.0, 7),
+            ("eve", "#D9786F", "solid", 2.8, 8),
         )
         for p_key, col, dash_s, lw, msz in trace_styles:
             if p_key in prof_piv.columns:
@@ -134,12 +134,12 @@ def _render_corridor_period_profile(sub_h: pd.DataFrame, piv: pd.DataFrame, orde
                         name=p_lbl,
                         line=dict(color=col, width=lw, dash=dash_s),
                         marker=dict(size=msz),
-                        hovertemplate="%{y:.1f} CI<extra>" + p_lbl + "</extra>",
+                        hovertemplate="%{y:.1f}<extra>" + p_lbl + "</extra>",
                     )
                 )
 
         if y_hi >= 75 >= y_lo:
-            fig_prof.add_hline(y=75, line_dash="dot", line_color="#ef4444", annotation_text=tr("Gridlock 75", "ติดหนัก 75"))
+            fig_prof.add_hline(y=75, line_dash="dot", line_color="#D9786F", annotation_text=tr("Gridlock 75", "ติดหนัก 75"))
 
         fig_prof.update_layout(
             height=440,
@@ -152,23 +152,23 @@ def _render_corridor_period_profile(sub_h: pd.DataFrame, piv: pd.DataFrame, orde
                 dtick=5,
                 showgrid=True,
                 gridcolor="rgba(148,163,184,0.25)",
-                title=tr("Mean CI", "CI เฉลี่ย"),
+                title=tr("Avg Traffic Score", "คะแนนรถติดเฉลี่ย"),
             ),
             legend=dict(orientation="h", y=1.12),
         )
         st.plotly_chart(fig_prof, width="stretch")
         spread_note = (
             tr(
-                f" · Largest swing: **{top_spread_cam}** ({top_spread_val:.1f} CI)",
-                f" · ต่างกันมากสุด: **{top_spread_cam}** ({top_spread_val:.1f} CI)",
+                f" · Largest swing: **{top_spread_cam}** ({top_spread_val:.1f} pts)",
+                f" · ต่างกันมากสุด: **{top_spread_cam}** ({top_spread_val:.1f} pts)",
             )
             if top_spread_cam
             else ""
         )
         st.caption(
             tr(
-                f"Y-axis zoomed to {y_lo}–{y_hi} CI{spread_note}",
-                f"แกน Y ซูมที่ {y_lo}–{y_hi} CI{spread_note}",
+                f"Y-axis zoomed to {y_lo}–{y_hi}{spread_note}",
+                f"แกน Y ซูมที่ {y_lo}–{y_hi}{spread_note}",
             )
         )
     else:
@@ -183,8 +183,8 @@ def _render_corridor_period_profile(sub_h: pd.DataFrame, piv: pd.DataFrame, orde
         fig_delta = go.Figure()
         bar_vals: list[float] = []
         for p_key, bar_name, col in (
-            ("morn", tr("Morning − midday", "เช้า − กลางวัน"), "#f59e0b"),
-            ("eve", tr("Evening − midday", "เย็น − กลางวัน"), "#ef4444"),
+            ("morn", tr("Morning − midday", "เช้า − กลางวัน"), "#E0B36A"),
+            ("eve", tr("Evening − midday", "เย็น − กลางวัน"), "#D9786F"),
         ):
             if p_key in delta_df.columns:
                 diff_s = delta_df[p_key] - delta_df["mid"]
@@ -195,7 +195,7 @@ def _render_corridor_period_profile(sub_h: pd.DataFrame, piv: pd.DataFrame, orde
                         y=diff_s.tolist(),
                         name=bar_name,
                         marker_color=col,
-                        hovertemplate="%{y:+.1f} CI<extra>" + bar_name + "</extra>",
+                        hovertemplate="%{y:+.1f}<extra>" + bar_name + "</extra>",
                     )
                 )
 
@@ -213,7 +213,7 @@ def _render_corridor_period_profile(sub_h: pd.DataFrame, piv: pd.DataFrame, orde
                 dtick=dtick_val,
                 showgrid=True,
                 gridcolor="rgba(148,163,184,0.25)",
-                title=tr("Δ CI vs midday", "Δ CI จากกลางวัน"),
+                title=tr("Δ score vs midday", "Δ คะแนนจากกลางวัน"),
             ),
             legend=dict(orientation="h", y=1.12),
         )
@@ -246,7 +246,7 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
             corridors = corridor_counts.index.tolist()
             hm_mode_labels = {
                 "surge": tr("Surge Δ", "Surge Δ"),
-                "raw_ci": tr("CI 0–100", "CI 0–100"),
+                "raw_ci": tr("Score 0–100", "คะแนน 0–100"),
             }
 
             corr_opt_labels = {c: f"{c} ({int(corridor_counts[c])})" for c in corridors}
@@ -333,20 +333,20 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                     fig_hm = px.imshow(
                         mat_plot,
                         aspect="auto",
-                        color_continuous_scale="RdBu_r",
+                        color_continuous_scale=DIVERGING_SCALE,
                         zmin=-zmax_d,
                         zmax=zmax_d,
-                        labels=dict(x=x_lbl, y=y_lbl, color="±CI"),
+                        labels=dict(x=x_lbl, y=y_lbl, color="±"),
                         height=390,
                     )
                 else:
                     fig_hm = px.imshow(
                         mat_ci,
                         aspect="auto",
-                        color_continuous_scale="YlOrRd",
+                        color_continuous_scale=SEQUENTIAL_SCALE,
                         zmin=15,
                         zmax=75,
-                        labels=dict(x=x_lbl, y=y_lbl, color="CI"),
+                        labels=dict(x=x_lbl, y=y_lbl, color=tr("Score", "คะแนน")),
                         height=390,
                     )
 
@@ -362,11 +362,11 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                         text=[tr("#1 bottleneck", "คอขวด #1")],
                         textposition="top center",
                         textfont=dict(color="#111827", size=11),
-                        marker=dict(symbol="star", size=14, color="#facc15", line=dict(color="#111827", width=1.2)),
+                        marker=dict(symbol="star", size=14, color="#E6C77F", line=dict(color="#111827", width=1.2)),
                         showlegend=False,
                         hovertemplate=tr(
-                            f"{peak_cam_lbl}<br>{peak_time_lbl} · {peak_val:.0f} CI<extra></extra>",
-                            f"{peak_cam_lbl}<br>{peak_time_lbl} น. · {peak_val:.0f} CI<extra></extra>",
+                            f"{peak_cam_lbl}<br>{peak_time_lbl} · {peak_val:.0f} pts<extra></extra>",
+                            f"{peak_cam_lbl}<br>{peak_time_lbl} น. · {peak_val:.0f} pts<extra></extra>",
                         ),
                     )
                 )
@@ -415,22 +415,22 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                 c_mac1, c_mac2 = st.columns([1.25, 1.0])
                 with c_mac1:
                     fig_mac = go.Figure()
-                    fig_mac.add_trace(go.Scatter(x=sub_m["hour"], y=sub_m["Inbound"], mode="lines+markers", name=tr("Inbound (23)", "ขาเข้า (23)"), line=dict(color="#ef4444", width=2.8)))
-                    fig_mac.add_trace(go.Scatter(x=sub_m["hour"], y=sub_m["Outbound"], mode="lines+markers", name=tr("Outbound (18)", "ขาออก (18)"), line=dict(color="#3b82f6", width=2.8)))
+                    fig_mac.add_trace(go.Scatter(x=sub_m["hour"], y=sub_m["Inbound"], mode="lines+markers", name=tr("Inbound (23)", "ขาเข้า (23)"), line=dict(color="#D9786F", width=2.8)))
+                    fig_mac.add_trace(go.Scatter(x=sub_m["hour"], y=sub_m["Outbound"], mode="lines+markers", name=tr("Outbound (18)", "ขาออก (18)"), line=dict(color="#7FA0C9", width=2.8)))
                     for cx in crossings[:2]:
-                        fig_mac.add_vline(x=cx, line_dash="dash", line_color="#f59e0b", annotation_text=_fmt_hour_hm(cx))
+                        fig_mac.add_vline(x=cx, line_dash="dash", line_color="#E0B36A", annotation_text=_fmt_hour_hm(cx))
                     fig_mac.update_layout(
                         height=300,
                         margin=dict(l=10, r=10, t=15, b=10),
                         xaxis_title=tr("Hour", "ชั่วโมง"),
-                        yaxis_title=tr("Mean CI", "CI เฉลี่ย"),
+                        yaxis_title=tr("Avg Traffic Score", "คะแนนรถติดเฉลี่ย"),
                         yaxis_range=[10, 60],
                         legend=dict(orientation="h", y=1.15),
                     )
                     st.plotly_chart(fig_mac, width="stretch")
 
                 with c_mac2:
-                    bar_colors = ["#ef4444" if v >= 0 else "#3b82f6" for v in sub_m["net_in_minus_out"]]
+                    bar_colors = ["#D9786F" if v >= 0 else "#7FA0C9" for v in sub_m["net_in_minus_out"]]
                     fig_div = go.Figure(
                         go.Bar(
                             x=sub_m["hour"],
@@ -439,8 +439,8 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                             text=[f"{v:+.1f}" for v in sub_m["net_in_minus_out"]],
                             textposition="outside",
                             hovertemplate=tr(
-                                "Hour %{x}:00<br>Inbound − Outbound: %{y:+.1f} CI<extra></extra>",
-                                "เวลา %{x}:00 น.<br>ขาเข้า − ขาออก: %{y:+.1f} CI<extra></extra>",
+                                "Hour %{x}:00<br>Inbound − Outbound: %{y:+.1f}<extra></extra>",
+                                "เวลา %{x}:00 น.<br>ขาเข้า − ขาออก: %{y:+.1f}<extra></extra>",
                             ),
                         )
                     )
@@ -453,7 +453,7 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                             font=dict(size=12),
                         ),
                         xaxis_title=tr("Hour", "ชั่วโมง"),
-                        yaxis_title=tr("In − out (CI)", "เข้า − ออก (CI)"),
+                        yaxis_title=tr("In − out (score)", "เข้า − ออก (คะแนน)"),
                         yaxis_range=[-13, 13],
                     )
                     st.plotly_chart(fig_div, width="stretch")
@@ -480,7 +480,7 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
             fig_fb_hm = px.imshow(
                 fb_piv.round(1),
                 aspect="auto",
-                color_continuous_scale="RdBu_r",
+                color_continuous_scale=DIVERGING_SCALE,
                 zmin=-fb_zmax,
                 zmax=fb_zmax,
                 labels=dict(
@@ -522,14 +522,14 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                     )
 
                     fig_p = go.Figure()
-                    fig_p.add_trace(go.Scatter(x=h_fb["hour"], y=h_fb["congestion_inbound"], mode="lines+markers", name=tr("Inbound", "ขาเข้า"), line=dict(color="#ef4444", width=2.4)))
-                    fig_p.add_trace(go.Scatter(x=h_fb["hour"], y=h_fb["congestion_outbound"], mode="lines+markers", name=tr("Outbound", "ขาออก"), line=dict(color="#3b82f6", width=2.4)))
+                    fig_p.add_trace(go.Scatter(x=h_fb["hour"], y=h_fb["congestion_inbound"], mode="lines+markers", name=tr("Inbound", "ขาเข้า"), line=dict(color="#D9786F", width=2.4)))
+                    fig_p.add_trace(go.Scatter(x=h_fb["hour"], y=h_fb["congestion_outbound"], mode="lines+markers", name=tr("Outbound", "ขาออก"), line=dict(color="#7FA0C9", width=2.4)))
                     fig_p.add_trace(
                         go.Bar(
                             x=h_fb["hour"],
                             y=h_fb["net_diff"],
                             name=tr("In − out", "เข้า − ออก"),
-                            marker_color=["rgba(239,68,68,0.35)" if v >= 0 else "rgba(59,130,246,0.35)" for v in h_fb["net_diff"]],
+                            marker_color=["rgba(217,120,111,0.4)" if v >= 0 else "rgba(127,160,201,0.4)" for v in h_fb["net_diff"]],
                         )
                     )
                     fig_p.add_hline(y=0, line_color="#64748b", line_width=1)
@@ -537,7 +537,7 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                         height=280,
                         margin=dict(l=10, r=10, t=15, b=10),
                         xaxis_title=tr("Hour", "ชั่วโมง"),
-                        yaxis_title="CI",
+                        yaxis_title=tr("Traffic Score", "คะแนนรถติด"),
                         legend=dict(orientation="h", y=1.16),
                     )
                     st.plotly_chart(fig_p, width="stretch")
@@ -562,10 +562,10 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
     if view == "types":
         if not clust_df.empty:
             archetype_colors = {
-                "Central Motorcycle Intersections": "#06b6d4",
-                "All-Day Heavy Traffic": "#ef4444",
-                "Weekday Evening Outbound": "#f59e0b",
-                "Outer Freight & Weekend Roads": "#8b5cf6",
+                "Central Motorcycle Intersections": "#8EB8CC",
+                "All-Day Heavy Traffic": "#D9786F",
+                "Weekday Evening Outbound": "#E0B36A",
+                "Outer Freight & Weekend Roads": "#B7A1D6",
             }
             grp_counts = clust_df.groupby(["cluster_id", "archetype_label"], as_index=False)["cam_id"].count().sort_values("cluster_id")
             desc_map = {
@@ -584,7 +584,7 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
             view_labels = {
                 "map": tr("Map", "แผนที่"),
                 "pca_3d": "3D PCA",
-                "physical": tr("CI vs weekend ratio", "CI vs สัดส่วนวันหยุด"),
+                "physical": tr("Score vs weekend ratio", "คะแนน vs สัดส่วนวันหยุด"),
             }
             c_vis, c_sig = st.columns([1.25, 1.0])
             with c_vis:
@@ -606,16 +606,16 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                                 lat=sub_c["lat"],
                                 lon=sub_c["lon"],
                                 mode="markers",
-                                marker=dict(size=12, color=archetype_colors.get(str(lbl), "#38bdf8"), opacity=0.9),
+                                marker=dict(size=12, color=archetype_colors.get(str(lbl), "#8EB8CC"), opacity=0.9),
                                 name=f"{lbl} ({len(sub_c)})",
                                 text=[
                                     f"<b>Cam {int(r.cam_id)}: {r.location_en}</b><br>"
                                     + tr(
                                         f"{lbl}<br>"
-                                        f"Morning {r.morning_rush_score:.0f} / Evening {r.evening_rush_score:.0f} CI<br>"
+                                        f"Morning {r.morning_rush_score:.0f} / Evening {r.evening_rush_score:.0f}<br>"
                                         f"Moto {r.motorcycle_share*100:.0f}% · Heavy {r.heavy_vehicle_share*100:.0f}%",
                                         f"{lbl}<br>"
-                                        f"เช้า {r.morning_rush_score:.0f} / เย็น {r.evening_rush_score:.0f} CI<br>"
+                                        f"เช้า {r.morning_rush_score:.0f} / เย็น {r.evening_rush_score:.0f}<br>"
                                         f"มอเตอร์ไซค์ {r.motorcycle_share*100:.0f}% · รถใหญ่ {r.heavy_vehicle_share*100:.0f}%",
                                     )
                                     for r in sub_c.itertuples()
@@ -677,7 +677,7 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                         hover_name="location_en",
                         hover_data=["cam_id", "district", "moto_pct"],
                         labels={
-                            "avg_ci": tr("Mean daytime CI", "CI เฉลี่ยกลางวัน"),
+                            "avg_ci": tr("Avg daytime Traffic Score", "คะแนนรถติดเฉลี่ยกลางวัน"),
                             "weekend_weekday_ratio": tr("Weekend ÷ weekday", "วันหยุด ÷ วันทำงาน"),
                             "archetype_label": tr("Type", "ประเภท"),
                         },
@@ -735,7 +735,7 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                         y=y_names,
                         text=text_mat,
                         texttemplate="%{text}",
-                        colorscale="RdBu_r",
+                        colorscale=DIVERGING_SCALE,
                         zmid=0,
                         showscale=False,
                         hovertemplate="<b>%{y}</b><br>%{x}: %{text}<br>Z-Score: %{z:+.2f}<extra></extra>",

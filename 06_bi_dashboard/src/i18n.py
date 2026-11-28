@@ -45,7 +45,19 @@ def status_label(status: str) -> str:
 
 
 def _lang_key(key: str) -> str:
-    return f"{key}.{get_lang()}"
+    nonce = st.session_state.get("_i18n_nonce", {}).get(key, 0)
+    return f"{key}.{get_lang()}.{nonce}"
+
+
+def force_choice(key: str, value: Any) -> None:
+    """Programmatically select `value` for a `pick()` widget (e.g. from a map click).
+
+    Bumps the widget's key so the browser renders a fresh widget showing the new value.
+    Safe to call from widget callbacks.
+    """
+    st.session_state.setdefault("_i18n_choice", {})[key] = value
+    nonces: dict[str, int] = st.session_state.setdefault("_i18n_nonce", {})
+    nonces[key] = nonces.get(key, 0) + 1
 
 
 def pick(widget: Callable[..., Any], label: str, options: Sequence[Any], *, key: str, index: int = 0, **kwargs: Any) -> Any:

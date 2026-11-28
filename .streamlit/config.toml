@@ -1,17 +1,18 @@
 [theme]
 base = "dark"
-primaryColor = "#0A84FF"
+primaryColor = "#D4A574"
 backgroundColor = "#1C1C1E"
 secondaryBackgroundColor = "#2C2C2E"
 textColor = "#F5F5F7"
 borderColor = "#3A3A3C"
-linkColor = "#0A84FF"
+linkColor = "#D4A574"
 dataframeHeaderBackgroundColor = "#2C2C2E"
+chartCategoricalColors = ["#8FBC94", "#8EB8CC", "#D4A574", "#D9786F", "#B7A1D6", "#E6C77F", "#7FA0C9", "#D9A0B8"]
 font = "Figtree:https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap"
 headingFont = "EB Garamond:https://fonts.googleapis.com/css2?family=EB+Garamond:wght@400;500;600&display=swap"
 headingFontWeights = 500
 baseFontSize = 17
-headingFontSizes = ["2.6rem", "2.5rem", "1.6rem", "1.3rem", "1.1rem", "1rem"]
+headingFontSizes = ["2.6rem", "3.3rem", "1.6rem", "1.3rem", "1.1rem", "1rem"]
 baseRadius = "14px"
 buttonRadius = "full"
 
