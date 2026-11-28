@@ -525,10 +525,10 @@ def build_dataset(sample: bool = False, analytics_path: str | Path | None = None
     df["target_bin10"] = df["bin10"] + 30
     df["cam_id_cat"] = df["cam_id"].astype(str)
 
-    # Rain x structural flood interactions
+    # Rain x structural flood interactions (api_rain_x_flood_prior is log-compressed for smooth What-If)
     flood_log = np.log1p(df["traffy_flood_6m"].fillna(0.0).astype("float64"))
     df["rain_x_flood_prior"] = df["rain_severity_score"].fillna(0.0) * flood_log
-    df["api_rain_x_flood_prior"] = df["rain_mm"].fillna(0.0) * flood_log
+    df["api_rain_x_flood_prior"] = np.log1p(df["rain_mm"].fillna(0.0).clip(lower=0.0)) * flood_log
 
     # Keep only rows with a verified complete 3-frame forward 30m window target
     valid_df = df[df["y_target_t_plus_30m"].notna()].sort_values(["cam_id", "timestamp"]).reset_index(drop=True)

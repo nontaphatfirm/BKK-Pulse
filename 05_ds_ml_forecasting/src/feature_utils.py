@@ -39,18 +39,47 @@ SPURIOUS_REGIONAL_FEATURES: tuple[str, ...] = (
     "co",
 )
 
-# Features preserved during CV pruning so Streamlit Tab 3 What-If sliders remain active
+# Option A: Exclude retrospective human-verified rain/wet labels from real-time ML features
+HUMAN_LABELED_WEATHER_FEATURES: tuple[str, ...] = (
+    "visual_rain_flag",
+    "wet_road_flag",
+    "rain_severity_score",
+    "rain_severity_lag_10m",
+    "rain_severity_lag_30m",
+    "rain_severity_roll_mean_60m",
+    "wet_road_rate_60m",
+    "visual_rain_rate_60m",
+    "nbr_idw_rain_5km_t0",
+    "city_rain_rate_t0",
+    "city_wet_rate_t0",
+    "city_rain_severity_t0",
+    "rain_x_flood_prior",
+)
+
+# Real-time rainfall features constrained to be monotonically non-decreasing in LightGBM
+MONOTONE_POSITIVE_RAIN_FEATURES: tuple[str, ...] = (
+    "rain_mm",
+    "rain_mm_lag1h",
+    "rain_mm_lag2h",
+    "rain_mm_roll3h_sum",
+    "rain_mm_roll6h_sum",
+    "api_rain_x_flood_prior",
+)
+
+# Features preserved during CV pruning so Streamlit What-If & weekend regime remain active
 WHAT_IF_REQUIRED_FEATURES: tuple[str, ...] = (
     "congestion_t0",
     "congestion_state_t0",
     "rain_mm",
-    "rain_severity_score",
-    "visual_rain_flag",
-    "wet_road_flag",
+    "rain_mm_roll3h_sum",
+    "rain_mm_roll6h_sum",
+    "api_rain_x_flood_prior",
     "contrast_std",
     "brightness_mean",
     "glare_ratio",
     "hour",
+    "is_weekend",
+    "day_of_week",
 )
 
 CATEGORICAL_FEATURES: tuple[str, ...] = (
@@ -718,19 +747,28 @@ def compute_regression_metrics(
     return res
 
 
-def compute_alert_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, float]:
+def compute_alert_metrics(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    gridlock_threshold: float = 75.0,
+) -> dict[str, float]:
     """Evaluate 3-tier early-warning classification & >=75 Gridlock detection."""
     from sklearn.metrics import accuracy_score, average_precision_score, f1_score, precision_score, recall_score, roc_auc_score
 
     yt = np.asarray(y_true, dtype=float)
     yp = np.asarray(y_pred, dtype=float)
     true_tier = classify_traffic_alert(yt)
-    pred_tier = classify_traffic_alert(yp)
+    pred_tier = np.where(
+        yp >= gridlock_threshold,
+        "Gridlock Warning (>=75)",
+        np.where(yp >= 40.0, "Moderate (40-74)", "Free Flow (<40)"),
+    )
     true_bin = (yt >= 75.0).astype(int)
-    pred_bin = (yp >= 75.0).astype(int)
+    pred_bin = (yp >= gridlock_threshold).astype(int)
     score_prob = np.clip(yp / 100.0, 0.0, 1.0)
 
     out: dict[str, float] = {
+        "threshold_used": float(gridlock_threshold),
         "alert_3tier_accuracy": round(float(accuracy_score(true_tier, pred_tier)), 4),
         "alert_3tier_macro_f1": round(float(f1_score(true_tier, pred_tier, average="macro", zero_division=0)), 4),
         "gridlock_75_precision": round(float(precision_score(true_bin, pred_bin, zero_division=0)), 4),

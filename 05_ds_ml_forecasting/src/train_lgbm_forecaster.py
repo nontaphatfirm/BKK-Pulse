@@ -39,6 +39,8 @@ from feature_utils import (
     CATEGORICAL_FEATURES,
     FULL_FEATURES,
     HISTORICAL_ANOMALY_FEATURES,
+    HUMAN_LABELED_WEATHER_FEATURES,
+    MONOTONE_POSITIVE_RAIN_FEATURES,
     PROJECT_ROOT,
     SAMPLE_WORKSPACE_DIR,
     SPATIAL_GRAPH_FEATURES,
@@ -54,6 +56,49 @@ from feature_utils import (
     compute_alert_metrics,
     compute_regression_metrics,
 )
+
+LAG_24H_COLS: tuple[str, ...] = (
+    "congestion_lag_24h",
+    "congestion_lag_23h30m",
+    "congestion_delta_24h_next30m",
+    "congestion_vs_yesterday_t0",
+    "congestion_state_lag_24h",
+    "congestion_window_lag_24h",
+    "congestion_window_delta_24h",
+)
+
+
+def _monotone_constraints_for(feature_cols: Sequence[str]) -> list[int]:
+    return [1 if c in MONOTONE_POSITIVE_RAIN_FEATURES else 0 for c in feature_cols]
+
+
+def _calibrate_gridlock_threshold(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, float]:
+    """Find OOF threshold maximizing Gridlock (>=75) F_1.5 early-warning score subject to prec >= 0.30."""
+    yt_bin = (np.asarray(y_true, dtype=float) >= 75.0).astype(int)
+    yp = np.asarray(y_pred, dtype=float)
+    beta2 = 1.5 ** 2
+    best = {"threshold": 75.0, "f1": 0.0, "f1_5": 0.0, "precision": 0.0, "recall": 0.0}
+    for min_prec in (0.30, 0.0):
+        for thr in np.arange(52.0, 75.5, 0.5):
+            pb = (yp >= thr).astype(int)
+            tp = int(((pb == 1) & (yt_bin == 1)).sum())
+            fp = int(((pb == 1) & (yt_bin == 0)).sum())
+            fn = int(((pb == 0) & (yt_bin == 1)).sum())
+            prec = tp / max(tp + fp, 1)
+            rec = tp / max(tp + fn, 1)
+            f1 = (2.0 * prec * rec / (prec + rec)) if (prec + rec) > 0 else 0.0
+            f_beta = ((1.0 + beta2) * prec * rec / (beta2 * prec + rec)) if (prec + rec) > 0 else 0.0
+            if prec >= min_prec and f_beta > best["f1_5"]:
+                best = {
+                    "threshold": round(float(thr), 1),
+                    "f1": round(f1, 4),
+                    "f1_5": round(f_beta, 4),
+                    "precision": round(prec, 4),
+                    "recall": round(rec, 4),
+                }
+        if best["f1_5"] > 0.0:
+            break
+    return best
 
 optuna.logging.set_verbosity(optuna.logging.WARNING)
 
@@ -76,11 +121,17 @@ def _prepare_X(
 def _build_lodo_folds(
     train_raw: pd.DataFrame,
 ) -> list[tuple[str, pd.DataFrame, pd.DataFrame]]:
-    """Build 5 Leave-One-Day-Out CV folds with strictly out-of-day historical profiles."""
+    """Build 5 Leave-One-Day-Out CV folds with strictly out-of-day profiles & masked d+1 24h lags."""
     days = sorted(train_raw["date_str"].unique())
     folds: list[tuple[str, pd.DataFrame, pd.DataFrame]] = []
     for val_day in days:
         tr_sub = train_raw[train_raw["date_str"] != val_day].copy()
+        next_day = (pd.Timestamp(val_day) + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+        mask_next = tr_sub["date_str"] == next_day
+        if bool(mask_next.any()):
+            for lag_c in LAG_24H_COLS:
+                if lag_c in tr_sub.columns:
+                    tr_sub.loc[mask_next, lag_c] = np.nan
         va_sub = train_raw[train_raw["date_str"] == val_day].copy()
         tr_prof, va_prof = add_leakfree_historical_profiles(tr_sub, va_sub, lodo_for_train=True)
         folds.append((val_day, tr_prof, va_prof))
@@ -150,6 +201,8 @@ def _eval_lgbm_cv(
             n_jobs=-1,
             random_state=42,
             verbose=-1,
+            monotone_constraints=_monotone_constraints_for(feature_cols),
+            monotone_constraints_method="advanced",
             **params,
         )
         model.fit(
@@ -197,6 +250,8 @@ def _select_cv_pruned_features(
             n_jobs=-1,
             random_state=42,
             verbose=-1,
+            monotone_constraints=_monotone_constraints_for(candidate_cols),
+            monotone_constraints_method="advanced",
             **base_cv_params,
         )
         m.fit(
@@ -295,10 +350,11 @@ def _compute_regime_slices(pred_df: pd.DataFrame, pred_col: str, naive_col: str 
 
 def train_and_evaluate(
     sample: bool = False,
-    n_trials_lgbm: int = 30,
-    n_trials_xgb: int = 15,
+    n_trials_lgbm: int = 20,
+    n_trials_xgb: int = 10,
     n_trials_cat: int = 5,
-    n_trials_res: int = 15,
+    n_trials_res: int = 10,
+    reuse_best_params: bool = False,
 ) -> None:
     """Execute full ML experimentation, HPO, final fit, and artifact exports."""
     t_start = time.perf_counter()
@@ -317,10 +373,10 @@ def train_and_evaluate(
     test_raw = full_df[full_df["date_str"] >= TEST_START_DATE].copy().reset_index(drop=True)
     assert len(train_raw) > 0 and len(test_raw) > 0, "Train or Test split is empty!"
 
-    # Fixed categorical vocabularies across train & test
+    # Fixed categorical vocabularies built strictly from Train split
     categories_map: dict[str, list[str]] = {}
     for col in CATEGORICAL_FEATURES:
-        cats = sorted(full_df[col].astype("string").fillna("None").astype(str).unique().tolist())
+        cats = sorted(train_raw[col].astype("string").fillna("None").astype(str).unique().tolist())
         if "None" not in cats:
             cats.append("None")
         categories_map[col] = cats
@@ -329,12 +385,14 @@ def train_and_evaluate(
     lodo_folds = _build_lodo_folds(train_raw)
     exp_folds = _build_expanding_folds(train_raw)
     train_df, test_df = add_leakfree_historical_profiles(train_raw, test_raw, lodo_for_train=True)
+    train_full_prof, _ = add_leakfree_historical_profiles(train_raw, train_raw, lodo_for_train=False)
 
-    all_full_cols = [c for c in FULL_FEATURES if c in train_df.columns]
-    candidate_cols = [c for c in all_full_cols if c not in SPURIOUS_REGIONAL_FEATURES]
-    spec_cols = [c for c in SPEC_BASELINE_FEATURES if c in train_df.columns]
-    stage_b_cols = [c for c in (SPEC_BASELINE_FEATURES + AR_KINEMATICS_FEATURES) if c in train_df.columns]
-    stage_c_cols = [c for c in (SPEC_BASELINE_FEATURES + AR_KINEMATICS_FEATURES + SPATIAL_GRAPH_FEATURES) if c in train_df.columns]
+    excluded_cols = set(SPURIOUS_REGIONAL_FEATURES) | set(HUMAN_LABELED_WEATHER_FEATURES)
+    all_full_cols = [c for c in FULL_FEATURES if c in train_df.columns and c not in HUMAN_LABELED_WEATHER_FEATURES]
+    candidate_cols = [c for c in FULL_FEATURES if c in train_df.columns and c not in excluded_cols]
+    spec_cols = [c for c in SPEC_BASELINE_FEATURES if c in train_df.columns and c not in excluded_cols]
+    stage_b_cols = [c for c in (SPEC_BASELINE_FEATURES + AR_KINEMATICS_FEATURES) if c in train_df.columns and c not in excluded_cols]
+    stage_c_cols = [c for c in (SPEC_BASELINE_FEATURES + AR_KINEMATICS_FEATURES + SPATIAL_GRAPH_FEATURES) if c in train_df.columns and c not in excluded_cols]
 
     # ------------------------------------------------------------------
     # 1. Structured Feature Ablation, Spurious Removal & CV Pruning
@@ -358,51 +416,80 @@ def train_and_evaluate(
         n_trials_cat = 2
         n_trials_res = 2
 
-    ablation_results: dict[str, dict[str, Any]] = {}
-    for label, cols in [
-        ("ablation_a_spec_baseline", spec_cols),
-        ("ablation_b_ar_kinematics", stage_b_cols),
-        ("ablation_c_spatial_graph", stage_c_cols),
-        ("ablation_d_full_with_regional", all_full_cols),
-        ("ablation_e_no_spurious_regime", candidate_cols),
-    ]:
-        m = _eval_lgbm_cv(lodo_folds, cols, categories_map, base_cv_params)
-        ablation_results[label] = {k: v for k, v in m.items() if k not in ("oof_preds", "oof_trues")}
-        print(f"  [Ablation] {label:30s} -> CV MAE={m['mae']:.4f}, RMSE={m['rmse']:.4f}, R2={m['r2']:.4f}")
-
-    # Strictly out-of-test CV gain feature selection (keeps What-If sliders active)
-    feature_cols, cv_pruning_results = _select_cv_pruned_features(
-        lodo_folds, candidate_cols, categories_map, base_cv_params, sample=sample
-    )
-    print(f"[Train ML] CV-selected {len(feature_cols)} high-SNR features from {len(candidate_cols)} candidates.")
-
-    # Test target formulations on CV-selected Feature Set
-    target_experiments: dict[str, dict[str, Any]] = {}
     best_alpha = 1.0
-    m_l2 = _eval_lgbm_cv(lodo_folds, feature_cols, categories_map, base_cv_params, denoise_alpha=1.0)
-    target_experiments["direct_l2"] = {k: v for k, v in m_l2.items() if k not in ("oof_preds", "oof_trues")}
-    print(f"  [Target]   {'direct_l2':30s} -> CV MAE={m_l2['mae']:.4f}, RMSE={m_l2['rmse']:.4f}, R2={m_l2['r2']:.4f}")
+    metrics_in_path = PROJECT_ROOT / "data" / "ml_model_metrics.json"
+    schema_in_path = PROJECT_ROOT / "models" / "lgbm_feature_schema.json"
+    saved_metrics_payload: dict[str, Any] = {}
+    saved_schema_payload: dict[str, Any] = {}
+    if reuse_best_params and not sample and metrics_in_path.is_file() and schema_in_path.is_file():
+        saved_metrics_payload = json.loads(metrics_in_path.read_text(encoding="utf-8"))
+        saved_schema_payload = json.loads(schema_in_path.read_text(encoding="utf-8"))
 
-    best_obj_params: dict[str, Any] = {"objective": "regression"}
-    best_direct_rmse = m_l2["rmse"]
+    can_reuse_stage1 = (
+        bool(saved_metrics_payload)
+        and bool(saved_schema_payload)
+        and int(saved_metrics_payload.get("dataset_summary", {}).get("total_valid_rows", -1)) == int(len(full_df))
+        and all(c in candidate_cols for c in saved_schema_payload.get("feature_columns", []))
+        and bool(saved_schema_payload.get("feature_columns"))
+    )
 
-    if not sample:
-        huber_params = {**base_cv_params, "objective": "huber", "alpha": 10.0}
-        m_hub = _eval_lgbm_cv(lodo_folds, feature_cols, categories_map, huber_params, denoise_alpha=1.0)
-        target_experiments["direct_huber_10"] = {k: v for k, v in m_hub.items() if k not in ("oof_preds", "oof_trues")}
-        print(f"  [Target]   {'direct_huber_10':30s} -> CV MAE={m_hub['mae']:.4f}, RMSE={m_hub['rmse']:.4f}, R2={m_hub['r2']:.4f}")
-        if m_hub["rmse"] < best_direct_rmse:
-            best_direct_rmse = m_hub["rmse"]
-            best_obj_params = {"objective": "huber", "alpha": 10.0}
-
-        res_anchor = "projected_state_t30_ewm" if "projected_state_t30_ewm" in train_df.columns else "projected_state_t30"
-        m_res = _eval_lgbm_cv(
-            lodo_folds, feature_cols, categories_map, base_cv_params, residual_col=res_anchor
+    if can_reuse_stage1:
+        ablation_results = dict(saved_metrics_payload.get("ablation_lodo_cv", {}))
+        cv_pruning_results = dict(saved_metrics_payload.get("cv_pruning_experiments", {}))
+        target_experiments = dict(saved_metrics_payload.get("target_formulation_experiments_lodo_cv", {}))
+        feature_cols = list(saved_schema_payload["feature_columns"])
+        hp_dir = saved_metrics_payload.get("best_hyperparameters", {}).get("lightgbm_direct", {})
+        best_obj_params = {"objective": str(hp_dir.get("objective", "regression"))}
+        if "alpha" in hp_dir and best_obj_params["objective"] == "huber":
+            best_obj_params["alpha"] = float(hp_dir["alpha"])
+        print(
+            f"[Train ML] Reused CV-selected {len(feature_cols)} features and objective={best_obj_params} (--reuse-best-params)."
         )
-        target_experiments["residual_vs_projected_ewm"] = {k: v for k, v in m_res.items() if k not in ("oof_preds", "oof_trues")}
-        print(f"  [Target]   {'residual_vs_projected_ewm':30s} -> CV MAE={m_res['mae']:.4f}, RMSE={m_res['rmse']:.4f}, R2={m_res['r2']:.4f}")
+    else:
+        ablation_results = {}
+        for label, cols in [
+            ("ablation_a_spec_baseline", spec_cols),
+            ("ablation_b_ar_kinematics", stage_b_cols),
+            ("ablation_c_spatial_graph", stage_c_cols),
+            ("ablation_d_full_with_regional", all_full_cols),
+            ("ablation_e_no_spurious_regime", candidate_cols),
+        ]:
+            m = _eval_lgbm_cv(lodo_folds, cols, categories_map, base_cv_params)
+            ablation_results[label] = {k: v for k, v in m.items() if k not in ("oof_preds", "oof_trues")}
+            print(f"  [Ablation] {label:30s} -> CV MAE={m['mae']:.4f}, RMSE={m['rmse']:.4f}, R2={m['r2']:.4f}")
 
-    print(f"[Train ML] Selected direct objective={best_obj_params} (CV RMSE={best_direct_rmse:.4f})")
+        # Strictly out-of-test CV gain feature selection (keeps What-If sliders active)
+        feature_cols, cv_pruning_results = _select_cv_pruned_features(
+            lodo_folds, candidate_cols, categories_map, base_cv_params, sample=sample
+        )
+        print(f"[Train ML] CV-selected {len(feature_cols)} high-SNR features from {len(candidate_cols)} candidates.")
+
+        # Test target formulations on CV-selected Feature Set
+        target_experiments = {}
+        m_l2 = _eval_lgbm_cv(lodo_folds, feature_cols, categories_map, base_cv_params, denoise_alpha=1.0)
+        target_experiments["direct_l2"] = {k: v for k, v in m_l2.items() if k not in ("oof_preds", "oof_trues")}
+        print(f"  [Target]   {'direct_l2':30s} -> CV MAE={m_l2['mae']:.4f}, RMSE={m_l2['rmse']:.4f}, R2={m_l2['r2']:.4f}")
+
+        best_obj_params = {"objective": "regression"}
+        best_direct_rmse = m_l2["rmse"]
+
+        if not sample:
+            huber_params = {**base_cv_params, "objective": "huber", "alpha": 10.0}
+            m_hub = _eval_lgbm_cv(lodo_folds, feature_cols, categories_map, huber_params, denoise_alpha=1.0)
+            target_experiments["direct_huber_10"] = {k: v for k, v in m_hub.items() if k not in ("oof_preds", "oof_trues")}
+            print(f"  [Target]   {'direct_huber_10':30s} -> CV MAE={m_hub['mae']:.4f}, RMSE={m_hub['rmse']:.4f}, R2={m_hub['r2']:.4f}")
+            if m_hub["rmse"] < best_direct_rmse:
+                best_direct_rmse = m_hub["rmse"]
+                best_obj_params = {"objective": "huber", "alpha": 10.0}
+
+            res_anchor = "projected_state_t30_ewm" if "projected_state_t30_ewm" in train_df.columns else "projected_state_t30"
+            m_res = _eval_lgbm_cv(
+                lodo_folds, feature_cols, categories_map, base_cv_params, residual_col=res_anchor
+            )
+            target_experiments["residual_vs_projected_ewm"] = {k: v for k, v in m_res.items() if k not in ("oof_preds", "oof_trues")}
+            print(f"  [Target]   {'residual_vs_projected_ewm':30s} -> CV MAE={m_res['mae']:.4f}, RMSE={m_res['rmse']:.4f}, R2={m_res['r2']:.4f}")
+
+        print(f"[Train ML] Selected direct objective={best_obj_params} (CV RMSE={best_direct_rmse:.4f})")
 
     # ------------------------------------------------------------------
     # 2. Optuna Hyperparameter Tuning on 5-Fold LODO CV (Zero Test Leak)
@@ -431,6 +518,8 @@ def train_and_evaluate(
                 n_jobs=-1,
                 random_state=42,
                 verbose=-1,
+                monotone_constraints=_monotone_constraints_for(feature_cols),
+                monotone_constraints_method="advanced",
                 **params,
             )
             m.fit(
@@ -451,49 +540,69 @@ def train_and_evaluate(
         res["oof_trues"] = all_t
         return res
 
+    saved_hp: dict[str, Any] = {}
+    metrics_in_path = PROJECT_ROOT / "data" / "ml_model_metrics.json"
+    if reuse_best_params and not sample and metrics_in_path.is_file():
+        saved_hp = json.loads(metrics_in_path.read_text(encoding="utf-8")).get("best_hyperparameters", {})
+    use_reused_hp = all(k in saved_hp for k in ("lightgbm_direct", "lightgbm_residual", "xgboost", "catboost"))
+
     # ------------------------------------------------------------------
-    print(f"\n[HPO] Running LightGBM Optuna ({n_trials_lgbm} trials)...")
-    def _lgb_objective(trial: optuna.Trial) -> float:
-        params = {
+    if use_reused_hp:
+        print("\n[HPO] Reusing saved LightGBM hyperparameters (--reuse-best-params)...")
+        best_lgb_params = {
+            **{k: v for k, v in saved_hp["lightgbm_direct"].items() if k not in ("n_estimators_final", "objective", "alpha")},
             **best_obj_params,
-            "learning_rate": trial.suggest_float("learning_rate", 0.015, 0.075, log=True),
-            "num_leaves": trial.suggest_int("num_leaves", 15, 79),
-            "max_depth": trial.suggest_int("max_depth", 4, 9),
-            "min_child_samples": trial.suggest_int("min_child_samples", 30, 180),
-            "subsample": trial.suggest_float("subsample", 0.65, 0.95),
             "subsample_freq": 1,
-            "colsample_bytree": trial.suggest_float("colsample_bytree", 0.45, 0.90),
-            "reg_alpha": trial.suggest_float("reg_alpha", 1e-2, 25.0, log=True),
-            "reg_lambda": trial.suggest_float("reg_lambda", 1e-1, 50.0, log=True),
-            "min_split_gain": trial.suggest_float("min_split_gain", 0.0, 0.4),
-            "cat_smooth": trial.suggest_float("cat_smooth", 10.0, 90.0),
-            "cat_l2": trial.suggest_float("cat_l2", 5.0, 40.0),
         }
-        m = _eval_cached_lgbm(
-            params,
-            max_rounds=400 if sample else 1800,
-            stopping_rounds=40 if sample else 50,
+        lgb_cv_final = _eval_cached_lgbm(best_lgb_params)
+        best_lgb_iter = int(lgb_cv_final["mean_best_iter"])
+        print(
+            f"[HPO] Reused LightGBM CV RMSE={lgb_cv_final['rmse']:.4f} | "
+            f"MAE={lgb_cv_final['mae']:.4f} | R2={lgb_cv_final['r2']:.4f} | iter={best_lgb_iter}"
         )
-        trial.set_user_attr("best_iter", m["mean_best_iter"])
-        trial.set_user_attr("cv_mae", m["mae"])
-        trial.set_user_attr("cv_r2", m["r2"])
-        return m["rmse"]
+    else:
+        print(f"\n[HPO] Running LightGBM Optuna ({n_trials_lgbm} trials)...")
+        def _lgb_objective(trial: optuna.Trial) -> float:
+            params = {
+                **best_obj_params,
+                "learning_rate": trial.suggest_float("learning_rate", 0.015, 0.075, log=True),
+                "num_leaves": trial.suggest_int("num_leaves", 15, 79),
+                "max_depth": trial.suggest_int("max_depth", 4, 9),
+                "min_child_samples": trial.suggest_int("min_child_samples", 30, 180),
+                "subsample": trial.suggest_float("subsample", 0.65, 0.95),
+                "subsample_freq": 1,
+                "colsample_bytree": trial.suggest_float("colsample_bytree", 0.45, 0.90),
+                "reg_alpha": trial.suggest_float("reg_alpha", 1e-2, 25.0, log=True),
+                "reg_lambda": trial.suggest_float("reg_lambda", 1e-1, 50.0, log=True),
+                "min_split_gain": trial.suggest_float("min_split_gain", 0.0, 0.4),
+                "cat_smooth": trial.suggest_float("cat_smooth", 10.0, 90.0),
+                "cat_l2": trial.suggest_float("cat_l2", 5.0, 40.0),
+            }
+            m = _eval_cached_lgbm(
+                params,
+                max_rounds=400 if sample else 1800,
+                stopping_rounds=40 if sample else 50,
+            )
+            trial.set_user_attr("best_iter", m["mean_best_iter"])
+            trial.set_user_attr("cv_mae", m["mae"])
+            trial.set_user_attr("cv_r2", m["r2"])
+            return m["rmse"]
 
-    study_lgb = optuna.create_study(direction="minimize", sampler=optuna.samplers.TPESampler(seed=42))
-    study_lgb.optimize(_lgb_objective, n_trials=n_trials_lgbm)
-    best_lgb_params = {
-        **study_lgb.best_params,
-        **best_obj_params,
-        "subsample_freq": 1,
-    }
-    best_lgb_iter = int(study_lgb.best_trial.user_attrs["best_iter"])
-    print(
-        f"[HPO] Best LightGBM CV RMSE={study_lgb.best_value:.4f} | "
-        f"MAE={study_lgb.best_trial.user_attrs['cv_mae']:.4f} | "
-        f"R2={study_lgb.best_trial.user_attrs['cv_r2']:.4f} | iter={best_lgb_iter}"
-    )
+        study_lgb = optuna.create_study(direction="minimize", sampler=optuna.samplers.TPESampler(seed=42))
+        study_lgb.optimize(_lgb_objective, n_trials=n_trials_lgbm)
+        best_lgb_params = {
+            **study_lgb.best_params,
+            **best_obj_params,
+            "subsample_freq": 1,
+        }
+        best_lgb_iter = int(study_lgb.best_trial.user_attrs["best_iter"])
+        print(
+            f"[HPO] Best LightGBM CV RMSE={study_lgb.best_value:.4f} | "
+            f"MAE={study_lgb.best_trial.user_attrs['cv_mae']:.4f} | "
+            f"R2={study_lgb.best_trial.user_attrs['cv_r2']:.4f} | iter={best_lgb_iter}"
+        )
+        lgb_cv_final = _eval_cached_lgbm(best_lgb_params)
 
-    lgb_cv_final = _eval_cached_lgbm(best_lgb_params)
     lgb_exp_cv = (
         _eval_lgbm_cv(exp_folds, feature_cols, categories_map, best_lgb_params, denoise_alpha=best_alpha)
         if exp_folds
@@ -503,37 +612,46 @@ def train_and_evaluate(
         print(f"[CV]  LightGBM 3-Fold Expanding Temporal CV -> MAE={lgb_exp_cv['mae']:.4f}, RMSE={lgb_exp_cv['rmse']:.4f}, R2={lgb_exp_cv['r2']:.4f}")
 
     # Tune Residual LightGBM (predicting y - projected_state_t30_ewm) on 5-Fold LODO CV
-    print(f"\n[HPO] Running Residual LightGBM Optuna ({n_trials_res} trials)...")
-    def _res_objective(trial: optuna.Trial) -> float:
-        params = {
+    if use_reused_hp:
+        print("\n[HPO] Reusing saved Residual LightGBM hyperparameters...")
+        best_res_params = {
+            **{k: v for k, v in saved_hp["lightgbm_residual"].items() if k != "n_estimators_final"},
             "objective": "regression",
-            "learning_rate": trial.suggest_float("learning_rate", 0.015, 0.06, log=True),
-            "num_leaves": trial.suggest_int("num_leaves", 15, 63),
-            "max_depth": trial.suggest_int("max_depth", 4, 8),
-            "min_child_samples": trial.suggest_int("min_child_samples", 40, 180),
-            "subsample": trial.suggest_float("subsample", 0.65, 0.95),
             "subsample_freq": 1,
-            "colsample_bytree": trial.suggest_float("colsample_bytree", 0.45, 0.90),
-            "reg_alpha": trial.suggest_float("reg_alpha", 1e-1, 25.0, log=True),
-            "reg_lambda": trial.suggest_float("reg_lambda", 1.0, 50.0, log=True),
-            "cat_smooth": trial.suggest_float("cat_smooth", 10.0, 90.0),
         }
-        m = _eval_cached_lgbm(params, max_rounds=400 if sample else 1500, stopping_rounds=40, residual=True)
-        trial.set_user_attr("best_iter", m["mean_best_iter"])
-        return m["rmse"]
+        lgb_res_cv_final = _eval_cached_lgbm(best_res_params, residual=True)
+        best_res_iter = int(lgb_res_cv_final["mean_best_iter"])
+    else:
+        print(f"\n[HPO] Running Residual LightGBM Optuna ({n_trials_res} trials)...")
+        def _res_objective(trial: optuna.Trial) -> float:
+            params = {
+                "objective": "regression",
+                "learning_rate": trial.suggest_float("learning_rate", 0.015, 0.06, log=True),
+                "num_leaves": trial.suggest_int("num_leaves", 15, 63),
+                "max_depth": trial.suggest_int("max_depth", 4, 8),
+                "min_child_samples": trial.suggest_int("min_child_samples", 40, 180),
+                "subsample": trial.suggest_float("subsample", 0.65, 0.95),
+                "subsample_freq": 1,
+                "colsample_bytree": trial.suggest_float("colsample_bytree", 0.45, 0.90),
+                "reg_alpha": trial.suggest_float("reg_alpha", 1e-1, 25.0, log=True),
+                "reg_lambda": trial.suggest_float("reg_lambda", 1.0, 50.0, log=True),
+                "cat_smooth": trial.suggest_float("cat_smooth", 10.0, 90.0),
+            }
+            m = _eval_cached_lgbm(params, max_rounds=400 if sample else 1500, stopping_rounds=40, residual=True)
+            trial.set_user_attr("best_iter", m["mean_best_iter"])
+            return m["rmse"]
 
-    study_res = optuna.create_study(direction="minimize", sampler=optuna.samplers.TPESampler(seed=42))
-    study_res.optimize(_res_objective, n_trials=n_trials_res)
-    best_res_params = {**study_res.best_params, "objective": "regression", "subsample_freq": 1}
-    best_res_iter = int(study_res.best_trial.user_attrs["best_iter"])
-    lgb_res_cv_final = _eval_cached_lgbm(best_res_params, residual=True)
+        study_res = optuna.create_study(direction="minimize", sampler=optuna.samplers.TPESampler(seed=42))
+        study_res.optimize(_res_objective, n_trials=n_trials_res)
+        best_res_params = {**study_res.best_params, "objective": "regression", "subsample_freq": 1}
+        lgb_res_cv_final = _eval_cached_lgbm(best_res_params, residual=True)
+        best_res_iter = int(study_res.best_trial.user_attrs["best_iter"])
     print(
         f"[HPO] Best Residual LGBM CV RMSE={lgb_res_cv_final['rmse']:.4f} | "
         f"MAE={lgb_res_cv_final['mae']:.4f} | R2={lgb_res_cv_final['r2']:.4f} | iter={best_res_iter}"
     )
 
     # Tune XGBoost on exact same 5-Fold LODO CV
-    print(f"\n[HPO] Running XGBoost Optuna ({n_trials_xgb} trials)...")
     def _eval_xgb_cv(params: dict[str, Any]) -> dict[str, Any]:
         oof_p, oof_t, iters = [], [], []
         for _, X_tr, X_va, y_tr_raw, _, y_va, _ in cached_lgb_folds:
@@ -558,26 +676,33 @@ def train_and_evaluate(
         res["oof_preds"] = all_p
         return res
 
-    def _xgb_objective(trial: optuna.Trial) -> float:
-        p = {
-            "learning_rate": trial.suggest_float("learning_rate", 0.015, 0.075, log=True),
-            "max_depth": trial.suggest_int("max_depth", 4, 8),
-            "min_child_weight": trial.suggest_float("min_child_weight", 20.0, 180.0, log=True),
-            "subsample": trial.suggest_float("subsample", 0.65, 0.95),
-            "colsample_bytree": trial.suggest_float("colsample_bytree", 0.45, 0.90),
-            "reg_alpha": trial.suggest_float("reg_alpha", 1e-2, 25.0, log=True),
-            "reg_lambda": trial.suggest_float("reg_lambda", 1.0, 50.0, log=True),
-            "max_cat_to_onehot": 8,
-        }
-        res = _eval_xgb_cv(p)
-        trial.set_user_attr("best_iter", res["mean_best_iter"])
-        return res["rmse"]
+    if use_reused_hp:
+        print("\n[HPO] Reusing saved XGBoost hyperparameters...")
+        best_xgb_params = {**{k: v for k, v in saved_hp["xgboost"].items() if k != "n_estimators_final"}, "max_cat_to_onehot": 8}
+        xgb_cv_final = _eval_xgb_cv(best_xgb_params)
+        best_xgb_iter = int(xgb_cv_final["mean_best_iter"])
+    else:
+        print(f"\n[HPO] Running XGBoost Optuna ({n_trials_xgb} trials)...")
+        def _xgb_objective(trial: optuna.Trial) -> float:
+            p = {
+                "learning_rate": trial.suggest_float("learning_rate", 0.015, 0.075, log=True),
+                "max_depth": trial.suggest_int("max_depth", 4, 8),
+                "min_child_weight": trial.suggest_float("min_child_weight", 20.0, 180.0, log=True),
+                "subsample": trial.suggest_float("subsample", 0.65, 0.95),
+                "colsample_bytree": trial.suggest_float("colsample_bytree", 0.45, 0.90),
+                "reg_alpha": trial.suggest_float("reg_alpha", 1e-2, 25.0, log=True),
+                "reg_lambda": trial.suggest_float("reg_lambda", 1.0, 50.0, log=True),
+                "max_cat_to_onehot": 8,
+            }
+            res = _eval_xgb_cv(p)
+            trial.set_user_attr("best_iter", res["mean_best_iter"])
+            return res["rmse"]
 
-    study_xgb = optuna.create_study(direction="minimize", sampler=optuna.samplers.TPESampler(seed=42))
-    study_xgb.optimize(_xgb_objective, n_trials=n_trials_xgb)
-    best_xgb_params = {**study_xgb.best_params, "max_cat_to_onehot": 8}
-    best_xgb_iter = int(study_xgb.best_trial.user_attrs["best_iter"])
-    xgb_cv_final = _eval_xgb_cv(best_xgb_params)
+        study_xgb = optuna.create_study(direction="minimize", sampler=optuna.samplers.TPESampler(seed=42))
+        study_xgb.optimize(_xgb_objective, n_trials=n_trials_xgb)
+        best_xgb_params = {**study_xgb.best_params, "max_cat_to_onehot": 8}
+        best_xgb_iter = int(study_xgb.best_trial.user_attrs["best_iter"])
+        xgb_cv_final = _eval_xgb_cv(best_xgb_params)
     print(f"[HPO] Best XGBoost  CV RMSE={xgb_cv_final['rmse']:.4f} | MAE={xgb_cv_final['mae']:.4f} | R2={xgb_cv_final['r2']:.4f} | iter={best_xgb_iter}")
 
     # Tune CatBoost on exact same 5-Fold LODO CV (pre-cache string categorical matrices)
@@ -588,7 +713,6 @@ def train_and_evaluate(
         X_va_c, _ = _catboost_prepare(X_va, CATEGORICAL_FEATURES)
         cached_cat_folds.append((day, X_tr_c, X_va_c, y_tr_raw, y_va))
 
-    print(f"\n[HPO] Running CatBoost Optuna ({n_trials_cat} trials)...")
     cb_train_dir = str(WORKSPACE_DIR / "catboost_info")
     def _eval_cat_cv(params: dict[str, Any]) -> dict[str, Any]:
         oof_p, oof_t, iters = [], [], []
@@ -616,23 +740,30 @@ def train_and_evaluate(
         res["oof_preds"] = all_p
         return res
 
-    def _cat_objective(trial: optuna.Trial) -> float:
-        p = {
-            "depth": trial.suggest_int("depth", 5, 7),
-            "learning_rate": trial.suggest_float("learning_rate", 0.02, 0.08, log=True),
-            "l2_leaf_reg": trial.suggest_float("l2_leaf_reg", 2.0, 30.0, log=True),
-            "random_strength": trial.suggest_float("random_strength", 0.5, 5.0),
-            "subsample": trial.suggest_float("subsample", 0.65, 0.95),
-        }
-        res = _eval_cat_cv(p)
-        trial.set_user_attr("best_iter", res["mean_best_iter"])
-        return res["rmse"]
+    if use_reused_hp:
+        print("\n[HPO] Reusing saved CatBoost hyperparameters...")
+        best_cat_params = {k: v for k, v in saved_hp["catboost"].items() if k != "iterations_final"}
+        cat_cv_final = _eval_cat_cv(best_cat_params)
+        best_cat_iter = int(cat_cv_final["mean_best_iter"])
+    else:
+        print(f"\n[HPO] Running CatBoost Optuna ({n_trials_cat} trials)...")
+        def _cat_objective(trial: optuna.Trial) -> float:
+            p = {
+                "depth": trial.suggest_int("depth", 5, 7),
+                "learning_rate": trial.suggest_float("learning_rate", 0.02, 0.08, log=True),
+                "l2_leaf_reg": trial.suggest_float("l2_leaf_reg", 2.0, 30.0, log=True),
+                "random_strength": trial.suggest_float("random_strength", 0.5, 5.0),
+                "subsample": trial.suggest_float("subsample", 0.65, 0.95),
+            }
+            res = _eval_cat_cv(p)
+            trial.set_user_attr("best_iter", res["mean_best_iter"])
+            return res["rmse"]
 
-    study_cat = optuna.create_study(direction="minimize", sampler=optuna.samplers.TPESampler(seed=42))
-    study_cat.optimize(_cat_objective, n_trials=n_trials_cat)
-    best_cat_params = study_cat.best_params
-    best_cat_iter = int(study_cat.best_trial.user_attrs["best_iter"])
-    cat_cv_final = _eval_cat_cv(best_cat_params)
+        study_cat = optuna.create_study(direction="minimize", sampler=optuna.samplers.TPESampler(seed=42))
+        study_cat.optimize(_cat_objective, n_trials=n_trials_cat)
+        best_cat_params = study_cat.best_params
+        best_cat_iter = int(study_cat.best_trial.user_attrs["best_iter"])
+        cat_cv_final = _eval_cat_cv(best_cat_params)
     print(f"[HPO] Best CatBoost CV RMSE={cat_cv_final['rmse']:.4f} | MAE={cat_cv_final['mae']:.4f} | R2={cat_cv_final['r2']:.4f} | iter={best_cat_iter}")
 
     # Optimize 4-model convex ensemble weights STRICTLY on OOF CV predictions
@@ -651,10 +782,18 @@ def train_and_evaluate(
     ens_weights = ens_weights / np.sum(ens_weights)
     oof_ens = np.clip(oof_mat @ ens_weights, 0.0, 100.0)
     ens_cv_metrics = compute_regression_metrics(oof_target, oof_ens)
+    cal_alert_lgb = _calibrate_gridlock_threshold(oof_target, lgb_cv_final["oof_preds"])
+    cal_alert_ens = _calibrate_gridlock_threshold(oof_target, oof_ens)
+    gridlock_thr_lgb = cal_alert_lgb["threshold"]
+    gridlock_thr_ens = cal_alert_ens["threshold"]
     print(
         f"[HPO] OOF Ensemble weights (LGBM_Dir={ens_weights[0]:.3f}, LGBM_Res={ens_weights[1]:.3f}, "
         f"Cat={ens_weights[2]:.3f}, XGB={ens_weights[3]:.3f}) "
         f"-> CV RMSE={ens_cv_metrics['rmse']:.4f} | MAE={ens_cv_metrics['mae']:.4f} | R2={ens_cv_metrics['r2']:.4f}"
+    )
+    print(
+        f"[Alert Cal] OOF Calibrated Gridlock Thresholds -> LGBM>={gridlock_thr_lgb:.1f} (F1={cal_alert_lgb['f1']:.3f}) "
+        f"| Ensemble>={gridlock_thr_ens:.1f} (F1={cal_alert_ens['f1']:.3f})"
     )
 
     # ------------------------------------------------------------------
@@ -686,6 +825,8 @@ def train_and_evaluate(
         n_jobs=-1,
         random_state=42,
         verbose=-1,
+        monotone_constraints=_monotone_constraints_for(spec_cols),
+        monotone_constraints_method="advanced",
         **base_cv_params,
     )
     lgb_def_model.fit(X_tr_spec, y_train_raw)
@@ -698,6 +839,8 @@ def train_and_evaluate(
         n_jobs=-1,
         random_state=42,
         verbose=-1,
+        monotone_constraints=_monotone_constraints_for(feature_cols),
+        monotone_constraints_method="advanced",
         **best_lgb_params,
     )
     lgb_final_model.fit(X_train_full, y_train_fit)
@@ -710,6 +853,8 @@ def train_and_evaluate(
         n_jobs=-1,
         random_state=42,
         verbose=-1,
+        monotone_constraints=_monotone_constraints_for(feature_cols),
+        monotone_constraints_method="advanced",
         **best_res_params,
     )
     y_train_resid = y_train_raw - train_df[res_anchor_col].fillna(0.0).values.astype(float)
@@ -789,7 +934,11 @@ def train_and_evaluate(
             "delta_30m_actual": (y_test_raw - y_naive).astype("float64"),
             "abs_error_lgbm": np.abs(y_pred_lgbm - y_test_raw).astype("float64"),
             "abs_error_naive": np.abs(y_naive - y_test_raw).astype("float64"),
-            "traffic_alert_level": classify_traffic_alert(y_pred_lgbm),
+            "traffic_alert_level": np.where(
+                y_pred_ens >= gridlock_thr_ens,
+                "Gridlock Warning (>=75)",
+                np.where(y_pred_ens >= 40.0, "Moderate (40-74)", "Free Flow (<40)"),
+            ),
             "date": test_df["date_str"].astype("string"),
             "hour": test_df["hour"].astype("int64"),
             "is_weekend": test_df["is_weekend"].astype(bool),
@@ -883,7 +1032,7 @@ def train_and_evaluate(
         if c not in CATEGORICAL_FEATURES
     }
     cam_profiles = (
-        train_df.groupby("cam_id", as_index=False)
+        train_full_prof.groupby("cam_id", as_index=False)
         .agg(
             cam_id_cat=("cam_id_cat", "first"),
             corridor=("corridor", "first"),
@@ -912,6 +1061,8 @@ def train_and_evaluate(
         "target_definition": "forward_30m_window_mean(t+10m, t+20m, t+30m)",
         "prediction_bounds": [0.0, 100.0],
         "denoise_alpha_used": best_alpha,
+        "gridlock_alert_threshold_lgbm": gridlock_thr_lgb,
+        "gridlock_alert_threshold_ensemble": gridlock_thr_ens,
         "feature_columns": feature_cols,
         "categorical_features": [c for c in CATEGORICAL_FEATURES if c in feature_cols],
         "categories": {c: categories_map[c] for c in CATEGORICAL_FEATURES if c in feature_cols},
@@ -919,12 +1070,10 @@ def train_and_evaluate(
         "what_if_adjustable_features": [
             "congestion_t0",
             "rain_mm",
-            "rain_severity_score",
-            "visual_rain_flag",
-            "wet_road_flag",
             "contrast_std",
             "brightness_mean",
             "hour",
+            "is_weekend",
         ],
         "per_camera_static_context": cam_profiles.to_dict(orient="records"),
     }
@@ -964,7 +1113,13 @@ def train_and_evaluate(
         "early_warning_classification": {
             "lgbm_tuned": compute_alert_metrics(y_test_raw, y_pred_lgbm),
             "ensemble_weighted": compute_alert_metrics(y_test_raw, y_pred_ens),
+            "lgbm_calibrated": compute_alert_metrics(y_test_raw, y_pred_lgbm, gridlock_threshold=gridlock_thr_lgb),
+            "ensemble_calibrated": compute_alert_metrics(y_test_raw, y_pred_ens, gridlock_threshold=gridlock_thr_ens),
             "naive_persistence": compute_alert_metrics(y_test_raw, y_naive),
+            "calibrated_thresholds": {
+                "lgbm": gridlock_thr_lgb,
+                "ensemble": gridlock_thr_ens,
+            },
         },
         "raw_single_frame_evaluation": raw_diag,
         "cross_validation": {
@@ -1009,13 +1164,22 @@ def train_and_evaluate(
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Task 05: Train & Evaluate Short-Term Traffic Forecasters.")
     parser.add_argument("--sample", action="store_true", help="Run smoke training on 5-camera pilot dataset.")
-    parser.add_argument("--n-trials", type=int, default=30, help="Number of Optuna trials for LightGBM.")
+    parser.add_argument("--n-trials", type=int, default=20, help="Number of Optuna trials for LightGBM.")
+    parser.add_argument(
+        "--reuse-best-params",
+        action="store_true",
+        help="Reuse best Optuna hyperparameters from data/ml_model_metrics.json while re-running full CV, ensemble, calibration, and final fit.",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
-    train_and_evaluate(sample=args.sample, n_trials_lgbm=args.n_trials)
+    train_and_evaluate(
+        sample=args.sample,
+        n_trials_lgbm=args.n_trials,
+        reuse_best_params=args.reuse_best_params,
+    )
     return 0
 
 
