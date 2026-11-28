@@ -554,10 +554,12 @@ def _render_observed_7day_explorer(
                 itemclick="toggleothers", itemdoubleclick="toggle",
             ),
         )
-        st.plotly_chart(
-            fig_obs, width="stretch", key="t1_map", on_select=_on_map_click, selection_mode="points",
-            config={"displayModeBar": False},
-        )
+        # `mapfs-*` containers get a fullscreen button (same look as st.image's) from _MAPFS_JS in app.py
+        with st.container(key="mapfs-live"):
+            st.plotly_chart(
+                fig_obs, width="stretch", key="t1_map", on_select=_on_map_click, selection_mode="points",
+                config={"displayModeBar": False},
+            )
 
     # ── Camera detail panel ───────────────────────────────────────────────────
     cam_title_name = cam_name_th.get(sel_cam, cam_name_en.get(sel_cam, "")) if th else cam_name_en.get(sel_cam, "")
@@ -1030,7 +1032,8 @@ def _render_route_map(
             map=dict(style="carto-darkmatter", center=dict(lat=lat_c, lon=lon_c), zoom=zoom),
             height=470, margin=dict(l=0, r=0, t=0, b=0),
         )
-        st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="t1_adv_map")
+        with st.container(key="mapfs-trip"):
+            st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="t1_adv_map")
     with col_list:
         rows = []
         for i, rr in enumerate(top5.itertuples(), start=1):

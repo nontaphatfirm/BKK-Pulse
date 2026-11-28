@@ -193,6 +193,36 @@ html {scroll-behavior: smooth;}
 .bkk-rank-name {font-size: .98rem; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
 .bkk-rank-sub {font-size: .8rem; opacity: .6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;}
 .bkk-rank-score {font-size: 1.6rem; font-weight: 700; flex: none;}
+/* Map fullscreen button — mirrors Streamlit's element toolbar (st.image): 24px icon button, top-right,
+   45px above the element, shown on hover */
+[class*="st-key-mapfs-"] {position: relative; overflow: visible !important;}
+.bkk-fs-bar {
+  position: absolute; top: -45px; right: 0; padding: 8.5px 0 8.5px 8.5px; z-index: 20;
+  opacity: 0; transition: opacity .2s ease; pointer-events: none;
+}
+[class*="st-key-mapfs-"]:hover > .bkk-fs-bar, .bkk-fs-bar:focus-within {opacity: 1; pointer-events: auto;}
+.bkk-fs-btn {
+  /* exact values measured from Streamlit's stElementToolbarButtonContainer + elementToolbar button */
+  display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box;
+  width: 32.3px; height: 32.3px; padding: 8.5px; border: none; border-radius: 14px;
+  background: rgb(35, 35, 37); box-shadow: rgba(0, 0, 0, .2) 1px 2px 8px 0px;
+  color: #F5F5F7; cursor: pointer; line-height: 1; transition: color .15s ease;
+}
+.bkk-fs-btn:hover {color: #D4A574;}
+.bkk-fs-btn svg {width: 15.3px; height: 15.3px;}
+/* Fullscreen state: pinned over the whole viewport on the app background */
+.bkk-fs-on {
+  position: fixed !important; inset: 0 !important; z-index: 1000100 !important; margin: 0 !important;
+  width: 100vw !important; height: 100vh !important; max-width: none !important;
+  background: #1C1C1E; padding: 3.25rem 1.5rem 1.5rem !important; box-sizing: border-box;
+}
+.bkk-fs-on > .bkk-fs-bar {top: .6rem; right: .9rem; opacity: 1; pointer-events: auto;}
+/* Streamlit pins the chart wrapper to the figure's original height; let it grow with the screen */
+.bkk-fs-on [data-testid="stElementContainer"], .bkk-fs-on [data-testid="stFullScreenFrame"],
+.bkk-fs-on [data-testid="stPlotlyChart"], .bkk-fs-on [data-testid="stPlotlyChart"] > div {
+  height: calc(100vh - 76px) !important; max-height: none !important; overflow: visible !important;
+}
+body.bkk-fs-lock {overflow: hidden;}
 /* "All cameras" section */
 .st-key-allcams {gap: 1.1rem !important; padding-top: .3rem;}
 /* Camera detail */
@@ -347,6 +377,71 @@ _SEGMENT_JS = """
 </script>
 """
 
+# Fullscreen button for the maps, matching Streamlit's own st.image fullscreen button (same icon, size,
+# position and hover behaviour). Plotly charts get no Streamlit fullscreen toolbar, so we add one: the map's
+# container is pinned over the viewport and Plotly is re-laid-out to the screen height (and back on close).
+_MAPFS_JS = """
+<script>
+(function () {
+  if (window.__bkkMapFs) return; window.__bkkMapFs = true;
+  const P0 = '\\x3cpath fill="none" d="M0 0h24v24H0V0z">\\x3c/path>';
+  const OPEN = P0 + '\\x3cpath d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z">\\x3c/path>';
+  const CLOSE = P0 + '\\x3cpath d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z">\\x3c/path>';
+  const svg = (p) => '\\x3csvg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="currentColor" xmlns="http://www.w3.org/2000/svg">' + p + '\\x3c/svg>';
+  const plot = (c) => c.querySelector('.js-plotly-plot');
+  const isOn = (c) => c.classList.contains('bkk-fs-on');
+  // MapLibre keeps its own viewport size; nudge it after Plotly changes the plot height.
+  function resizeMap(g) {
+    const sub = g._fullLayout && g._fullLayout.map && g._fullLayout.map._subplot;
+    if (sub && sub.map) { sub.map.resize(); setTimeout(() => sub.map.resize(), 120); }
+  }
+  function fit(c) {
+    const g = plot(c); if (!g || !window.Plotly || !g.layout) return;
+    const want = isOn(c) ? window.innerHeight - 76 : c.__bkkH;
+    if (!want) return;
+    if (Math.round(g.layout.height || 0) !== Math.round(want)) {
+      window.Plotly.relayout(g, {height: want}).then(() => { window.Plotly.Plots.resize(g); resizeMap(g); });
+    } else { window.Plotly.Plots.resize(g); resizeMap(g); }
+  }
+  function setFs(c, on) {
+    const g = plot(c);
+    if (on && g && g.layout) c.__bkkH = g.layout.height;
+    c.classList.toggle('bkk-fs-on', on);
+    document.body.classList.toggle('bkk-fs-lock', on);
+    const b = c.querySelector('.bkk-fs-btn');
+    b.innerHTML = svg(on ? CLOSE : OPEN);
+    b.setAttribute('aria-label', on ? 'Close fullscreen' : 'Fullscreen');
+    b.title = on ? 'Close fullscreen' : 'Fullscreen';
+    requestAnimationFrame(() => fit(c));
+  }
+  function attach(c) {
+    if (!c.querySelector(':scope > .bkk-fs-bar')) {
+      const bar = document.createElement('div'); bar.className = 'bkk-fs-bar';
+      bar.innerHTML = '\\x3cbutton type="button" class="bkk-fs-btn" aria-label="Fullscreen" title="Fullscreen">' + svg(OPEN) + '\\x3c/button>';
+      bar.querySelector('button').addEventListener('click', (e) => { e.stopPropagation(); setFs(c, !isOn(c)); });
+      c.appendChild(bar);
+    }
+    const g = plot(c);
+    if (g && g.on && !g.__bkkHooked) {
+      g.__bkkHooked = true;
+      // Streamlit re-applies the figure on every rerun (e.g. after clicking a camera); keep it full-screen.
+      g.on('plotly_afterplot', () => { if (isOn(c)) fit(c); });
+    }
+    if (isOn(c)) fit(c);
+  }
+  const scan = () => document.querySelectorAll('[class*="st-key-mapfs-"]').forEach(attach);
+  let q = false;
+  new MutationObserver(() => { if (q) return; q = true; requestAnimationFrame(() => { q = false; scan(); }); })
+    .observe(document.body, {subtree: true, childList: true});
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') document.querySelectorAll('.bkk-fs-on').forEach((c) => setFs(c, false));
+  });
+  window.addEventListener('resize', () => document.querySelectorAll('.bkk-fs-on').forEach(fit));
+  scan();
+})();
+</script>
+"""
+
 # Larger default chart text for readability.
 pio.templates["bkk"] = go.layout.Template(
     layout=dict(
@@ -367,6 +462,7 @@ def main() -> None:
     )
     st.markdown(_CSS, unsafe_allow_html=True)
     st.html(_SEGMENT_JS, unsafe_allow_javascript=True)
+    st.html(_MAPFS_JS, unsafe_allow_javascript=True)
 
     meta_df = load_camera_meta()
     manifest_df = load_quality_manifest()
