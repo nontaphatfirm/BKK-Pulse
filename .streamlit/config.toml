@@ -9,35 +9,16 @@ linkColor = "#D4A574"
 dataframeHeaderBackgroundColor = "#2C2C2E"
 chartCategoricalColors = ["#8FBC94", "#8EB8CC", "#D4A574", "#D9786F", "#B7A1D6", "#E6C77F", "#7FA0C9", "#D9A0B8"]
 # Latin text uses the first font; Thai characters fall through to the Thai font (Figtree / EB Garamond have no Thai glyphs).
-# Body: Figtree + LINE Seed Sans TH (self-hosted, see [[theme.fontFaces]] below).
-# Headings: EB Garamond + Noto Serif Thai.
-# Plain font lists (no "<name>:<url>"): Streamlit's URL form takes exactly one font and no fallbacks, so the Google
-# fonts (Figtree, EB Garamond, Noto Serif Thai) are loaded by an @import at the top of app.py's CSS instead.
-font = "Figtree, LINE Seed Sans TH, sans-serif"
+# Body: Figtree + K2D. Headings: EB Garamond + Noto Serif Thai.
+# Plain font lists (no "<name>:<url>"): Streamlit's URL form takes exactly one font and no fallbacks, so all four
+# Google fonts are loaded by an @import at the top of app.py's CSS instead.
+font = "Figtree, K2D, sans-serif"
 headingFont = "EB Garamond, Noto Serif Thai, serif"
 headingFontWeights = 500
 baseFontSize = 17
 headingFontSizes = ["2.6rem", "3.3rem", "1.6rem", "1.3rem", "1.1rem", "1rem"]
 baseRadius = "14px"
 buttonRadius = "full"
-
-# LINE Seed Sans TH — official web build from https://seed.line.me (SIL OFL 1.1), served from 06_bi_dashboard/src/static/fonts.
-# unicodeRange limits it to Thai, so English stays in Figtree. Weights 500/600 snap to the nearest file.
-[[theme.fontFaces]]
-family = "LINE Seed Sans TH"
-url = "app/static/fonts/LINESeedSansTH_W_Rg.woff2"
-weight = "400"
-unicodeRange = "U+0E00-0E7F"
-
-[[theme.fontFaces]]
-family = "LINE Seed Sans TH"
-url = "app/static/fonts/LINESeedSansTH_W_Bd.woff2"
-weight = "700"
-unicodeRange = "U+0E00-0E7F"
-
-[server]
-# Serves 06_bi_dashboard/src/static/ (the Thai web font) at app/static/.
-enableStaticServing = true
 
 [client]
 toolbarMode = "viewer"

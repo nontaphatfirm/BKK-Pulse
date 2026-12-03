@@ -39,14 +39,14 @@ from tabs.tab3_weather_and_ml import (  # noqa: E402
 )
 from tabs.tab4_network_health import render_camera_health  # noqa: E402
 
-# Fonts live in .streamlit/config.toml at the repo root: Figtree body + LINE Seed Sans TH for Thai,
+# Fonts live in .streamlit/config.toml at the repo root: Figtree body + K2D for Thai,
 # EB Garamond headings + Noto Serif Thai for Thai. CSS below that sets font-family repeats those stacks.
 _CSS = """
 <style>
-/* Google fonts named in .streamlit/config.toml (LINE Seed Sans TH is self-hosted via [[theme.fontFaces]]).
-   The heading fonts (EB Garamond, Noto Serif Thai) load only their 700 weight, so every heading renders bold
-   whatever weight the CSS asks for (browsers fall back to the nearest available weight). */
-@import url("https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=EB+Garamond:wght@700&family=Noto+Serif+Thai:wght@700&display=swap");
+/* Google fonts named in .streamlit/config.toml: Figtree + K2D (body, Thai falls through to K2D),
+   EB Garamond + Noto Serif Thai (headings). The heading fonts load only their 700 weight, so every heading renders
+   bold whatever weight the CSS asks for (browsers fall back to the nearest available weight). */
+@import url("https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=K2D:wght@400;500;600;700&family=EB+Garamond:wght@700&family=Noto+Serif+Thai:wght@700&display=swap");
 .block-container {padding-top: 1.5rem; max-width: 1360px;}
 header[data-testid="stHeader"], header [data-testid="stToolbar"] {background: transparent; pointer-events: none;}
 /* The invisible toolbar strip must not swallow clicks meant for the language switch; keep its own buttons clickable */
@@ -276,7 +276,7 @@ body.bkk-fs-lock {overflow: hidden;}
 .st-key-sec-ai [data-testid="stMetricValue"], .st-key-sec-traffy [data-testid="stMetricValue"] {font-size: 1.9rem !important;}
 .st-key-sec-ai [data-testid="stExpander"] details, .st-key-sec-traffy [data-testid="stExpander"] details {background: #353538;}
 .bkk-sec {font-family: "EB Garamond", "Noto Serif Thai", serif; font-size: 1.9rem; font-weight: 500; line-height: 1.1; margin: 0 0 .2rem;}
-.bkk-sec small {font-family: Figtree, "LINE Seed Sans TH", sans-serif; font-size: .9rem; opacity: .6; font-weight: 400; margin-left: .4rem;}
+.bkk-sec small {font-family: Figtree, K2D, sans-serif; font-size: .9rem; opacity: .6; font-weight: 400; margin-left: .4rem;}
 /* Frame-detail tiles with hover explanations */
 .bkk-frame {margin: .2rem 0 .3rem;}
 .bkk-frame-head {display: flex; justify-content: space-between; font-size: .85rem; opacity: .7; margin-bottom: .5rem;}
