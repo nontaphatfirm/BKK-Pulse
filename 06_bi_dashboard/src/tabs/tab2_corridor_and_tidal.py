@@ -16,6 +16,10 @@ from ui_helpers import DIVERGING_SCALE, ci_badge, page_header
 
 _GRID = "rgba(148,163,184,0.2)"
 PAIR_NAMES_EN = {k: v[0] for k, v in PAIR_NAMES.items()}  # CSV export stays in English
+# In & out of town page: blue = into the city, red = out of the city (lines, bars and heatmap alike).
+_IN_COL = "#7FA0C9"
+_OUT_COL = "#D9786F"
+_IN_OUT_SCALE = [[1.0 - pos, col] for pos, col in reversed(DIVERGING_SCALE)]  # +(in − out) → blue
 
 
 def _slot_end(t: str) -> str:
@@ -424,8 +428,8 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                 c_mac1, c_mac2 = st.columns([1.25, 1.0])
                 with c_mac1:
                     fig_mac = go.Figure()
-                    fig_mac.add_trace(go.Scatter(x=sub_m["hour"], y=sub_m["Inbound"], mode="lines+markers", name=tr("Into the city (23 cams)", "ขาเข้าเมือง (23 กล้อง)"), line=dict(color="#D9786F", width=2.8)))
-                    fig_mac.add_trace(go.Scatter(x=sub_m["hour"], y=sub_m["Outbound"], mode="lines+markers", name=tr("Out of the city (18 cams)", "ขาออกเมือง (18 กล้อง)"), line=dict(color="#7FA0C9", width=2.8)))
+                    fig_mac.add_trace(go.Scatter(x=sub_m["hour"], y=sub_m["Inbound"], mode="lines+markers", name=tr("Into the city (23 cams)", "ขาเข้าเมือง (23 กล้อง)"), line=dict(color=_IN_COL, width=2.8)))
+                    fig_mac.add_trace(go.Scatter(x=sub_m["hour"], y=sub_m["Outbound"], mode="lines+markers", name=tr("Out of the city (18 cams)", "ขาออกเมือง (18 กล้อง)"), line=dict(color=_OUT_COL, width=2.8)))
                     for cx in crossings[:2]:
                         fig_mac.add_vline(x=cx, line_dash="dash", line_color="#E0B36A", annotation_text=_fmt_hour_hm(cx))
                     fig_mac.update_layout(
@@ -439,7 +443,7 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                     st.plotly_chart(fig_mac, width="stretch")
 
                 with c_mac2:
-                    bar_colors = ["#D9786F" if v >= 0 else "#7FA0C9" for v in sub_m["net_in_minus_out"]]
+                    bar_colors = [_IN_COL if v >= 0 else _OUT_COL for v in sub_m["net_in_minus_out"]]
                     fig_div = go.Figure(
                         go.Bar(
                             x=sub_m["hour"],
@@ -458,7 +462,7 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                         height=300,
                         margin=dict(l=10, r=10, t=30, b=10),
                         title=dict(
-                            text=tr("Red: busier into the city · Blue: busier out of the city", "แดง: ขาเข้าเมืองติดกว่า · น้ำเงิน: ขาออกเมืองติดกว่า"),
+                            text=tr("Blue: busier into the city · Red: busier out of the city", "ฟ้า: ขาเข้าเมืองติดกว่า · แดง: ขาออกเมืองติดกว่า"),
                             font=dict(size=12),
                         ),
                         xaxis_title=tr("Hour", "ชั่วโมง"),
@@ -468,143 +472,146 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                     st.plotly_chart(fig_div, width="stretch")
 
         st.divider()
-        st.subheader(tr("When to open a reversible lane", "ควรเปิดเลนสวนช่วงไหน"), anchor=False)
+        st.subheader(
+            tr("When to open a reversible lane", "ควรเปิดเลนสวนช่วงไหน"),
+            anchor=False,
+            help=tr(
+                "A **reversible lane** borrows one lane from the quieter side of the road and gives it to the jammed "
+                "side for a set time. In the morning, for example, police cone off an out-of-town lane for traffic "
+                "heading into town, then hand it back once the rush is over. It adds road space where it is needed "
+                "without building a new road.",
+                "**เลนสวน (ช่องทางพิเศษ / reversible lane)** คือการยืมช่องจราจร 1 ช่องจากฝั่งที่รถน้อย "
+                "ไปให้ฝั่งที่รถติดใช้ชั่วคราวในช่วงเวลาที่กำหนด เช่น ช่วงเช้าตำรวจตั้งกรวยกั้นเลนขาออกเมือง "
+                "ให้รถขาเข้าเมืองวิ่ง แล้วคืนเลนเมื่อหมดช่วงเร่งด่วน ช่วยเพิ่มพื้นที่ถนนให้ฝั่งที่ต้องการโดยไม่ต้องสร้างถนนใหม่",
+            ),
+        )
         if not fb_df.empty:
             fb_sub_all = fb_df[(fb_df["is_weekend"] == tidal_wknd) & (fb_df["hour"] <= 20)].copy()
             fb_sub_all["net_diff"] = fb_sub_all["congestion_inbound"] - fb_sub_all["congestion_outbound"]
 
-            # ── Schedule: one row per camera pair, bars = when to open the lane and which way ──────────
             day_word = tidal_day_labels[tidal_day]
             st.caption(
                 tr(
-                    f"Typical {day_word.lower()} · open when one side is clearly more jammed for 30+ min",
-                    f"{day_word}ทั่วไป · เปิดเมื่อฝั่งหนึ่งติดกว่าอีกฝั่งชัดเจนต่อเนื่อง 30 นาทีขึ้นไป",
+                    f"Typical {day_word.lower()} · colour = which side is more jammed · "
+                    "gold frame = open a reversible lane (one side clearly more jammed for 30+ min)",
+                    f"{day_word}ทั่วไป · สี = ฝั่งไหนติดกว่า · "
+                    "กรอบสีทอง = ช่วงที่ควรเปิดเลนสวน (ฝั่งหนึ่งติดกว่าอีกฝั่งชัดเจนต่อเนื่อง 30 นาทีขึ้นไป)",
                 )
             )
+
+            # ── Main chart: every spot × half-hour, into − out; the reversible-lane windows framed on top ──────
             sched = _reversible_schedule(fb_sub_all)
             pair_ids = sorted(fb_df["pair_id"].unique().tolist())
             pair_lbls = [pair_name(p) for p in pair_ids]
-            lane_style = {
-                "in": (tr("Extra lane into the city", "เพิ่มเลนขาเข้าเมือง"), "#D9786F"),
-                "out": (tr("Extra lane out of the city", "เพิ่มเลนขาออกเมือง"), "#7FA0C9"),
-            }
-            fig_sched = go.Figure()
-            for d_key, (d_name, d_col) in lane_style.items():
-                part = sched[sched["direction"] == d_key]
-                fig_sched.add_trace(
-                    go.Bar(
-                        orientation="h",
-                        y=[pair_name(p) for p in part["pair_id"]],
-                        base=(part["start_min"] / 60.0).tolist(),
-                        x=((part["end_min"] - part["start_min"]) / 60.0).tolist(),
-                        name=d_name,
-                        marker=dict(color=d_col, line=dict(width=0)),
-                        width=0.55,
-                        text=[f"{_hm(a)}–{_hm(b)}" for a, b in zip(part["start_min"], part["end_min"])],
-                        textposition="outside",  # beside the bar, so short windows stay readable
-                        textangle=0,
-                        cliponaxis=False,
-                        textfont=dict(color="#F5F5F7", size=13),
-                        customdata=[
-                            (f"{_hm(a)}–{_hm(b)}", f"{pk:.0f}") for a, b, pk in zip(part["start_min"], part["end_min"], part["peak"])
-                        ],
-                        hovertemplate=(
-                            "<b>%{y}</b><br>%{customdata[0]}" + (" น." if get_lang() == "th" else "") + f" · {d_name}<br>"
-                            + tr("Worst jam on the busy side", "ฝั่งที่ติดหนักสุด") + ": %{customdata[1]}/100<extra></extra>"
-                        ),
+            slot_mins = list(range(360, 21 * 60, 30))
+
+            hm = fb_sub_all.assign(
+                slot=(fb_sub_all["time_bin"].str[:2].astype(int) * 60 + fb_sub_all["time_bin"].str[3:].astype(int)) // 30 * 30
+            )
+            hm = hm.groupby(["pair_id", "slot"])[["congestion_inbound", "congestion_outbound", "net_diff"]].mean()
+            idx = pd.MultiIndex.from_product([pair_ids, slot_mins], names=["pair_id", "slot"])
+            hm = hm.reindex(idx)
+            shape = (len(pair_ids), len(slot_mins))
+            z = hm["net_diff"].to_numpy(dtype=float).reshape(shape)
+            z_in = hm["congestion_inbound"].to_numpy(dtype=float).reshape(shape)
+            z_out = hm["congestion_outbound"].to_numpy(dtype=float).reshape(shape)
+            zmax = max(20.0, float(np.nanmax(np.abs(z))) if np.isfinite(z).any() else 35.0)
+
+            th_suffix = " น." if get_lang() == "th" else ""
+            nd = tr("no data", "ไม่มีข้อมูล")
+            custom = np.empty(shape + (4,), dtype=object)
+            for i, lbl in enumerate(pair_lbls):
+                for j, m in enumerate(slot_mins):
+                    ok = np.isfinite(z[i, j])
+                    custom[i, j] = (
+                        lbl,
+                        f"{_hm(m)}–{_hm(m + 30)}{th_suffix}",
+                        f"{z_in[i, j]:.0f}" if ok else nd,
+                        f"{z_out[i, j]:.0f}" if ok else nd,
                     )
+
+            fig_lane = go.Figure(
+                go.Heatmap(
+                    z=z,
+                    x=[m / 60.0 + 0.25 for m in slot_mins],  # cell centres → cells span their half-hour exactly
+                    y=pair_lbls,
+                    colorscale=_IN_OUT_SCALE,
+                    zmin=-zmax,
+                    zmax=zmax,
+                    customdata=custom,
+                    hovertemplate=(
+                        "<b>%{customdata[0]}</b> · %{customdata[1]}<br>"
+                        + tr("Into the city", "ขาเข้าเมือง") + ": %{customdata[2]}/100<br>"
+                        + tr("Out of the city", "ขาออกเมือง") + ": %{customdata[3]}/100<br>"
+                        + tr("Into − out", "เข้า − ออก") + ": %{z:+.0f}<extra></extra>"
+                    ),
+                    colorbar=dict(
+                        title=dict(text=tr("Which side<br>is busier", "ฝั่งไหน<br>ติดกว่า"), side="top"),
+                        tickvals=[-zmax * 0.8, 0, zmax * 0.8],
+                        ticktext=[tr("Out of town", "ขาออก"), tr("Even", "พอ ๆ กัน"), tr("Into town", "ขาเข้า")],
+                        thickness=14, len=0.9, outlinewidth=0,
+                    ),
+                    showscale=True,
                 )
-            for t0, t1 in ((7.0, 9.5), (16.5, 19.5)):  # rush hours, for context
-                fig_sched.add_vrect(x0=t0, x1=t1, fillcolor="rgba(212,165,116,0.05)", line_width=0, layer="below")
-            fig_sched.update_layout(
-                height=56 * len(pair_ids) + 90,
-                barmode="overlay",
+            )
+
+            # Reversible-lane windows: a sand frame on a dark halo, like the rush-hour frames on the Rush hours page
+            # (stands out on blue, red and pale cells),
+            # with a time chip just inside the frame's top edge; hover the chip for direction and worst jam.
+            row_of = {p: i for i, p in enumerate(pair_ids)}
+            lane_name = {
+                "in": tr("Extra lane into the city", "เพิ่มเลนขาเข้าเมือง"),
+                "out": tr("Extra lane out of the city", "เพิ่มเลนขาออกเมือง"),
+            }
+            for r in sched.itertuples():
+                i = row_of.get(r.pair_id)
+                if i is None:
+                    continue
+                x0, x1 = r.start_min / 60.0, r.end_min / 60.0
+                for col, width in (("rgba(28,28,30,0.75)", 7), ("#D4A574", 3)):
+                    fig_lane.add_shape(
+                        type="rect", xref="x", yref="y", x0=x0, x1=x1, y0=i - 0.46, y1=i + 0.46,
+                        line=dict(color=col, width=width), fillcolor="rgba(0,0,0,0)", layer="above",
+                    )
+                arrow = "↓ " if r.direction == "in" else "↑ "
+                fig_lane.add_annotation(
+                    # Hangs down from the frame's top edge, so it stays inside its own row.
+                    x=(x0 + x1) / 2, y=i - 0.46, xref="x", yref="y", yanchor="top", yshift=-3, showarrow=False,
+                    text=f"{arrow}{_hm(r.start_min)}–{_hm(r.end_min)}",
+                    font=dict(size=11, color="#E8C9A6"),
+                    bgcolor="rgba(28,28,30,0.88)", bordercolor="#D4A574", borderwidth=1, borderpad=2,
+                    hovertext=(
+                        f"<b>{pair_name(r.pair_id)}</b><br>{_hm(r.start_min)}–{_hm(r.end_min)}{th_suffix} · {lane_name[r.direction]}<br>"
+                        + tr("Worst jam on the busy side", "ฝั่งที่ติดหนักสุด") + f": {r.peak:.0f}/100"
+                    ),
+                )
+            # Legend key for the frame (the colour bar already explains the cells).
+            fig_lane.add_trace(
+                go.Scatter(
+                    x=[None], y=[None], mode="markers", hoverinfo="skip", showlegend=True,
+                    marker=dict(symbol="square-open", size=14, color="#D4A574", line=dict(width=3)),
+                    name=tr("Open a reversible lane (↓ into town · ↑ out of town)", "ควรเปิดเลนสวน (↓ ขาเข้า · ↑ ขาออก)"),
+                )
+            )
+            fig_lane.update_layout(
+                height=64 * len(pair_ids) + 120,
                 margin=dict(l=10, r=10, t=10, b=10),
                 xaxis=dict(
                     range=[6, 21], tickmode="array", tickvals=list(range(6, 22)),
                     ticktext=[f"{h:02d}:00" if get_lang() == "en" else f"{h} น." for h in range(6, 22)],
-                    showgrid=True, gridcolor=_GRID, zeroline=False,
+                    showgrid=False, zeroline=False, title=None,
                 ),
-                yaxis=dict(categoryorder="array", categoryarray=pair_lbls, autorange="reversed", title=None, tickfont=dict(size=13)),
-                legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
+                yaxis=dict(
+                    categoryorder="array", categoryarray=pair_lbls, autorange="reversed",
+                    title=None, tickfont=dict(size=13), showgrid=False,
+                ),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0, itemclick=False, itemdoubleclick=False),
                 hoverlabel=dict(align="left"),
+                plot_bgcolor="rgba(0,0,0,0)",
             )
-            st.plotly_chart(fig_sched, width="stretch")
+            st.plotly_chart(fig_lane, width="stretch")
 
-            # The evidence behind the schedule, kept out of the way: all spots hour by hour, then one spot in detail.
-            with st.expander(tr("See the hourly data", "ดูข้อมูลรายชั่วโมง")):
-                st.caption(tr("All spots · red = into the city heavier · blue = out of the city heavier", "ทุกจุด · แดง = ขาเข้าติดกว่า · น้ำเงิน = ขาออกติดกว่า"))
-                fb_piv = (
-                    fb_sub_all.groupby(["pair_id", "hour"], as_index=False)["net_diff"]
-                    .mean()
-                    .pivot(index="pair_id", columns="hour", values="net_diff")
-                )
-                fb_piv.index = [pair_name(i) for i in fb_piv.index]
-                arr_fb = fb_piv.to_numpy(dtype=float)
-                fb_zmax = max(20.0, float(np.nanmax(np.abs(arr_fb))) if np.isfinite(arr_fb).any() else 35.0)
-                fig_fb_hm = px.imshow(
-                    fb_piv.round(1),
-                    aspect="auto",
-                    color_continuous_scale=DIVERGING_SCALE,
-                    zmin=-fb_zmax,
-                    zmax=fb_zmax,
-                    labels=dict(
-                        x=tr("Hour", "ชั่วโมง"),
-                        y="",
-                        color=tr("Into − out", "เข้า − ออก"),
-                    ),
-                    height=260,
-                )
-                fig_fb_hm.update_layout(margin=dict(l=10, r=10, t=10, b=10))
-                st.plotly_chart(fig_fb_hm, width="stretch")
-
-                pairs =sorted(fb_df["pair_id"].unique().tolist())
-                pair_opt_labels = {p: pair_name(p) for p in pairs}  # fixed per run, like the road picker
-                sel_pair = pick(  # pick(): translated labels stay valid when the language flips
-                    st.selectbox,
-                    tr("Spot", "จุด"),
-                    pairs,
-                    format_func=lambda p: pair_opt_labels.get(p, str(p)),
-                    key="t2_fb_pair",
-                )
-                fb_pair = fb_sub_all[fb_sub_all["pair_id"] == sel_pair].copy()
-                if not fb_pair.empty:
-                    h_fb = (
-                        fb_pair.groupby("hour", as_index=False)[["congestion_inbound", "congestion_outbound", "net_diff"]]
-                        .mean()
-                        .sort_values("hour")
-                    )
-                    max_in_row = h_fb.loc[h_fb["net_diff"].idxmax()]
-                    max_out_row = h_fb.loc[h_fb["net_diff"].idxmin()]
-                    st.caption(
-                        tr(
-                            f"Into the city peaks **{int(max_in_row['hour']):02d}:00** · out of the city peaks **{int(max_out_row['hour']):02d}:00**",
-                            f"ขาเข้าติดสุด **{int(max_in_row['hour']):02d}:00 น.** · ขาออกติดสุด **{int(max_out_row['hour']):02d}:00 น.**",
-                        )
-                    )
-
-                    fig_p = go.Figure()
-                    fig_p.add_trace(go.Scatter(x=h_fb["hour"], y=h_fb["congestion_inbound"], mode="lines+markers", name=tr("Into the city", "ขาเข้าเมือง"), line=dict(color="#D9786F", width=2.4)))
-                    fig_p.add_trace(go.Scatter(x=h_fb["hour"], y=h_fb["congestion_outbound"], mode="lines+markers", name=tr("Out of the city", "ขาออกเมือง"), line=dict(color="#7FA0C9", width=2.4)))
-                    fig_p.add_trace(
-                        go.Bar(
-                            x=h_fb["hour"],
-                            y=h_fb["net_diff"],
-                            name=tr("Difference", "ส่วนต่าง"),
-                            marker_color=["rgba(217,120,111,0.4)" if v >= 0 else "rgba(127,160,201,0.4)" for v in h_fb["net_diff"]],
-                        )
-                    )
-                    fig_p.add_hline(y=0, line_color="#64748b", line_width=1)
-                    fig_p.update_layout(
-                        height=280,
-                        margin=dict(l=10, r=10, t=15, b=10),
-                        xaxis_title=tr("Hour", "ชั่วโมง"),
-                        yaxis_title=tr("Traffic Score", "คะแนนรถติด"),
-                        legend=dict(orientation="h", y=1.16),
-                    )
-                    st.plotly_chart(fig_p, width="stretch")
-
-            # Download = the schedule shown above, for weekdays and weekends.
+            # Download = the framed windows above, for weekdays and weekends.
             dl_parts = []
             for wk, day_lbl in ((False, "Weekday"), (True, "Weekend")):
                 part = _reversible_schedule(fb_df[(fb_df["is_weekend"] == wk) & (fb_df["hour"] <= 20)])
@@ -628,6 +635,59 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                 mime="text/csv",
                 icon=":material/download:",
             )
+
+            # ── Per camera: the two cameras of one spot, hour by hour (kept in a dropdown) ──────────────────
+            st.divider()
+            st.subheader(tr("Per camera: into vs out of town at each spot", "รายกล้อง: ขาเข้าเทียบขาออกของแต่ละจุด"), anchor=False)
+            with st.expander(tr("Open the per-camera chart", "เปิดดูกราฟรายกล้อง")):
+                pairs = sorted(fb_df["pair_id"].unique().tolist())
+                pair_opt_labels = {p: pair_name(p) for p in pairs}  # fixed per run, like the road picker
+                sel_pair = pick(  # pick(): translated labels stay valid when the language flips
+                    st.selectbox,
+                    tr("Spot", "จุด"),
+                    pairs,
+                    format_func=lambda p: pair_opt_labels.get(p, str(p)),
+                    key="t2_fb_pair",
+                )
+                fb_pair = fb_sub_all[fb_sub_all["pair_id"] == sel_pair].copy()
+                if not fb_pair.empty:
+                    h_fb = (
+                        fb_pair.groupby("hour", as_index=False)[["congestion_inbound", "congestion_outbound", "net_diff"]]
+                        .mean()
+                        .sort_values("hour")
+                    )
+                    cam_in, cam_out = int(fb_pair["cam_id_inbound"].iloc[0]), int(fb_pair["cam_id_outbound"].iloc[0])
+                    max_in_row = h_fb.loc[h_fb["net_diff"].idxmax()]
+                    max_out_row = h_fb.loc[h_fb["net_diff"].idxmin()]
+                    st.caption(
+                        tr(
+                            f"Camera C{cam_in} (into the city) · camera C{cam_out} (out of the city) · "
+                            f"into the city peaks **{int(max_in_row['hour']):02d}:00** · out of the city peaks **{int(max_out_row['hour']):02d}:00**",
+                            f"กล้อง C{cam_in} (ขาเข้าเมือง) · กล้อง C{cam_out} (ขาออกเมือง) · "
+                            f"ขาเข้าติดสุด **{int(max_in_row['hour']):02d}:00 น.** · ขาออกติดสุด **{int(max_out_row['hour']):02d}:00 น.**",
+                        )
+                    )
+
+                    fig_p = go.Figure()
+                    fig_p.add_trace(go.Scatter(x=h_fb["hour"], y=h_fb["congestion_inbound"], mode="lines+markers", name=tr(f"Into the city (C{cam_in})", f"ขาเข้าเมือง (C{cam_in})"), line=dict(color=_IN_COL, width=2.4)))
+                    fig_p.add_trace(go.Scatter(x=h_fb["hour"], y=h_fb["congestion_outbound"], mode="lines+markers", name=tr(f"Out of the city (C{cam_out})", f"ขาออกเมือง (C{cam_out})"), line=dict(color=_OUT_COL, width=2.4)))
+                    fig_p.add_trace(
+                        go.Bar(
+                            x=h_fb["hour"],
+                            y=h_fb["net_diff"],
+                            name=tr("Difference", "ส่วนต่าง"),
+                            marker_color=["rgba(127,160,201,0.4)" if v >= 0 else "rgba(217,120,111,0.4)" for v in h_fb["net_diff"]],
+                        )
+                    )
+                    fig_p.add_hline(y=0, line_color="#64748b", line_width=1)
+                    fig_p.update_layout(
+                        height=280,
+                        margin=dict(l=10, r=10, t=15, b=10),
+                        xaxis_title=tr("Hour", "ชั่วโมง"),
+                        yaxis_title=tr("Traffic Score", "คะแนนรถติด"),
+                        legend=dict(orientation="h", y=1.16),
+                    )
+                    st.plotly_chart(fig_p, width="stretch")
         else:
             st.info(tr("Reversible-lane data missing.", "ไม่พบข้อมูลช่องทางพิเศษ"))
 
