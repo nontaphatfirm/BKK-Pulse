@@ -160,6 +160,57 @@ html {scroll-behavior: smooth;}
 .bkk-kpi-val {font-size: 2.4rem; font-weight: 700; line-height: 1.15; margin-top: .55rem; letter-spacing: -.01em; color: #1C1C1E;}
 .bkk-kpi-sub {font-size: .92rem; font-weight: 500; color: rgba(28,28,30,.7); margin-top: .15rem;}
 /* Camera picker block (filter + dropdown together) */
+/* Live map toolbar (date / time / area / map options) stays pinned to the top while scrolling.
+   Streamlit may wrap a keyed container in stLayoutWrapper; the wrapper then has to be the sticky box. */
+[data-testid="stLayoutWrapper"]:has(> .st-key-t1-toolbar), .st-key-t1-toolbar {position: sticky; top: .4rem; z-index: 990;}
+.st-key-t1-toolbar {
+  background: rgba(28,28,30,.94); backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  border: 1px solid rgba(255,255,255,.08); border-radius: 22px; padding: .55rem .9rem .7rem !important;
+  box-shadow: 0 10px 28px rgba(0,0,0,.35);
+}
+.st-key-t1-toolbar [data-baseweb="select"] > div, .st-key-t1-toolbar [data-testid="stPopover"] button {background: #2C2C2E;}
+/* Map layer switches (Rain / Traffy reports): a glass capsule in the live map's top-right corner holding two
+   equal pills, each with its own on/off switch. A pill that is on gets the gold tint used by the segmented controls. */
+.st-key-mapfs-live {gap: 0 !important;}
+.st-key-t1-layers {
+  position: absolute !important; top: .6rem; right: .6rem; z-index: 6; width: auto !important;
+  gap: 3px !important; padding: 3px !important; border-radius: 999px; align-items: stretch !important;
+  background: rgba(20,20,22,.72); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(255,255,255,.1); box-shadow: 0 6px 18px rgba(0,0,0,.35);
+}
+.st-key-t1-layers [data-testid="stElementContainer"] {display: flex; align-items: stretch; height: auto !important;}
+.st-key-t1-layers [data-testid="stCheckbox"] {
+  margin: 0 !important; padding: 0 .9rem 0 .7rem; height: 2.1rem; display: flex; align-items: center;
+  border-radius: 999px; transition: background .2s ease, box-shadow .2s ease; cursor: pointer;
+}
+.st-key-t1-layers [data-testid="stCheckbox"]:hover {background: rgba(255,255,255,.06);}
+.st-key-t1-layers [data-testid="stCheckbox"]:has(input:checked) {background: rgba(212,165,116,.18); box-shadow: inset 0 0 0 1px rgba(212,165,116,.45);}
+.st-key-t1-layers label {align-items: center !important; gap: 0; min-height: 0; background: transparent !important; outline: none !important;}
+.st-key-t1-layers label > div:first-child {margin: 0 !important;}
+.st-key-t1-layers [data-testid="stWidgetLabel"] {min-height: 0; align-items: center;}
+.st-key-t1-layers [data-testid="stCheckbox"] p {font-size: .85rem !important; line-height: 1; color: rgba(245,245,247,.62); white-space: nowrap; transition: color .2s ease;}
+.st-key-t1-layers [data-testid="stCheckbox"]:has(input:checked) p {color: #F5F5F7;}
+.st-key-t1-layers [data-testid="stCheckbox"] [data-testid="stIconMaterial"] {font-size: 1.05rem; vertical-align: -3px; margin-right: .1rem;}
+/* Traffy report dialog: reporter / after photos side by side at a modest height */
+[data-testid="stDialog"] [data-testid="stImage"] img {max-height: 300px; object-fit: cover;}
+/* Traffy report list: scrollable cards, full description wraps */
+.bkk-replist {max-height: 340px; overflow-y: auto; display: flex; flex-direction: column; gap: .5rem; padding-right: .3rem;
+  overscroll-behavior: contain;}
+.bkk-rep {background: #3A3A3D; border-radius: 14px; padding: .6rem .8rem;}
+.bkk-rep-top {display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; font-size: .9rem;}
+.bkk-rep-dot {width: .55rem; height: .55rem; border-radius: 50%; flex: none;}
+.bkk-rep-meta {font-size: .78rem; opacity: .6; margin-left: auto;}
+.bkk-rep-desc {font-size: .85rem; opacity: .82; margin-top: .3rem; line-height: 1.45; white-space: normal; overflow-wrap: anywhere;}
+/* Legends under the live map: rain colour bar (radar style) and Traffy pin key */
+.bkk-maplegends {display: flex; flex-wrap: wrap; gap: .5rem 1.4rem; align-items: center; margin: .45rem .2rem 0; min-height: 26px;}
+.bkk-rainbar {display: flex; align-items: center; gap: .6rem; font-size: .8rem;}
+.bkk-rainbar-lbl {opacity: .7; white-space: nowrap;}
+.bkk-rainbar-track {width: 220px;}
+.bkk-rainbar-grad {height: 8px; border-radius: 999px;}
+.bkk-rainbar-ticks {display: flex; justify-content: space-between; font-size: .66rem; opacity: .6; margin-top: 1px;}
+.bkk-rainbar-max {opacity: .6; white-space: nowrap;}
+.bkk-pinkey {display: inline-flex; align-items: center; gap: .35rem; opacity: .85;}
+.bkk-pinkey i {width: .55rem; height: .55rem; border-radius: 50%; display: inline-block; opacity: .8;}
 .st-key-campick {background: #2C2C2E; border: 1px solid rgba(255,255,255,.08); border-radius: 22px; padding: .75rem .8rem .8rem !important; gap: .55rem !important;}
 .st-key-campick [data-baseweb="select"] > div {background: #3A3A3D; border: none;}
 /* Image-mode toggle floats on the camera frame; frame keeps a fixed 11:9 box so switching never shifts layout */

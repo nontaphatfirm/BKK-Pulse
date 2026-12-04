@@ -188,16 +188,23 @@ def load_future_planner_oof() -> pd.DataFrame:
 
 @st.cache_data(show_spinner=False)
 def load_traffy_complaints() -> tuple[pd.DataFrame, str]:
-    """Individual geo-tagged Traffy Fondue complaints for the nearby-reports list.
+    """Individual geo-tagged Traffy Fondue complaints for the report list and the map layer.
 
-    Prefers the full Task 02 export (`data/traffy_complaints_near_cctv.parquet`, git-ignored);
-    falls back to the committed Playwright sample. Returns `(frame, source)` where source is
-    `"full"`, `"sample"` or `""`.
+    Prefers the full Task 02 export (`data/traffy_complaints_near_cctv.parquet`, git-ignored), then the
+    committed dashboard-week extract (`data/traffy_complaints_dashboard_week.parquet`, 25–31 Aug), then the
+    Playwright sample. Returns `(frame, source)` where source is `"full"`, `"week"`, `"sample"` or `""`.
+    `problem_type` is `flood` / `traffic` / `other` (Task 02's `category_map.json`).
     """
-    cols = ["ticket_id", "timestamp", "type_raw", "status", "description", "lat", "lon"]
+    cols = [
+        "ticket_id", "timestamp", "type_raw", "problem_type", "status", "description", "lat", "lon",
+        "address", "photo_url", "after_photo", "note",  # only in the dashboard-week extract (share API)
+    ]
     full = _read_parquet_safe(DATA_DIR / "traffy_complaints_near_cctv.parquet")
+    week = _read_parquet_safe(DATA_DIR / "traffy_complaints_dashboard_week.parquet")
     if full is not None and not full.empty:
         out, source = full.copy(), "full"
+    elif week is not None and not week.empty:
+        out, source = week.copy(), "week"
     else:
         sample_p = PROJECT_ROOT / "02_scraping_traffy_playwright" / "artifacts" / "playwright_filtered_complaints.json"
         if not sample_p.is_file():
@@ -210,7 +217,26 @@ def load_traffy_complaints() -> tuple[pd.DataFrame, str]:
     out["timestamp"] = pd.to_datetime(out["timestamp"], errors="coerce")
     out["lat"] = out["lat"].astype(float)
     out["lon"] = out["lon"].astype(float)
+    # The geojson feed cuts descriptions at 255 characters; the week extract restores the full text from the share API
+    # where it can. Text still exactly 255 long was cut at the source, so say so instead of ending mid-word.
+    desc = out["description"].fillna("").astype(str)
+    out["description"] = desc.where(desc.str.len() != 255, desc + " …")
+    missing = out["problem_type"].isna()
+    if missing.any():
+        out.loc[missing, "problem_type"] = out.loc[missing, "type_raw"].map(_traffy_bucket)
     return out.reset_index(drop=True), source
+
+
+_TRAFFY_CATEGORY_MAP = PROJECT_ROOT / "02_scraping_traffy_playwright" / "src" / "category_map.json"
+_TRAFFY_TAGS: dict[str, str] = (
+    json.loads(_TRAFFY_CATEGORY_MAP.read_text(encoding="utf-8")).get("tags", {}) if _TRAFFY_CATEGORY_MAP.is_file() else {}
+)
+
+
+def _traffy_bucket(raw_type: Any) -> str:
+    """Same rule as Task 02's `classify`: flood beats traffic beats other."""
+    buckets = {_TRAFFY_TAGS.get(t.strip(), "other") for t in str(raw_type or "").split(",") if t.strip()}
+    return "flood" if "flood" in buckets else ("traffic" if "traffic" in buckets else "other")
 
 
 def resolve_frame_image_path(

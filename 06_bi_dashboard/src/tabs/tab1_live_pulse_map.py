@@ -176,6 +176,10 @@ def _on_map_click() -> None:
         cid = cid[0] if cid else None
     if cid is None:
         return
+    if isinstance(cid, str) and not cid.isdigit():
+        # A Traffy report pin: open its details instead of switching camera.
+        st.session_state["t1_traffy_open"] = cid
+        return
     force_choice("t1_obs_cam", int(cid))
     force_choice("t1_cam_filter", "all")
 
@@ -195,60 +199,276 @@ def _section_title(title: str, sub: str) -> None:
     st.markdown(f"<div class='bkk-sec'>{title}<small>· {sub}</small></div>", unsafe_allow_html=True)
 
 
-def _render_traffy_section(cam_id: int, lat: float, lon: float, ext_df: pd.DataFrame, at_ts: pd.Timestamp) -> None:
-    """Citizen reports within 1 km during the 7 days up to the selected date & hour."""
+_TRAFFY_RADIUS_M = 1000.0
+
+
+def _ring(lat: float, lon: float, radius_m: float, n: int = 72) -> tuple[list[float], list[float]]:
+    """Lat/lon outline of a circle (for the Traffy count radius around the selected camera)."""
+    t = np.linspace(0.0, 2 * np.pi, n + 1)
+    dlat = radius_m / 110_570.0 * np.sin(t)
+    dlon = radius_m / (111_320.0 * np.cos(np.radians(lat))) * np.cos(t)
+    return (lat + dlat).tolist(), (lon + dlon).tolist()
+
+
+def _dist_to_nearest_m(points: pd.DataFrame, cams: pd.DataFrame) -> np.ndarray:
+    """Haversine distance (m) from each point to its nearest camera."""
+    if points.empty or cams.empty:
+        return np.full(len(points), np.inf)
+    p_lat = np.radians(points["lat"].to_numpy(float))[:, None]
+    p_lon = np.radians(points["lon"].to_numpy(float))[:, None]
+    c_lat = np.radians(cams["lat"].to_numpy(float))[None, :]
+    c_lon = np.radians(cams["lon"].to_numpy(float))[None, :]
+    a = np.sin((c_lat - p_lat) / 2) ** 2 + np.cos(p_lat) * np.cos(c_lat) * np.sin((c_lon - p_lon) / 2) ** 2
+    return (6_371_000.0 * 2 * np.arcsin(np.sqrt(np.clip(a, 0, 1)))).min(axis=1)
+
+
+def _traffy_on_day(complaints: pd.DataFrame, day: str) -> pd.DataFrame:
+    """Reports filed on the given calendar day (Bangkok local time, as stored)."""
+    if complaints.empty:
+        return complaints
+    d0 = pd.Timestamp(day)
+    return complaints[(complaints["timestamp"] >= d0) & (complaints["timestamp"] < d0 + pd.Timedelta(days=1))]
+
+
+def _render_traffy_section(cam_id: int, lat: float, lon: float, day: str) -> None:
+    """Citizen reports within 1 km of the camera, filed on the selected day."""
     _section_title("Traffy Fondue", tr(f"within 1 km · Cam {cam_id}", f"รัศมี 1 กม. · Cam {cam_id}"))
-    hour = pd.Timestamp(at_ts).floor("h")
-    start = hour - pd.Timedelta(days=7)
-    st.caption(
-        tr(
-            f"Reports in the 7 days up to {hour:%d %b, %H:%M}",
-            f"เรื่องแจ้งใน 7 วันก่อน {hour.day} {_TH_MONTHS[hour.month - 1]} {hour:%H:%M} น.",
-        )
+    st.caption(tr(f"Reports filed on {_fmt_day(day)}", f"เรื่องที่แจ้งในวัน{_fmt_day(day)}"))
+    complaints, source = load_traffy_complaints()
+    day_df = _traffy_on_day(complaints, day)
+    covered = not day_df.empty or (
+        not complaints.empty and complaints["timestamp"].min() <= pd.Timestamp(day) <= complaints["timestamp"].max()
     )
-    row = None
-    if not ext_df.empty and "traffy_complaint_count" in ext_df.columns:
-        hit = ext_df[(ext_df["cam_id"] == cam_id) & (ext_df["timestamp"] == hour)]
-        if not hit.empty:
-            row = hit.iloc[0]
-    if row is not None:
-        tot = int(row["traffy_complaint_count"])
-        fl, rd = int(row["traffy_flood_count"]), int(row["traffy_traffic_count"])
-        share = (lambda n: tr(f"{n / tot:.0%} of reports", f"{n / tot:.0%} ของทั้งหมด") if tot else "")
+    wide = _traffy_nearby(lat, lon, day_df, radius_m=5000.0) if not day_df.empty else day_df
+    near = wide[wide["distance_m"] <= _TRAFFY_RADIUS_M] if not wide.empty else wide
+    if covered:
+        tot = len(near)
+        fl = int((near["problem_type"] == "flood").sum()) if tot else 0
+        rd = int((near["problem_type"] == "traffic").sum()) if tot else 0
+
+        def sub(n: int, kind: str) -> str:
+            # None inside 1 km: say how far the nearest one is, so a pin just outside the ring on the map adds up.
+            if n == 0 and not wide.empty:
+                outside = wide[wide["problem_type"] == kind]
+                if not outside.empty:
+                    km = float(outside["distance_m"].min()) / 1000.0
+                    return tr(f"nearest {km:.1f} km away", f"ใกล้สุดห่าง {km:.1f} กม.")
+            return tr(f"{n / tot:.0%} of reports", f"{n / tot:.0%} ของทั้งหมด") if tot else ""
+
         _stat_tiles([
             (tr("All reports", "เรื่องแจ้งทั้งหมด"), f"{tot}", tr("citizen reports", "เรื่องจากประชาชน"), ""),
-            (tr("Flooding", "น้ำท่วม"), f"{fl}", share(fl), "#8EB8CC"),
-            (tr("Road & traffic", "ถนน / จราจร"), f"{rd}", share(rd), "#E3A06F"),
+            (tr("Rain & flooding", "ฝน / น้ำท่วม"), f"{fl}", sub(fl, "flood"), "#8EB8CC"),
+            (tr("Road & traffic", "ถนน / จราจร"), f"{rd}", sub(rd, "traffic"), "#E3A06F"),
         ], size="lg")
     else:
-        _stat_tiles([(tr("All reports", "เรื่องแจ้งทั้งหมด"), "—", tr("no data", "ไม่มีข้อมูล"), "")], size="lg")
-
-    complaints, _ = load_traffy_complaints()
-    near = _traffy_nearby(lat, lon, complaints)
-    if not near.empty:
-        near = near[(near["timestamp"] > start) & (near["timestamp"] <= hour + pd.Timedelta(hours=1))]
+        _stat_tiles([(tr("All reports", "เรื่องแจ้งทั้งหมด"), "—", tr("no data for this day", "ไม่มีข้อมูลวันนี้"), "")], size="lg")
     with st.expander(tr(f"Report list · {len(near)}", f"รายการเรื่องแจ้ง · {len(near)}")):
         if near.empty:
-            st.caption(tr("No individual reports on file for this period.", "ไม่มีรายการเรื่องแจ้งรายเรื่องในช่วงนี้"))
+            st.caption(
+                tr("No reports within 1 km on this day.", "ไม่มีเรื่องแจ้งในรัศมี 1 กม. ในวันนี้") if covered
+                else tr("Report data does not cover this day.", "ข้อมูลเรื่องแจ้งไม่ครอบคลุมวันนี้")
+            )
         else:
             _traffy_table(near)
 
 
 def _traffy_table(near: pd.DataFrame) -> None:
-    th = get_lang() == "th"
-    rows = pd.DataFrame(
-        {
-            tr("Date", "วันที่"): near["timestamp"].dt.strftime("%d %b %H:%M"),
-            tr("Problem", "ปัญหา"): [
-                _first_type(t) if th else _TRAFFY_TYPE_EN.get(_first_type(t), _first_type(t)) for t in near["type_raw"]
-            ],
-            tr("Status", "สถานะ"): [s if th else _TRAFFY_STATUS_EN.get(str(s), str(s)) for s in near["status"]],
-            tr("Distance", "ระยะ"): [f"{d:,.0f} m" for d in near["distance_m"]],
-        }
+    """Reports as a scrollable list of cards: the full description wraps instead of being cut off in a table cell."""
+    items = []
+    for r in near.itertuples():
+        pt = str(r.problem_type)
+        clr = _TRAFFY_PIN.get(pt, _TRAFFY_PIN["other"])
+        desc = " ".join(str(r.description or "").split())
+        items.append(
+            f"<div class='bkk-rep'><div class='bkk-rep-top'>"
+            f"<span class='bkk-rep-dot' style='background:{clr}'></span>"
+            f"<b>{html.escape(_traffy_type_label(r.type_raw))}</b>"
+            f"<span class='bkk-rep-meta'>{pd.Timestamp(r.timestamp):%H:%M} · {html.escape(_traffy_status_label(r.status))}"
+            f" · {r.distance_m:,.0f} m</span></div>"
+            + (f"<div class='bkk-rep-desc'>{html.escape(desc)}</div>" if desc else "")
+            + "</div>"
+        )
+    st.markdown(f"<div class='bkk-replist'>{''.join(items)}</div>", unsafe_allow_html=True)
+
+
+# ── Rain layer: a weather-radar style haze over the areas where the cameras see rain at the selected time ──
+# Each working camera gives a rain score (0 = dry … ~90 = downpour, from Task 04's rain detector). Scores are
+# smoothed over ~2.5 km (so rain between neighbouring wet cameras reads as one rain cell, and dry cameras pull the
+# surface back to dry), every raining camera keeps at least a ~1 km cell of its own, and low-frequency noise breaks
+# the edges up like radar returns. Below the "wet" threshold the surface is fully transparent.
+_RAIN_STOPS: tuple[tuple[float, tuple[int, int, int]], ...] = (
+    (18.0, (176, 222, 250)),
+    (45.0, (110, 178, 240)),
+    (70.0, (52, 120, 222)),
+    (85.0, (28, 66, 178)),
+)
+_RAIN_FLOOR = 16.0  # below this the pixel is dry → transparent
+_RAIN_MAX_ALPHA = 0.6
+
+
+def _rain_rgba(score: np.ndarray) -> np.ndarray:
+    xs = np.array([s[0] for s in _RAIN_STOPS])
+    rgb = np.stack([np.interp(score, xs, [s[1][i] for s in _RAIN_STOPS]) for i in range(3)], axis=-1)
+    alpha = np.clip((score - _RAIN_FLOOR) / 30.0, 0.0, 1.0) ** 0.8 * _RAIN_MAX_ALPHA
+    return np.concatenate([rgb, alpha[..., None] * 255.0], axis=-1).astype(np.uint8)
+
+
+def _radar_noise(h: int, w: int, seed: int) -> np.ndarray:
+    """Smooth value noise in about [-1, 1] (three octaves), for organic rain-cell edges."""
+    from PIL import Image
+
+    rng = np.random.default_rng(seed)
+    out = np.zeros((h, w))
+    for cells, amp in ((5, 1.0), (11, 0.5), (23, 0.25)):
+        g = rng.random((cells, max(2, int(cells * w / h) + 1)))
+        im = Image.fromarray((g * 255).astype(np.uint8)).resize((w, h), Image.BICUBIC)
+        out += amp * (np.asarray(im, dtype=float) / 255.0 - 0.5)
+    return out / 0.875
+
+
+def _cam_rain_score(rows: pd.DataFrame) -> np.ndarray:
+    """Rain score per camera: the detector's severity where it flags rain / a wet road, else 0 (dry)."""
+    sev = pd.to_numeric(rows.get("rain_severity_score"), errors="coerce").fillna(0.0).to_numpy()
+    rain = rows["is_rain"].to_numpy(bool)
+    wet = rows["is_wet_only"].to_numpy(bool)
+    return np.where(rain, np.maximum(sev, 70.0), np.where(wet, np.clip(sev, 22.0, 45.0), 0.0))
+
+
+@st.cache_data(show_spinner=False, max_entries=64)
+def _rain_overlay(points: tuple[tuple[float, float, float], ...], seed: int = 0) -> tuple[str, list[list[float]]] | None:
+    """PNG data URI + corner coordinates for the rain haze from `(lat, lon, score)` per working camera."""
+    import base64
+    import io
+
+    from PIL import Image, ImageFilter
+
+    pts = np.array(points, dtype=float)
+    if pts.size == 0 or pts[:, 2].max() < _RAIN_FLOOR:
+        return None
+    lat, lon, val = pts[:, 0], pts[:, 1], pts[:, 2]
+    pad = 0.08
+    lat0, lat1 = float(lat.min()) - pad, float(lat.max()) + pad
+    lon0, lon1 = float(lon.min()) - pad, float(lon.max()) + pad
+    coslat = np.cos(np.radians(0.5 * (lat0 + lat1)))
+    w = 420
+    h = max(2, int(round(w * (lat1 - lat0) / ((lon1 - lon0) * coslat))))
+    glon, glat = np.meshgrid(np.linspace(lon0, lon1, w), np.linspace(lat1, lat0, h))
+    dx = (glon[..., None] - lon) * 111.32 * coslat
+    dy = (glat[..., None] - lat) * 110.57
+    d2 = dx * dx + dy * dy  # km²
+    k = np.exp(-d2 / (2 * 2.4**2))  # ~2.5 km smoothing: one cell over neighbouring wet cameras
+    den = k.sum(axis=-1)
+    field = (k * val).sum(axis=-1) / np.maximum(den, 1e-9)
+    field *= 1.0 - np.exp(-den / 0.35)  # fade out where no camera can vouch for the weather
+    own = (val * np.exp(-d2 / (2 * 0.9**2))).max(axis=-1)  # an isolated shower keeps its own ~1 km cell
+    field = np.maximum(field, 0.85 * own)
+    field *= 1.0 + 0.45 * _radar_noise(h, w, seed)
+    img = Image.fromarray(_rain_rgba(field), "RGBA").filter(ImageFilter.GaussianBlur(4))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", optimize=True)
+    uri = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+    return uri, [[lon0, lat1], [lon1, lat1], [lon1, lat0], [lon0, lat0]]
+
+
+def _rain_legend(n_rain: int, n_wet: int) -> str:
+    stops = ", ".join(f"rgb{s[1]} {i / (len(_RAIN_STOPS) - 1) * 100:.0f}%" for i, s in enumerate(_RAIN_STOPS))
+    return (
+        "<div class='bkk-rainbar'><span class='bkk-rainbar-lbl'>"
+        + html.escape(tr("Rain seen by cameras", "ฝนที่กล้องเห็น"))
+        + f"</span><div class='bkk-rainbar-track'><div class='bkk-rainbar-grad' style='background:linear-gradient(90deg,{stops})'></div>"
+        f"<div class='bkk-rainbar-ticks'><span>{html.escape(tr('light', 'เบา'))}</span><span>{html.escape(tr('heavy', 'หนัก'))}</span></div></div>"
+        f"<span class='bkk-rainbar-max'>{html.escape(tr(f'{n_rain} raining · {n_wet} wet', f'ฝนตก {n_rain} · ถนนเปียก {n_wet}'))}</span></div>"
     )
-    if near["description"].notna().any():
-        rows[tr("Details", "รายละเอียด")] = near["description"].fillna("").astype(str).str.slice(0, 120).to_numpy()
-    st.dataframe(rows.head(30), width="stretch", hide_index=True, height=min(36 + 35 * min(len(rows), 30), 280))
+
+
+# ── Traffy layer: the day's citizen reports as small, quiet pins under the cameras ──
+# Rain / flood pins in cyan (reads against both the dark map and the blue rain surface), road pins in soft pink.
+_TRAFFY_PIN = {"flood": "#62D8E8", "traffic": "#E3A3C4", "other": "#A6A6AE"}
+
+
+def _traffy_type_label(raw: Any) -> str:
+    t = _first_type(raw)
+    return t if get_lang() == "th" else _TRAFFY_TYPE_EN.get(t, t)
+
+
+def _traffy_status_label(raw: Any) -> str:
+    s = str(raw or "")
+    return s if get_lang() == "th" else _TRAFFY_STATUS_EN.get(s, s)
+
+
+def _traffy_hover(r: Any) -> str:
+    desc = " ".join(str(r.description or "").split())
+    desc = html.escape(desc[:70] + ("…" if len(desc) > 70 else ""))
+    return (
+        f"<b>{html.escape(_traffy_type_label(r.type_raw))}</b> · {pd.Timestamp(r.timestamp):%H:%M}<br>"
+        f"<span style='font-size:11px'>{html.escape(_traffy_status_label(r.status))}"
+        + (f"<br>{desc}" if desc else "")
+        + "</span>"
+    )
+
+
+@st.dialog("Traffy Fondue", width="large")
+def _traffy_dialog(ticket_id: str) -> None:
+    complaints, _ = load_traffy_complaints()
+    hit = complaints[complaints["ticket_id"] == ticket_id]
+    if hit.empty:
+        st.caption(tr("Report not found.", "ไม่พบเรื่องแจ้ง"))
+        return
+    r = hit.iloc[0]
+    ts = pd.Timestamp(r["timestamp"])
+    types = [t.strip() for t in str(r["type_raw"] or "").split(",") if t.strip()] or ["อื่นๆ"]
+    type_txt = ", ".join(t if get_lang() == "th" else _TRAFFY_TYPE_EN.get(t, t) for t in types)
+    st.markdown(
+        f"<div class='bkk-cam-title'>{html.escape(type_txt)}</div>"
+        f"<div class='bkk-cam-sub'>{html.escape(str(ticket_id))} &nbsp;·&nbsp; {_fmt_day(ts)} {ts:%H:%M}</div>",
+        unsafe_allow_html=True,
+    )
+    bucket = {"flood": tr("Rain & flooding", "ฝน / น้ำท่วม"), "traffic": tr("Road & traffic", "ถนน / จราจร")}.get(
+        str(r["problem_type"]), tr("Other", "อื่นๆ")
+    )
+    _stat_tiles([
+        (tr("Status", "สถานะ"), html.escape(_traffy_status_label(r["status"])) or "—", "", ""),
+        (tr("Group", "กลุ่มปัญหา"), html.escape(bucket), "", _TRAFFY_PIN.get(str(r["problem_type"]), "")),
+        (tr("Location", "พิกัด"), f"<span style='font-size:1rem'>{r['lat']:.5f}, {r['lon']:.5f}</span>", "", ""),
+    ])
+    addr = str(r.get("address") or "").strip()
+    if addr:
+        st.caption(f"📍 {addr}")
+    desc = str(r["description"] or "").strip()
+    st.markdown(f"**{tr('Details', 'รายละเอียด')}**")
+    st.write(desc if desc else tr("No description.", "ไม่มีรายละเอียด"))
+    photos = [
+        (u, cap) for u, cap in ((r.get("photo_url"), tr("Reported", "ภาพตอนแจ้ง")), (r.get("after_photo"), tr("After", "ภาพหลังแก้ไข")))
+        if isinstance(u, str) and u.startswith("http")
+    ]
+    if photos:
+        for col, (u, cap) in zip(st.columns(len(photos)), photos):
+            col.image(u, caption=cap, width="stretch")
+    note = str(r.get("note") or "").strip()
+    if note:
+        with st.expander(tr("Agency reply", "คำตอบจากหน่วยงาน")):
+            st.write(note)
+
+
+def _map_layer_legend(show_traffy: bool, n_traffy: int) -> str:
+    if not show_traffy:
+        return ""
+    chips = "".join(
+        f"<span class='bkk-pinkey'><i style='background:{_TRAFFY_PIN[k]}'></i>{html.escape(lbl)}</span>"
+        for k, lbl in (("flood", tr("Rain & flooding", "ฝน / น้ำท่วม")), ("traffic", tr("Road & traffic", "ถนน / จราจร")))
+    )
+    return (
+        f"<div class='bkk-rainbar'><span class='bkk-rainbar-lbl'>"
+        f"{html.escape(tr(f'Traffy reports · {n_traffy}', f'เรื่องแจ้ง Traffy · {n_traffy}'))}</span>{chips}</div>"
+    )
+
+
+def _layer_switch(label: str, icon: str, key: str) -> bool:
+    """On/off switch whose state survives a language change (the widget key is per language)."""
+    store: dict[str, Any] = st.session_state.setdefault("_layer_on", {})
+    on = st.toggle(f"{icon} {label}", value=bool(store.get(key, False)), key=f"{key}_{get_lang()}")
+    store[key] = on
+    return on
 
 
 _TONE_COLOR = {"good": "#8FBC94", "warn": "#E6C77F", "heavy": "#E3A06F", "bad": "#D9786F", "rain": "#8EB8CC", "fault": "#B7A1D6"}
@@ -315,8 +535,9 @@ def _render_observed_7day_explorer(
     default_date_idx = len(avail_dates) - 1 if avail_dates else 0
     test_dates = ("2026-08-30", "2026-08-31")
 
-    # ── Toolbar ───────────────────────────────────────────────────────────────
-    c_dt, c_tm, c_cor, c_opt = st.columns([1.0, 1.7, 1.25, 0.55], vertical_alignment="bottom")
+    # ── Toolbar (sticky: follows the page while scrolling, see `.st-key-t1-toolbar` in app.py) ──
+    toolbar = st.container(key="t1-toolbar")
+    c_dt, c_tm, c_cor, c_opt = toolbar.columns([1.0, 1.7, 1.25, 0.55], vertical_alignment="bottom")
     sel_date = pick(
         c_dt.selectbox,
         tr("Date", "วันที่"),
@@ -342,7 +563,6 @@ def _render_observed_7day_explorer(
         key="t1_obs_corridor",
     )
     with c_opt.popover(tr("Map", "แผนที่"), icon=":material/tune:", width="stretch"):
-        show_rain = st.toggle(tr("Show rain", "แสดงจุดฝนตก"), value=True, key="t1_obs_show_rain")
         show_faulty = st.toggle(tr("Show faulty cameras", "แสดงกล้องเสีย"), value=True, key="t1_obs_show_faulty")
         map_style = pick(
             st.selectbox,
@@ -379,6 +599,7 @@ def _render_observed_7day_explorer(
                     "cam_id", "congestion_index", "congestion_index_smooth", "pcu_score", "pcu_norm", "composite_density",
                     "road_occupancy_ratio", "foreground_ratio", "total_vehicle_count", "car_count", "motorcycle_count",
                     "bus_count", "truck_count", "filtered_static_boxes", "low_visibility_flag", "visual_rain_flag", "wet_road_flag",
+                    "rain_severity_score",
                 ]
             ],
             on="cam_id",
@@ -464,8 +685,30 @@ def _render_observed_7day_explorer(
     # ── Map: selected camera in focus, everything else dimmed ────────────────
     with col_map:
         ci_legend()
+        # `mapfs-*` containers get a fullscreen button (same look as st.image's) from _MAPFS_JS in app.py.
+        # Layer buttons float over the map's top-right corner (`.st-key-t1-layers` in app.py).
+        map_box = st.container(key="mapfs-live")
+        with map_box, st.container(key="t1-layers", width="content", horizontal=True, vertical_alignment="center"):
+            # Two independent on/off switches: each one adds a layer, both can be on together.
+            show_rain_layer = _layer_switch(tr("Rain", "ฝน"), ":material/rainy:", "t1_layer_rain")
+            show_traffy = _layer_switch(tr("Traffy reports", "เรื่องแจ้ง Traffy"), ":material/location_on:", "t1_layer_traffy")
+        rain_ov = None
+        if show_rain_layer and not valid_rows.empty:
+            rain_pts = tuple(zip(valid_rows["lat"].round(5), valid_rows["lon"].round(5), _cam_rain_score(valid_rows).round(1)))
+            rain_ov = _rain_overlay(rain_pts, seed=pd.Timestamp(sel_date).dayofyear)
+        traffy_day = pd.DataFrame()
+        if show_traffy:
+            complaints_all, _ = load_traffy_complaints()
+            traffy_day = _traffy_on_day(complaints_all, sel_date)
+            # Only what matters for traffic: rain / flooding and road & traffic problems.
+            traffy_day = traffy_day[traffy_day["problem_type"].isin(["flood", "traffic"])]
+            # ...and only reports inside some camera's 1 km circle (the radius the Traffy card counts within).
+            traffy_day = traffy_day[_dist_to_nearest_m(traffy_day, snap_df) <= _TRAFFY_RADIUS_M]
+            # Rain / flood pins last so the few of them sit on top of the road-problem pins.
+            traffy_day = traffy_day.sort_values("problem_type", key=lambda c: c.eq("flood"))
         fig_obs = go.Figure()
-        DIM = 0.62
+        # Cameras stay the focus: over the coloured rain surface they are drawn almost opaque.
+        DIM = 0.9 if rain_ov else 0.62
 
         def _fixed(op: float) -> dict[str, Any]:
             # Pin opacity so Plotly's own click-selection styling never overrides our focus/dim look.
@@ -473,14 +716,33 @@ def _render_observed_7day_explorer(
 
         others_valid = valid_rows[valid_rows["cam_id"] != sel_cam]
         others_faulty = faulty_rows[faulty_rows["cam_id"] != sel_cam]
-        if show_rain and not rain_rows.empty:
+        if not traffy_day.empty:
+            # Under the cameras, small and muted; customdata is the ticket id (a str) so a click opens its details.
             fig_obs.add_trace(
                 go.Scattermap(
-                    lat=rain_rows["lat"], lon=rain_rows["lon"], mode="markers",
-                    marker=dict(size=28, color="#8EB8CC", opacity=0.3),
-                    customdata=rain_rows["cam_id"].astype(int).tolist(),
-                    name=tr(f"Rain ({len(rain_rows)})", f"ฝนตก ({len(rain_rows)})"),
-                    legendgroup="rain", hoverinfo="skip", **_fixed(0.3),
+                    lat=traffy_day["lat"], lon=traffy_day["lon"], mode="markers",
+                    marker=dict(size=10, color="#111113", opacity=0.55),
+                    hoverinfo="skip", showlegend=False, legendgroup="traffy", **_fixed(0.55),
+                )
+            )
+            fig_obs.add_trace(
+                go.Scattermap(
+                    lat=traffy_day["lat"], lon=traffy_day["lon"], mode="markers",
+                    marker=dict(size=7, color=[_TRAFFY_PIN.get(str(t), _TRAFFY_PIN["other"]) for t in traffy_day["problem_type"]], opacity=0.85),
+                    customdata=traffy_day["ticket_id"].astype(str).tolist(),
+                    text=[_traffy_hover(r) for r in traffy_day.itertuples()], hoverinfo="text",
+                    hoverlabel=dict(bgcolor="rgba(44,44,46,0.95)", bordercolor="rgba(255,255,255,0.15)", font=dict(color="#F5F5F7", size=12)),
+                    name=tr(f"Traffy ({len(traffy_day)})", f"Traffy ({len(traffy_day)})"),
+                    legendgroup="traffy", **_fixed(0.85),
+                )
+            )
+        if show_traffy:
+            # The 1 km circle the Traffy card counts within, so pins inside / outside it read at a glance.
+            ring_lat, ring_lon = _ring(float(sel_row["lat"]), float(sel_row["lon"]), _TRAFFY_RADIUS_M)
+            fig_obs.add_trace(
+                go.Scattermap(
+                    lat=ring_lat, lon=ring_lon, mode="lines", line=dict(width=1.5, color="rgba(245,245,247,0.55)"),
+                    hoverinfo="skip", showlegend=False, legendgroup="traffy",
                 )
             )
         if not others_valid.empty:
@@ -545,9 +807,13 @@ def _render_observed_7day_explorer(
             span = max(float(snap_df["lat"].max() - snap_df["lat"].min()), float(snap_df["lon"].max() - snap_df["lon"].min()), 0.015)
             zoom_lvl = float(max(12.0, min(13.5, 13.1 - 12.0 * span)))
 
+        map_layers = []
+        if rain_ov:
+            # Raster under every trace, like a radar sweep behind the camera markers.
+            map_layers.append(dict(sourcetype="image", source=rain_ov[0], coordinates=rain_ov[1], below="traces", opacity=1.0))
         fig_obs.update_layout(
-            map=dict(style=map_style, center=dict(lat=c_lat, lon=c_lon), zoom=zoom_lvl),
-            height=map_h - 46,
+            map=dict(style=map_style, center=dict(lat=c_lat, lon=c_lon), zoom=zoom_lvl, layers=map_layers),
+            height=map_h - 46 - (34 if (show_rain_layer or show_traffy) else 0),
             margin=dict(l=0, r=0, t=0, b=0),
             clickmode="event+select",
             legend=dict(
@@ -555,12 +821,22 @@ def _render_observed_7day_explorer(
                 itemclick="toggleothers", itemdoubleclick="toggle",
             ),
         )
-        # `mapfs-*` containers get a fullscreen button (same look as st.image's) from _MAPFS_JS in app.py
-        with st.container(key="mapfs-live"):
+        with map_box:
             st.plotly_chart(
                 fig_obs, width="stretch", key="t1_map", on_select=_on_map_click, selection_mode="points",
                 config={"displayModeBar": False},
             )
+        if show_rain_layer or show_traffy:
+            bar = ""
+            if show_rain_layer:
+                bar = _rain_legend(len(rain_rows), len(wet_only_rows)) if rain_ov else (
+                    f"<div class='bkk-rainbar'><span class='bkk-rainbar-lbl'>"
+                    f"{html.escape(tr(f'No rain seen by cameras at {sel_slot_lbl}', f'กล้องไม่พบฝนเวลา {sel_slot_lbl} น.'))}</span></div>"
+                )
+            st.markdown(f"<div class='bkk-maplegends'>{bar}{_map_layer_legend(show_traffy, len(traffy_day))}</div>", unsafe_allow_html=True)
+    pending_ticket = st.session_state.pop("t1_traffy_open", None)
+    if pending_ticket:
+        _traffy_dialog(pending_ticket)
 
     # ── Camera detail panel ───────────────────────────────────────────────────
     cam_title_name = cam_name_th.get(sel_cam, cam_name_en.get(sel_cam, "")) if th else cam_name_en.get(sel_cam, "")
@@ -591,7 +867,7 @@ def _render_observed_7day_explorer(
                     img_mode = pick(
                         st.segmented_control,
                         tr("View", "ภาพ"),
-                        ["annotated_best", "raw"],
+                        ["raw", "annotated_best"],
                         format_func=lambda m: tr("Detected", "ตรวจจับรถ") if m == "annotated_best" else tr("Original", "ภาพจริง"),
                         key="t1_obs_img_mode",
                         label_visibility="collapsed",
@@ -602,7 +878,7 @@ def _render_observed_7day_explorer(
             with st.expander(tr("Frame details", "รายละเอียดภาพ")):
                 render_frame_telemetry_header(sel_row, ts_label=str(sel_row.get("timestamp", sel_slot))[11:16])
         else:
-            img_mode = "annotated_best"
+            img_mode = "raw"
             _stat_tiles([(tr("Status", "สถานะ"), "⚠️", str(sel_row["issue_label"]), "")])
             st.warning(tr(f"Camera offline: {sel_row['issue_label']}", f"กล้องใช้งานไม่ได้: {sel_row['issue_label']}"))
             bg_p = resolve_median_bg_path(sel_cam, is_night=bool(sel_slot.hour >= 18))
@@ -697,7 +973,7 @@ def _render_observed_7day_explorer(
 
     with col_tf:
         with st.container(border=True, key="sec-traffy"):
-            _render_traffy_section(int(sel_cam), float(sel_row["lat"]), float(sel_row["lon"]), ext_df, sel_slot)
+            _render_traffy_section(int(sel_cam), float(sel_row["lat"]), float(sel_row["lon"]), sel_date)
 
     # ── Lists ─────────────────────────────────────────────────────────────────
     exp_tbl_lbl = tr(
