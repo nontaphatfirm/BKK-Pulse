@@ -928,7 +928,9 @@ def _render_trip_advisor(
         is_holiday=is_hol, rain_mm=0.0, rain_roll3h=0.0, temp_c=29.0, humidity_pct=75.0, wind_speed_kmh=8.0,
         flood_map=flood_map, traffic_surge_pct=0.0, booster_p80=fut_p80,
     ).loc[cor_cams].copy()
-    view_labels = {
+    # Short labels on the switch; the full time detail goes on the line under the ranking title.
+    view_labels = {"peak": tr("Avoid", "ควรเลี่ยง"), "best": tr("Best time", "เวลาดีสุด")}
+    when_details = {
         "peak": tr(f"Avoid · {peak_hr_str} in rain", f"ควรเลี่ยง · {peak_hr_str} น. ฝนตก"),
         "best": tr(f"Best time · {best_hr_str}", f"เวลาดีสุด · {best_hr_str} น."),
     }
@@ -937,7 +939,7 @@ def _render_trip_advisor(
         format_func=lambda k: view_labels[k], key="t1_adv_mapview", label_visibility="collapsed",
     ) or "peak"
     scores = (peak_cams["pred_ci"] if map_view == "peak" else best_cams["pred_ci"]).astype(float)
-    when_lbl = view_labels[map_view]
+    when_lbl = when_details[map_view]
     _render_route_map(corridor_key, cor_cams, meta_scoped, corridor_order_df, scores, peak_cams, cam_name_en, flood_map, when_lbl)
 
 
@@ -1049,7 +1051,8 @@ def _render_route_map(
             title = tr("Top 5 bottlenecks", "5 จุดที่ติดที่สุด")
         st.markdown(
             "<div class='bkk-ranks'>"
-            f"<div class='bkk-sec'>{html.escape(title)}<small>· {html.escape(when_lbl)}</small></div>"
+            f"<div class='bkk-sec'>{html.escape(title)}</div>"
+            f"<div class='bkk-sec-sub'>{html.escape(when_lbl)}</div>"
             + "".join(rows) + "</div>",
             unsafe_allow_html=True,
         )

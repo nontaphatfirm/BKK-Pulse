@@ -277,6 +277,8 @@ body.bkk-fs-lock {overflow: hidden;}
 .st-key-sec-ai [data-testid="stExpander"] details, .st-key-sec-traffy [data-testid="stExpander"] details {background: #353538;}
 .bkk-sec {font-family: "EB Garamond", "Noto Serif Thai", serif; font-size: 1.9rem; font-weight: 500; line-height: 1.1; margin: 0 0 .2rem;}
 .bkk-sec small {font-family: Figtree, K2D, sans-serif; font-size: .9rem; opacity: .6; font-weight: 400; margin-left: .4rem;}
+/* Second line under a section title (e.g. "Avoid · 17:30 in rain" under the Top-5 list title) */
+.bkk-sec-sub {font-size: .92rem; color: rgba(245,245,247,.6); margin: .1rem 0 .5rem;}
 /* Frame-detail tiles with hover explanations */
 .bkk-frame {margin: .2rem 0 .3rem;}
 .bkk-frame-head {display: flex; justify-content: space-between; font-size: .85rem; opacity: .7; margin-bottom: .5rem;}
