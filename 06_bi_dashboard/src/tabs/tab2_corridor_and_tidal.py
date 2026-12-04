@@ -12,7 +12,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from i18n import PAIR_NAMES, get_lang, pair_name, pick, road_name, road_type_name, tr
-from ui_helpers import DIVERGING_SCALE, SEQUENTIAL_SCALE, ci_badge, page_header
+from ui_helpers import DIVERGING_SCALE, ci_badge, page_header
 
 _GRID = "rgba(148,163,184,0.2)"
 PAIR_NAMES_EN = {k: v[0] for k, v in PAIR_NAMES.items()}  # CSV export stays in English
@@ -163,41 +163,32 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                 .sort_values(ascending=False)
             )
             corridors = corridor_counts.index.tolist()
-            hm_mode_labels = {
-                "surge": tr("Busier than usual", "ติดกว่าปกติ"),
-                "raw_ci": tr("Traffic level", "ระดับรถติด"),
-            }
-
             corr_opt_labels = {c: f"{road_name(c)} · {int(corridor_counts[c])} " + tr("cameras", "กล้อง") for c in corridors}
             day_opt_labels = {
                 "Weekday": tr("Weekday", "วันทำงาน"),
                 "Weekend": tr("Weekend", "วันหยุด"),
             }
-            with st.container(border=True):
-                c1, c2, c3 = st.columns([1.5, 1.0, 1.0], vertical_alignment="bottom")
+            # Compact filter card: sized to its two controls instead of spanning the page.
+            with st.container(
+                border=True, horizontal=True, width="content", gap="medium",
+                vertical_alignment="bottom", key="t2-filters",
+            ):
                 # pick() (not a bare selectbox) keeps the choice valid when the language flips:
                 # a plain selectbox sends back the old-language label, which matches no option.
                 sel_corr = pick(
-                    c1.selectbox,
+                    st.selectbox,
                     tr("Road", "ถนน"),
                     corridors,
                     format_func=lambda c: corr_opt_labels.get(c, str(c)),
                     key="t2_corr",
+                    width=380,
                 )
                 day_type = pick(
-                    c2.segmented_control,
+                    st.segmented_control,
                     tr("Day", "วัน"),
                     ["Weekday", "Weekend"],
                     format_func=lambda d: day_opt_labels[d],
                     key="t2_daytype",
-                )
-                hm_mode = pick(
-                    c3.segmented_control,
-                    tr("Colour shows", "สีแสดง"),
-                    ["surge", "raw_ci"],
-                    index=0,
-                    format_func=lambda k: hm_mode_labels[k],
-                    key="t2_hm_mode",
                 )
             is_wknd = day_type == "Weekend"
 
@@ -269,35 +260,21 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
                     peak_cam_lbl, peak_time_lbl, peak_val = order_lbls[0], "17:30", 0.0
 
                 pts = tr("pts", "คะแนน")
-                if hm_mode == "surge":
-                    mat_plot = mat_ci.sub(mat_ci.mean(axis=1), axis=0)
-                    arr_p = mat_plot.to_numpy(dtype=float)
-                    zmax_d = max(12.0, float(np.nanmax(np.abs(arr_p))) if np.isfinite(arr_p).any() else 15.0)
-                    fig_hm = px.imshow(
-                        mat_plot,
-                        aspect="auto",
-                        color_continuous_scale=DIVERGING_SCALE,
-                        zmin=-zmax_d,
-                        zmax=zmax_d,
-                    )
-                    cbar = dict(
-                        title=dict(text=tr("vs this spot's<br>daily average", "เทียบค่าเฉลี่ย<br>ทั้งวันของจุดนั้น"), side="top"),
-                        tickvals=[-zmax_d * 0.8, 0, zmax_d * 0.8],
-                        ticktext=[tr("Quieter", "โล่งกว่า"), tr("Usual", "ปกติ"), tr("Busier", "ติดกว่า")],
-                    )
-                else:
-                    fig_hm = px.imshow(
-                        mat_ci,
-                        aspect="auto",
-                        color_continuous_scale=SEQUENTIAL_SCALE,
-                        zmin=15,
-                        zmax=75,
-                    )
-                    cbar = dict(
-                        title=dict(text=tr("Traffic score", "คะแนนรถติด"), side="top"),
-                        tickvals=[20, 40, 65, 75],
-                        ticktext=[tr("20 Free", "20 โล่ง"), tr("40 Moderate", "40 ปานกลาง"), tr("65 Heavy", "65 หนาแน่น"), tr("75+ Gridlock", "75+ ติดหนัก")],
-                    )
+                mat_plot = mat_ci.sub(mat_ci.mean(axis=1), axis=0)
+                arr_p = mat_plot.to_numpy(dtype=float)
+                zmax_d = max(12.0, float(np.nanmax(np.abs(arr_p))) if np.isfinite(arr_p).any() else 15.0)
+                fig_hm = px.imshow(
+                    mat_plot,
+                    aspect="auto",
+                    color_continuous_scale=DIVERGING_SCALE,
+                    zmin=-zmax_d,
+                    zmax=zmax_d,
+                )
+                cbar = dict(
+                    title=dict(text=tr("vs this spot's<br>daily average", "เทียบค่าเฉลี่ย<br>ทั้งวันของจุดนั้น"), side="top"),
+                    tickvals=[-zmax_d * 0.8, 0, zmax_d * 0.8],
+                    ticktext=[tr("Quieter", "โล่งกว่า"), tr("Usual", "ปกติ"), tr("Busier", "ติดกว่า")],
+                )
                 cbar.update(thickness=14, len=0.9, outlinewidth=0)
 
                 # Hover per cell: camera + place name, direction, time window, score + tier, vs its own average.
