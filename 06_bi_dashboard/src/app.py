@@ -279,6 +279,41 @@ body.bkk-fs-lock {overflow: hidden;}
 .bkk-sec small {font-family: Figtree, K2D, sans-serif; font-size: .9rem; opacity: .6; font-weight: 400; margin-left: .4rem;}
 /* Second line under a section title (e.g. "Avoid · 17:30 in rain" under the Top-5 list title) */
 .bkk-sec-sub {font-size: .92rem; color: rgba(245,245,247,.6); margin: .1rem 0 .5rem;}
+/* Rain & AI: filter panels and chart cards */
+.st-key-wi-filters, .st-key-acc-filters, [class*="st-key-card-"] {
+  background: #2C2C2E; border: 1px solid rgba(255,255,255,.08); border-radius: 22px; padding: 1.1rem 1.35rem 1.2rem !important; margin-bottom: 1.2rem;
+}
+.st-key-wi-filters [data-baseweb="select"] > div, .st-key-acc-filters [data-baseweb="select"] > div,
+.st-key-acc-filters [data-testid="stPopover"] button {background: #3A3A3D; border: none;}
+.st-key-wi-filters [data-testid="stButtonGroup"] > div {background: rgba(255,255,255,.08);}
+.bkk-flt-h {font-size: .76rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #D4A574; margin-bottom: .15rem;}
+.bkk-types-3 {grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin-bottom: 1.6rem;}
+.bkk-types-3 .bkk-type-head {min-height: 0;}
+.bkk-types-3 .bkk-type-lbl {min-height: 0; font-size: 1rem; color: rgba(245,245,247,.78);}
+/* Chosen junction, in large type above the results */
+.bkk-place {margin: .2rem 0 1.1rem; animation: bkkFadeUp .4s ease backwards;}
+.bkk-place-kicker {font-size: .76rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #D4A574;}
+.bkk-place-name {font-family: "EB Garamond", "Noto Serif Thai", serif; font-size: 2.6rem; font-weight: 600; line-height: 1.12; letter-spacing: -.01em; margin-top: .1rem;}
+.bkk-place-sub {font-size: .95rem; color: rgba(245,245,247,.6); margin-top: .3rem;}
+/* 'ⓘ How it works' chip under a chart: hover to read the method */
+.bkk-how-row {margin: .1rem 0 0;}
+.bkk-how {position: relative; display: inline-flex; align-items: center; gap: .35rem; cursor: help;
+  font-size: .86rem; color: rgba(245,245,247,.62); padding: .3rem .8rem; border-radius: 999px;
+  background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1); transition: color .18s ease, border-color .18s ease;}
+.bkk-how:hover {color: #F5F5F7; border-color: rgba(212,165,116,.6);}
+.bkk-how:hover::after {
+  content: attr(data-tip); position: absolute; left: 0; bottom: calc(100% + 10px); z-index: 60; width: 25rem; max-width: 80vw;
+  white-space: pre-line; background: #F5F5F7; color: #1C1C1E; font-size: .86rem; line-height: 1.5; padding: .75rem .9rem;
+  border-radius: 14px; box-shadow: 0 10px 28px rgba(0,0,0,.45);
+}
+/* Model accuracy → camera frames: label row above each picture */
+.bkk-frame-tag {display: flex; align-items: baseline; justify-content: space-between; margin: .2rem 0 .45rem;}
+.bkk-frame-tag b {font-size: 1.05rem; font-weight: 600;}
+.bkk-frame-tag span {font-size: .88rem; color: rgba(245,245,247,.55);}
+.st-key-accframes .bkk-tiles {grid-template-columns: repeat(4, minmax(0, 1fr));}
+.st-key-accframes .bkk-tile {padding: .6rem .7rem;}
+.st-key-accframes .bkk-tile-lbl {font-size: .76rem; white-space: nowrap;}
+.st-key-accframes .bkk-tile:hover::after {min-width: 15rem;}
 /* Frame-detail tiles with hover explanations */
 .bkk-frame {margin: .2rem 0 .3rem;}
 .bkk-frame-head {display: flex; justify-content: space-between; font-size: .85rem; opacity: .7; margin-bottom: .5rem;}
@@ -312,7 +347,7 @@ h3 {margin-top: .6rem;}
   [data-testid="stExpander"] details, [data-testid="stDataFrameResizable"],
   [data-testid="stPlotlyChart"], [data-testid="stImage"] img,
   [data-testid="stMarkdownContainer"] div[style*="border-radius"], .bkk-tile, .bkk-kpi, .bkk-stat, .bkk-ranks, .bkk-type, .bkk-cmp,
-  .st-key-campick, .st-key-campanel, .st-key-sec-ai, .st-key-sec-traffy {
+  .st-key-wi-filters, .st-key-acc-filters, [class*="st-key-card-"], .st-key-campick, .st-key-campanel, .st-key-sec-ai, .st-key-sec-traffy {
     corner-shape: squircle; border-radius: 24px !important;
   }
   [data-baseweb="select"] > div, [data-baseweb="input"], [data-baseweb="base-input"] {

@@ -142,3 +142,140 @@ def road_type_name(raw: Any) -> str:
 def pair_name(raw: Any) -> str:
     """Readable place name for a footbridge camera-pair id."""
     return _named(PAIR_NAMES, raw)
+
+
+# ── Short junction / camera names for pickers and titles ──────────────────────────────────────────────
+import re as _re  # noqa: E402
+
+_EN_PREFIX = _re.compile(r"^(Footbridge )?(in front of |near |opposite |entrance to |directional sign gantry to |under |at )", _re.I)
+_EN_WORDS = (
+    (r"\bIntersection\b", "Jct"), (r"\bRoundabout\b", "Circle"), (r"\bRoad\b", "Rd"),
+    (r"Ratchadaphisek", "Ratchada"), (r"Naradhiwas Ratchanakharin", "Naradhiwas"), (r"Sutthisan Winitchai", "Sutthisan"),
+    (r"\bThe\b ", ""), (r"\bHospital\b", "Hosp."), (r"\bSchool\b", "School"),
+)
+_TH_PREFIX = _re.compile(r"^(สะพานลอย)?(ใกล้|หน้า|ตรงข้าม|บริเวณใต้|แนว|โครงสร้างป้ายบอกทางขึ้น)?")
+_TH_WORDS = (
+    (r"ทางแยก", "แยก"), (r"ปากซอย", "ซ."), (r"ซอย ?", "ซ."), (r"ถนน", "ถ."), (r"โรงพยาบาล", "รพ."), (r"โรงเรียน", "รร."),
+    (r"พระรามที่ ", "พระราม "), (r"บริษัท ", ""), (r" จำกัด", ""), (r"รัชดาภิเษก", "รัชดาฯ"), (r"นราธิวาสราชนครินทร์", "นราธิวาสฯ"),
+    (r"สุทธิสารวินิจฉัย", "สุทธิสาร"), (r"พระตำหนักจิตรลดารโหฐาน", "พระตำหนักจิตรลดาฯ"),
+)
+# Names the rules can't shorten well
+_PLACE_OVERRIDES: dict[int, tuple[str, str]] = {
+    11: ("Ratchawithi Soi 6", "ซ.ราชวิถี 6"),
+    68: ("Bangkok Bank, Worachak", "ธ.กรุงเทพ วรจักร"),
+    70: ("Bank of Thailand, Samsen", "ธปท. ถ.สามเสน"),
+    1361: ("Bank of Thailand, Samsen", "ธปท. ถ.สามเสน"),
+    141: ("PTT HQ, Vibhavadi", "ปตท. ถ.วิภาวดีฯ"),
+    169: ("Wat Sao Hin, Wong Sawang", "วัดเสาหิน ถ.วงศ์สว่าง"),
+    186: ("Rama 3 Bridge ramp, Ratchada", "ทางขึ้นสะพานพระราม 3"),
+    188: ("Rama 3 Soi 68", "พระราม 3 ซ.68"),
+    233: ("Chitralada Palace, Rama 5", "ตรงข้ามจิตรลดาฯ ถ.พระราม 5"),
+    1063: ("Chitralada Palace, Rama 5", "ตรงข้ามจิตรลดาฯ ถ.พระราม 5"),
+    251: ("Wat Makkasan, Phetchaburi", "วัดมักกะสัน ถ.เพชรบุรี"),
+    411: ("Phra Athit Rd", "ถ.พระอาทิตย์"),
+    412: ("Phra Athit Rd", "ถ.พระอาทิตย์"),
+    413: ("Tanao Rd", "ถ.ตะนาว"),
+    414: ("Memorial Bridge", "ใต้สะพานพุทธ"),
+    529: ("Phutthamonthon Sai 2", "พุทธมณฑล สาย 2"),
+    572: ("Taling Chan ramp", "ทางขึ้นตลิ่งชัน"),
+    1039: ("Narit Damrat Bridge", "สะพานนริศดำรัส"),
+    1188: ("Chimphli Interchange", "ต่างระดับฉิมพลี"),
+    1408: ("Thiam Ruam Mit Jct", "แยกเทียมร่วมมิตร"),
+    277: ("Victory Monument", "อนุสาวรีย์ชัยฯ"),
+    915: ("Wongwian Yai", "วงเวียนใหญ่"),
+}
+
+
+def _short_en(name: str) -> str:
+    s = _re.sub(r"\s*\([^)]*\)", "", str(name)).strip()
+    s = _EN_PREFIX.sub("", s)
+    road = ""
+    m = _re.search(r"\s+on\s+(.+)$", s)
+    if m:
+        road, s = m.group(1), s[: m.start()]
+    for pat, rep in _EN_WORDS:
+        s, road = _re.sub(pat, rep, s), _re.sub(pat, rep, road)
+    s = _re.sub(r"^Soi (\D+?) (\d[\d/]*)$", r"\1 Soi \2", s)
+    if road and road.split()[0] not in s:
+        s = f"{s}, {road.replace(' Rd', '')}"
+    s = s.replace(" - ", "–").replace("-", "–")
+    return s[:1].upper() + s[1:]
+
+
+def _short_th(name: str) -> str:
+    s = _re.sub(r"\s*\([^)]*\)", "", str(name)).strip()
+    s = _TH_PREFIX.sub("", s)
+    for pat, rep in _TH_WORDS:
+        s = _re.sub(pat, rep, s)
+    m = _re.search(r"\s+ถ\.(\S+.*)$", s)
+    if m and m.group(1).split()[0][:6] in s[: m.start()]:
+        s = s[: m.start()]
+    return s.strip()
+
+
+def _side(name: str) -> str:
+    """Which side / road a camera faces, from the '(...)' part of its full name."""
+    m = _re.search(r"\(([^)]*)\)", str(name))
+    if not m or m.group(1).startswith("Camera"):
+        return ""
+    s = _re.sub(r"^(ด้าน|หน้าอาคาร|หน้า)", "", m.group(1)).replace(" Road side", "").replace(" Road", "").replace(" Tower", "")
+    for pat, rep in _EN_WORDS + _TH_WORDS:
+        s = _re.sub(pat, rep, s)
+    return s.strip()
+
+
+def place_labels(meta_df: Any) -> dict[int, str]:
+    """Short, unique, localized label per camera for pickers (e.g. 'Ratchada–Lat Phrao Jct · Inbound')."""
+    th = get_lang() == "th"
+    rows = []
+    for r in meta_df.itertuples():
+        cid = int(r.cam_id)
+        en, thn = _PLACE_OVERRIDES.get(cid, (_short_en(r.location_en), _short_th(r.location_th or r.location_en)))
+        rows.append((cid, thn if th else en, str(r.location_th if th else r.location_en), getattr(r, "direction", None)))
+    base_count: dict[str, int] = {}
+    for _, b, _, _ in rows:
+        base_count[b] = base_count.get(b, 0) + 1
+    first: dict[int, str] = {}
+    for cid, b, full, direction in rows:
+        lbl = b
+        if base_count[b] > 1:
+            side = _side(full)
+            if isinstance(direction, str) and direction in ("Inbound", "Outbound"):
+                lbl = f"{b} · {tr(direction, 'ขาเข้า' if direction == 'Inbound' else 'ขาออก')}"
+            elif side:
+                lbl = f"{b} · {side}"
+        first[cid] = lbl
+    # Anything still identical gets numbered: (cam 1), (cam 2), …
+    totals: dict[str, int] = {}
+    for lbl in first.values():
+        totals[lbl] = totals.get(lbl, 0) + 1
+    seen: dict[str, int] = {}
+    out: dict[int, str] = {}
+    for cid, lbl in first.items():
+        if totals[lbl] > 1:
+            seen[lbl] = seen.get(lbl, 0) + 1
+            lbl = f"{lbl} ({tr('cam', 'กล้อง')} {seen[lbl]})"
+        out[cid] = lbl
+    return out
+
+
+def place_title(row: Any) -> str:
+    """Short localized name for one camera row (no de-duplication)."""
+    cid = int(row["cam_id"])
+    if cid in _PLACE_OVERRIDES:
+        return tr(*_PLACE_OVERRIDES[cid])
+    return tr(_short_en(row["location_en"]), _short_th(row.get("location_th") or row["location_en"]))
+
+
+DISTRICT_TH: dict[str, str] = {
+    "Bang Kapi": "บางกะปิ", "Bang Rak": "บางรัก", "Bang Sue": "บางซื่อ", "Chatuchak": "จตุจักร", "Din Daeng": "ดินแดง",
+    "Dusit": "ดุสิต", "Huai Khwang": "ห้วยขวาง", "Khlong San": "คลองสาน", "Pathum Wan": "ปทุมวัน", "Phaya Thai": "พญาไท",
+    "Phra Nakhon": "พระนคร", "Pom Prap Sattru Phai": "ป้อมปราบศัตรูพ่าย", "Ratchathewi": "ราชเทวี", "Sathon": "สาทร",
+    "Suan Luang": "สวนหลวง", "Taling Chan": "ตลิ่งชัน", "Thawi Watthana": "ทวีวัฒนา", "Thon Buri": "ธนบุรี", "Yan Nawa": "ยานนาวา",
+}
+
+
+def district_name(raw: Any) -> str:
+    """'Dusit district' / 'เขตดุสิต'."""
+    s = str(raw)
+    return tr(f"{s} district", f"เขต{DISTRICT_TH.get(s, s)}")
