@@ -162,13 +162,29 @@ html {scroll-behavior: smooth;}
 /* Camera picker block (filter + dropdown together) */
 /* Live map toolbar (date / time / area / map options) stays pinned to the top while scrolling.
    Streamlit may wrap a keyed container in stLayoutWrapper; the wrapper then has to be the sticky box. */
-[data-testid="stLayoutWrapper"]:has(> .st-key-t1-toolbar), .st-key-t1-toolbar {position: sticky; top: .4rem; z-index: 990;}
-.st-key-t1-toolbar {
+[data-testid="stLayoutWrapper"]:has(> .st-key-t1-toolbar), .st-key-t1-toolbar,
+[data-testid="stLayoutWrapper"]:has(> .st-key-t1-adv-toolbar), .st-key-t1-adv-toolbar {position: sticky; top: .4rem; z-index: 990;}
+.st-key-t1-toolbar, .st-key-t1-adv-toolbar {
   background: rgba(28,28,30,.94); backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4);
   border: 1px solid rgba(255,255,255,.08); border-radius: 22px; padding: .55rem .9rem .7rem !important;
   box-shadow: 0 10px 28px rgba(0,0,0,.35);
 }
-.st-key-t1-toolbar [data-baseweb="select"] > div, .st-key-t1-toolbar [data-testid="stPopover"] button {background: #2C2C2E;}
+.st-key-t1-toolbar [data-baseweb="select"] > div, .st-key-t1-adv-toolbar [data-baseweb="select"] > div, .st-key-t1-toolbar [data-testid="stPopover"] button {background: #2C2C2E;}
+.st-key-t1-adv-toolbar {gap: .35rem !important; margin-bottom: .4rem;}
+/* Trip planner: "AI forecast" chip in the sticky toolbar + the explainer card above the results */
+.bkk-ai-kicker {display: flex; align-items: center; gap: .6rem; margin: .15rem 0 .4rem; font-size: .82rem; color: rgba(245,245,247,.62); flex-wrap: wrap;}
+.bkk-ai-chip {display: inline-flex; align-items: center; gap: .3rem; padding: .12rem .65rem; border-radius: 999px; font-weight: 600;
+  font-size: .76rem; letter-spacing: .06em; text-transform: uppercase; color: #1C1C1E;
+  background: linear-gradient(90deg, #D4A574, #E6C77F); box-shadow: 0 2px 10px rgba(212,165,116,.3);}
+/* ⓘ after the AI line: hover / focus shows the explanation. Opens downward (the toolbar sits at the top of the screen). */
+.bkk-ai-i {position: relative; display: inline-grid; place-items: center; width: 1.35rem; height: 1.35rem; border-radius: 50%;
+  font-size: .9rem; color: rgba(245,245,247,.7); cursor: help; outline: none; transition: color .18s ease, background .18s ease;}
+.bkk-ai-i:hover, .bkk-ai-i:focus-visible {color: #D4A574; background: rgba(212,165,116,.14);}
+.bkk-ai-i:hover::after, .bkk-ai-i:focus-visible::after {
+  content: attr(data-tip); position: absolute; left: -1rem; top: calc(100% + 10px); z-index: 60; width: 27rem; max-width: 80vw;
+  white-space: pre-line; background: #F5F5F7; color: #1C1C1E; font-size: .86rem; line-height: 1.5; padding: .75rem .9rem;
+  border-radius: 14px; box-shadow: 0 10px 28px rgba(0,0,0,.45); text-align: left; font-weight: 400;
+}
 /* Map layer switches (Rain / Traffy reports): a glass capsule in the live map's top-right corner holding two
    equal pills, each with its own on/off switch. A pill that is on gets the gold tint used by the segmented controls. */
 .st-key-mapfs-live {gap: 0 !important;}

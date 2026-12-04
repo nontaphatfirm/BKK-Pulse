@@ -1053,9 +1053,9 @@ def _render_trip_advisor(
         meta_road = meta_scoped[meta_scoped["cam_id"].astype(int).isin(on_road_ids)]
     else:
         meta_road = meta_scoped
-    cor_keys, cor_counts = _build_corridor_keys(meta_road, all_first=False)
+    cor_keys, cor_counts = _build_corridor_keys(meta_road, all_first=True)
     cor_counts["ALL"] = int(len(meta_scoped))
-    def_cor_idx = next((i for i, k in enumerate(cor_keys) if "Ratchadaphisek" in k), 0)
+    def_cor_idx = 0  # All Bangkok first and by default: the map opens on the whole network
 
     day_labels = {
         "weekday": tr("Weekday", "วันทำงาน"),
@@ -1069,7 +1069,10 @@ def _render_trip_advisor(
     }
 
     adv_cor_labels = {k: _format_corridor_option(k, cor_counts) for k in cor_keys}
-    with st.container(border=True):
+    # Sticky toolbar (`.st-key-t1-adv-toolbar` in app.py). The "AI forecast" line under the filters stays in view
+    # while scrolling, so nobody mistakes the planner for live traffic; its ⓘ holds the longer explanation.
+    toolbar = st.container(key="t1-adv-toolbar")
+    with toolbar:
         c1, c2, c3 = st.columns([1.4, 1.15, 1.15])
         corridor_key = pick(
             c1.selectbox,
@@ -1099,6 +1102,8 @@ def _render_trip_advisor(
     cor_cams = meta_scoped["cam_id"].astype(int).tolist() if corridor_key == "ALL" else meta_road.loc[meta_road["corridor"] == corridor_key, "cam_id"].astype(int).tolist()
     rep_date, is_hol = ADVISOR_DAY_PRESETS[sel_day_key]
     sim_rain = ADVISOR_RAIN_LEVELS[sel_rain_key]
+    with toolbar:
+        _ai_kicker(day_labels[sel_day_key], rep_date, sim_rain, len(cor_cams))
 
     dry_wx = get_day_hourly_weather(rep_date, pd.DataFrame())
     prof_dry = compute_scope_hourly_profile(
@@ -1217,6 +1222,29 @@ def _render_trip_advisor(
     scores = (peak_cams["pred_ci"] if map_view == "peak" else best_cams["pred_ci"]).astype(float)
     when_lbl = when_details[map_view]
     _render_route_map(corridor_key, cor_cams, meta_scoped, corridor_order_df, scores, peak_cams, cam_name_en, flood_map, when_lbl)
+
+
+def _ai_kicker(day_lbl: str, rep_date: datetime.date, rain_mm: float, n_cams: int) -> None:
+    """'✦ AI forecast · not live traffic ⓘ' line; hovering (or focusing) the ⓘ shows what the numbers are."""
+    head = tr("Everything on this page is an AI prediction.", "ข้อมูลทั้งหมดในหน้านี้เป็นค่าที่ AI ทำนาย")
+    body = tr(
+        f"A model trained on a week of real CCTV traffic predicts the Traffic Score (0–100) hour by hour for a "
+        f"typical {day_lbl.lower()} ({rep_date:%d %b}) at {n_cams} cameras, once with dry roads and once with "
+        f"{rain_mm:.0f} mm/h of rain. It is a forecast to plan with, not what the cameras see right now; "
+        f"for observed traffic open the Live map.",
+        f"โมเดลที่เรียนรู้จากภาพกล้อง CCTV จริง 1 สัปดาห์ ทำนายคะแนนรถติด (0–100) รายชั่วโมงของ{day_lbl}ทั่วไป "
+        f"({rep_date.day} {_TH_MONTHS[rep_date.month - 1]}) ที่กล้อง {n_cams} ตัว แบบถนนแห้งและแบบฝนตก {rain_mm:.0f} mm/h "
+        f"ใช้วางแผนล่วงหน้า ไม่ใช่สิ่งที่กล้องเห็นตอนนี้ ถ้าอยากดูสภาพจริงให้เปิดแท็บแผนที่จราจร",
+    )
+    tip = html.escape(f"{head}\n{body}", quote=True)
+    st.markdown(
+        "<div class='bkk-ai-kicker'><span class='bkk-ai-chip'>✦ "
+        + html.escape(tr("AI forecast", "AI พยากรณ์"))
+        + "</span>"
+        + html.escape(tr("Not live traffic: predicted for a typical day you choose", "ไม่ใช่สภาพจราจรสด: เป็นค่าที่ AI คาดการณ์สำหรับวันที่เลือก"))
+        + f"<span class='bkk-ai-i' tabindex='0' role='note' aria-label='{tip}' data-tip='{tip}'>ⓘ</span></div>",
+        unsafe_allow_html=True,
+    )
 
 
 def _on_road_order(corridor_order_df: pd.DataFrame) -> pd.DataFrame:
