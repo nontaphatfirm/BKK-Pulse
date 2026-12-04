@@ -935,15 +935,35 @@ def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
             )
             col_max = {c: float(prof_raw[c].max()) for c, _, _ in cmp_cols}
             # Emphasised cells = the highest in each column, plus each type's defining trait even when another
-            # type scores higher (e.g. "Evening Outbound" peaks in the evening, though "All-Day Jam" is higher).
-            extra_emphasis = {("Weekday Evening Outbound", "evening_rush_score")}
+            # type scores higher (e.g. "Evening Outbound" peaks in the evening, though "All-Day Jam" is higher),
+            # and its weekend ratio, which matters for being the *lowest* (the quietest weekends of any type).
+            extra_emphasis = {("Weekday Evening Outbound", "evening_rush_score"), ("Weekday Evening Outbound", "weekend_weekday_ratio")}
+            col_tips = {
+                "weekend_weekday_ratio": tr(
+                    "Average traffic score on weekends divided by weekdays, at the same cameras. "
+                    "100% = just as jammed on weekends. Below 100% = quieter on weekends: "
+                    "the lower it is, the more the road is driven by work commutes.",
+                    "คะแนนรถติดเฉลี่ยวันหยุด หารด้วยวันทำงาน ของกล้องกลุ่มเดียวกัน · "
+                    "100% = วันหยุดติดเท่าวันทำงาน · ต่ำกว่า 100% = วันหยุดโล่งกว่า "
+                    "ยิ่งต่ำยิ่งเป็นถนนที่รถติดเพราะคนไปทำงาน",
+                ),
+            }
             head_grp = (
                 "<tr><th></th>"
                 f"<th class='grp' colspan='3'>{html.escape(tr('Traffic score (0–100)', 'คะแนนรถติด (0–100)'))}</th>"
                 f"<th class='grp'>{html.escape(tr('Weekend', 'วันหยุด'))}</th>"
                 f"<th class='grp' colspan='2'>{html.escape(tr('Vehicle mix', 'สัดส่วนรถ'))}</th></tr>"
             )
-            head = "<tr><th></th>" + "".join(f"<th>{html.escape(h)}</th>" for _, h, _ in cmp_cols) + "</tr>"
+            def _th(c: str, h: str) -> str:
+                tip = col_tips.get(c)
+                icon = (
+                    f" <span class='bkk-tip' tabindex='0' aria-label='{html.escape(tip, quote=True)}' "
+                    f"data-tip='{html.escape(tip, quote=True)}'>i</span>"
+                    if tip else ""
+                )
+                return f"<th>{html.escape(h)}{icon}</th>"
+
+            head = "<tr><th></th>" + "".join(_th(c, h) for c, h, _ in cmp_cols) + "</tr>"
             body = ""
             for raw in raw_order:
                 p = prof_raw.loc[raw]

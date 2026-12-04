@@ -313,9 +313,9 @@ body.bkk-fs-lock {overflow: hidden;}
 .bkk-sec-title {font-family: "EB Garamond", "Noto Serif Thai", serif; font-size: 2.05rem; font-weight: 600; line-height: 1.2; letter-spacing: -.01em; margin: 1.2rem 0 .1rem;}
 /* Road-type comparison table */
 .bkk-cmp {width: 100%; border-collapse: separate; border-spacing: 0; font-size: .92rem;
-  background: #2C2C2E; border: 1px solid rgba(255,255,255,.08); border-radius: 22px; overflow: hidden;}
-.bkk-cmp th {font-weight: 500; font-size: .8rem; color: rgba(245,245,247,.6); text-align: left; padding: .75rem .8rem .35rem; border: none;}
-.bkk-cmp th.grp {font-size: .74rem; letter-spacing: .04em; text-transform: uppercase; color: rgba(245,245,247,.42); padding-bottom: 0;}
+  background: #2C2C2E; border: 1px solid rgba(255,255,255,.08); border-radius: 22px; overflow: visible;}
+.bkk-cmp th {font-weight: 600; font-size: .86rem; color: rgba(245,245,247,.92); text-align: left; padding: .75rem .8rem .35rem; border: none;}
+.bkk-cmp th.grp {font-size: .76rem; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: #E8C9A6; padding-bottom: 0;}
 .bkk-cmp td {padding: .6rem .8rem; border: none; border-top: 1px solid rgba(255,255,255,.06); vertical-align: middle;}
 .bkk-cmp td.type {font-weight: 600; white-space: nowrap;}
 .bkk-cmp td.type i {display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; margin-right: .5rem; background: var(--tone);}
@@ -325,6 +325,17 @@ body.bkk-fs-lock {overflow: hidden;}
 .bkk-cmp .bar {height: 5px; border-radius: 99px; background: rgba(255,255,255,.05); margin-top: .3rem;}
 .bkk-cmp .bar > div {height: 100%; border-radius: 99px; background: var(--tone); opacity: .25;}
 .bkk-cmp .bar > div.top {opacity: 1; box-shadow: 0 0 8px var(--tone);}
+/* (i) info icon in a table header, with a hover / focus tooltip that opens downward into the table */
+.bkk-tip {position: relative; display: inline-flex; align-items: center; justify-content: center; width: 1rem; height: 1rem;
+  margin-left: .3rem; border-radius: 50%; border: 1px solid rgba(245,245,247,.7); color: rgba(245,245,247,.92);
+  font-size: .68rem; font-weight: 700; line-height: 1; text-transform: none; cursor: help; vertical-align: 1px;}
+.bkk-tip:hover, .bkk-tip:focus {border-color: #D4A574; color: #E8C9A6; outline: none;}
+.bkk-tip::after {content: attr(data-tip); position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%);
+  width: 17rem; padding: .6rem .75rem; border-radius: 12px; background: #1C1C1E; border: 1px solid rgba(255,255,255,.14);
+  box-shadow: 0 8px 24px rgba(0,0,0,.45); color: rgba(245,245,247,.9); font-family: inherit; font-size: .8rem; font-weight: 400; line-height: 1.45;
+  font-style: normal; letter-spacing: 0; text-align: left; white-space: normal; z-index: 20;
+  opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .12s;}
+.bkk-tip:hover::after, .bkk-tip:focus::after {opacity: 1; visibility: visible;}
 /* "All cameras" section */
 .st-key-allcams {gap: 1.1rem !important; padding-top: .3rem;}
 /* Camera detail */
