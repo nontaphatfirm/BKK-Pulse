@@ -13,6 +13,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from data_loader import (
+    load_corridor_geometry,
     load_traffy_complaints,
     resolve_frame_image_path,
     resolve_median_bg_path,
@@ -766,7 +767,18 @@ def _render_trip_advisor(
         st.error(tr("Planner model not found (`models/lgbm_future_planner.txt`).", "ไม่พบโมเดล (`models/lgbm_future_planner.txt`)"))
         return
 
-    cor_keys, cor_counts = _build_corridor_keys(meta_scoped, all_first=False)
+    # Roads = only cameras on the road itself (stage 04's `is_corridor_included`), same set as the Rush hours tab.
+    # This drops side-street cameras from a road's list and drops areas with no on-road cameras at all
+    # (Old Town–Dusit, Thonburi, East Bangkok). Every camera still appears under "All Bangkok".
+    if {"cam_id", "is_corridor_included"}.issubset(corridor_order_df.columns):
+        on_road_ids = set(
+            corridor_order_df.loc[corridor_order_df["is_corridor_included"].astype(bool), "cam_id"].astype(int)
+        )
+        meta_road = meta_scoped[meta_scoped["cam_id"].astype(int).isin(on_road_ids)]
+    else:
+        meta_road = meta_scoped
+    cor_keys, cor_counts = _build_corridor_keys(meta_road, all_first=False)
+    cor_counts["ALL"] = int(len(meta_scoped))
     def_cor_idx = next((i for i, k in enumerate(cor_keys) if "Ratchadaphisek" in k), 0)
 
     day_labels = {
@@ -808,7 +820,7 @@ def _render_trip_advisor(
             key="t1_adv_rain",
         )
 
-    cor_cams = meta_scoped["cam_id"].astype(int).tolist() if corridor_key == "ALL" else meta_scoped.loc[meta_scoped["corridor"] == corridor_key, "cam_id"].astype(int).tolist()
+    cor_cams = meta_scoped["cam_id"].astype(int).tolist() if corridor_key == "ALL" else meta_road.loc[meta_road["corridor"] == corridor_key, "cam_id"].astype(int).tolist()
     rep_date, is_hol = ADVISOR_DAY_PRESETS[sel_day_key]
     sim_rain = ADVISOR_RAIN_LEVELS[sel_rain_key]
 
@@ -929,33 +941,41 @@ def _render_trip_advisor(
     _render_route_map(corridor_key, cor_cams, meta_scoped, corridor_order_df, scores, peak_cams, cam_name_en, flood_map, when_lbl)
 
 
-def _nearest_neighbour_path(pts: pd.DataFrame) -> pd.DataFrame:
-    """Order points into a tidy polyline: start at the point farthest from the centre, then hop to the nearest unvisited."""
-    if len(pts) < 3:
-        return pts[["lat", "lon"]]
-    xy = np.column_stack([pts["lat"].to_numpy(), pts["lon"].to_numpy() * np.cos(np.radians(13.75))])
-    start = int(np.argmax(((xy - xy.mean(axis=0)) ** 2).sum(axis=1)))
-    order, left = [start], set(range(len(xy))) - {start}
-    while left:
-        last = xy[order[-1]]
-        nxt = min(left, key=lambda i: float(((xy[i] - last) ** 2).sum()))
-        order.append(nxt)
-        left.remove(nxt)
-    return pts.iloc[order][["lat", "lon"]]
+def _on_road_order(corridor_order_df: pd.DataFrame) -> pd.DataFrame:
+    """Cameras on a main road itself (stage 04's `is_corridor_included`), with their road and position
+    (`corridor_order`: 1 = city-centre end → N = outer end). Empty if the table lacks those columns."""
+    need = {"cam_id", "corridor", "corridor_order", "is_corridor_included", "lat", "lon"}
+    if corridor_order_df.empty or not need.issubset(corridor_order_df.columns):
+        return pd.DataFrame(columns=sorted(need))
+    df = corridor_order_df.drop_duplicates("cam_id")
+    return df[df["is_corridor_included"].astype(bool)].sort_values(["corridor", "corridor_order"])
 
 
-def _is_single_route(path: pd.DataFrame, max_ratio: float = 1.6) -> bool:
-    """True when the cameras run along one line (path length close to end-to-end spread).
+def _road_segments(corridors: list[str], on_road: pd.DataFrame, geometry: dict[str, list[dict]]) -> list[dict]:
+    """Line pieces between neighbouring on-road cameras, for the given roads.
 
-    Branching zones (e.g. several streets grouped as one corridor) give a much longer hop path; a single
-    straight polyline would then cut across blocks and mislead, so we show the dots only.
+    Each piece follows the street (OSRM geometry from data/corridor_road_geometry.json) where one was stored,
+    otherwise it is a straight hop. Side-street cameras are never joined, which is what used to make roads zig-zag.
     """
-    if len(path) < 3:
-        return True
-    xy = np.column_stack([path["lat"].to_numpy(), path["lon"].to_numpy() * np.cos(np.radians(13.75))])
-    hops = float(np.sqrt((np.diff(xy, axis=0) ** 2).sum(axis=1)).sum())
-    spread = float(np.sqrt(((xy[:, None, :] - xy[None, :, :]) ** 2).sum(axis=-1)).max())
-    return spread > 0 and hops / spread <= max_ratio
+    segs: list[dict] = []
+    for cor in corridors:
+        cams = on_road[on_road["corridor"] == cor]
+        stored = {(int(s["from"]), int(s["to"])): s["coords"] for s in geometry.get(str(cor), [])}
+        rows = list(cams.itertuples())
+        for a, b in zip(rows, rows[1:]):
+            coords = stored.get((int(a.cam_id), int(b.cam_id))) or [[a.lat, a.lon], [b.lat, b.lon]]
+            segs.append({"corridor": cor, "from": int(a.cam_id), "to": int(b.cam_id), "coords": coords})
+    return segs
+
+
+def _joined(segs: list[dict]) -> tuple[list[float | None], list[float | None]]:
+    """Concatenate pieces into one lat/lon list with None gaps (one Plotly trace for many pieces)."""
+    lat: list[float | None] = []
+    lon: list[float | None] = []
+    for s in segs:
+        lat += [c[0] for c in s["coords"]] + [None]
+        lon += [c[1] for c in s["coords"]] + [None]
+    return lat, lon
 
 
 def _render_route_map(
@@ -969,90 +989,227 @@ def _render_route_map(
     flood_map: dict[int, float],
     when_lbl: str,
 ) -> None:
-    """Map of the chosen road: cameras in road order joined by a line, coloured by predicted score; top 5 ranked."""
+    """Map of the chosen road, or of all main roads, beside a top-5 list.
+
+    One road: its on-road cameras joined along the street, each stretch coloured by the predicted score of the two
+    cameras at its ends; the list ranks the road's 5 worst cameras.
+    "All Bangkok": every main road in its own earth-tone colour (legend names them), its cameras as dots of the same
+    colour, other cameras as grey dots; the list ranks the 5 most jammed roads (average predicted score), and each
+    ranked road carries its rank badge on the map.
+    """
     th = get_lang() == "th"
+    is_all = corridor_key == "ALL"
+    on_road = _on_road_order(corridor_order_df)
     pts = meta_scoped[meta_scoped["cam_id"].isin(cor_cams)][["cam_id", "lat", "lon", "location_en", "location_th"]].copy()
-    if not corridor_order_df.empty and {"cam_id", "corridor_order"}.issubset(corridor_order_df.columns):
-        order = corridor_order_df.drop_duplicates("cam_id").set_index("cam_id")["corridor_order"]
-        pts["order"] = pts["cam_id"].map(order)
-    else:
-        pts["order"] = np.nan
-    pts["order"] = pts["order"].fillna(pts["lat"].rank())
-    pts = pts.sort_values("order")
-    path = _nearest_neighbour_path(pts)
     pts["score"] = pts["cam_id"].map(scores).astype(float)
     pts["name"] = [
         (r.location_th if th and pd.notna(r.location_th) else r.location_en) for r in pts.itertuples()
     ]
-    top5 = pts.sort_values("score", ascending=False).head(5)
-    rank = {int(c): i + 1 for i, c in enumerate(top5["cam_id"])}
+    roads = sorted(on_road["corridor"].unique().tolist()) if is_all else [corridor_key]
+    segs = _road_segments(roads, on_road, load_corridor_geometry())
 
     col_map, col_list = st.columns([1.6, 1.0], gap="medium")
     with col_map:
         fig = go.Figure()
-        if corridor_key != "ALL" and len(pts) > 1 and _is_single_route(path):
-            fig.add_trace(go.Scattermap(
-                lat=path["lat"], lon=path["lon"], mode="lines", line=dict(width=8, color="rgba(245,245,247,0.16)"),
-                hoverinfo="skip", showlegend=False,
-            ))
-            fig.add_trace(go.Scattermap(
-                lat=path["lat"], lon=path["lon"], mode="lines", line=dict(width=3, color="rgba(212,165,116,0.9)"),
-                hoverinfo="skip", showlegend=False,
-            ))
-        sizes = [_ci_marker_size(v) + (10 if int(c) in rank else 4) for c, v in zip(pts["cam_id"], pts["score"])]
-        fig.add_trace(go.Scattermap(
-            lat=pts["lat"], lon=pts["lon"], mode="markers",
-            marker=dict(size=[s + 5 for s in sizes], color="#111113", opacity=0.8), hoverinfo="skip", showlegend=False,
-        ))
-        fig.add_trace(go.Scattermap(
-            lat=pts["lat"], lon=pts["lon"], mode="markers+text",
-            marker=dict(size=sizes, color=[ci_to_traffic_color(v) for v in pts["score"]], opacity=0.95),
-            text=[str(rank.get(int(c), "")) for c in pts["cam_id"]],
-            textfont=dict(color="#1C1C1E", size=12),
-            customdata=np.stack([
-                pts["name"].astype(str),
-                pts["score"].round().astype(int),
-                [ci_badge(v) for v in pts["score"]],
-                [int(flood_map.get(int(c), 0)) for c in pts["cam_id"]],
-            ], axis=-1),
-            hovertemplate=(
-                "<b>%{customdata[0]}</b><br>" + tr("Traffic Score", "คะแนนรถติด") + " <b>%{customdata[1]}</b> · %{customdata[2]}<br>"
-                + tr("Flood reports (6 mo): ", "แจ้งน้ำท่วม (6 ด.): ") + "%{customdata[3]}<extra></extra>"
-            ),
-            showlegend=False,
-        ))
-        lat_c = float((pts["lat"].max() + pts["lat"].min()) / 2)
-        lon_c = float((pts["lon"].max() + pts["lon"].min()) / 2)
-        lat_span = max(float(pts["lat"].max() - pts["lat"].min()), 0.004) * 1.4
-        lon_span = max(float(pts["lon"].max() - pts["lon"].min()), 0.004) * 1.4
-        # MapLibre (512-px tiles): degrees covered by `px` pixels at zoom z = px * 360 / (512 * 2**z)
-        fit = min(np.log2(470 * 360 / (512 * lat_span)), np.log2(760 * 360 / (512 * lon_span)))
-        zoom = 11.3 if corridor_key == "ALL" else float(np.clip(fit, 10.5, 15.0))
-        fig.update_layout(
-            map=dict(style="carto-darkmatter", center=dict(lat=lat_c, lon=lon_c), zoom=zoom),
-            height=470, margin=dict(l=0, r=0, t=0, b=0),
-        )
+        if is_all:
+            road_rank = _draw_all_roads(fig, roads, segs, on_road, pts)
+        else:
+            cam_rank = _draw_one_road(fig, segs, pts, flood_map)
+        _frame_map(fig, pts)
         with st.container(key="mapfs-trip"):
             st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="t1_adv_map")
     with col_list:
-        rows = []
-        for i, rr in enumerate(top5.itertuples(), start=1):
-            dry = float(peak_cams.loc[int(rr.cam_id), "pred_dry_ci"]) if int(rr.cam_id) in peak_cams.index else None
-            extra = tr(f"dry {dry:.0f}", f"ไม่มีฝน {dry:.0f}") if dry is not None else ""
-            rows.append(
-                f"<div class='bkk-rank'><span class='bkk-rank-n' style='background:{ci_to_traffic_color(rr.score)}'>{i}</span>"
-                f"<div class='bkk-rank-body'><div class='bkk-rank-name'>{html.escape(str(rr.name))}</div>"
-                f"<div class='bkk-rank-sub'>Cam {int(rr.cam_id)} · {html.escape(extra)} · "
-                + html.escape(tr(f"{int(flood_map.get(int(rr.cam_id), 0))} flood reports", f"แจ้งน้ำท่วม {int(flood_map.get(int(rr.cam_id), 0))}"))
+        if is_all:
+            rows = [
+                f"<div class='bkk-rank'><span class='bkk-rank-n' style='background:{r.colour}'>{i}</span>"
+                f"<div class='bkk-rank-body'><div class='bkk-rank-name'>{html.escape(road_name(r.corridor))}</div>"
+                f"<div class='bkk-rank-sub'>"
+                + html.escape(tr(
+                    f"Worst: {r.worst_name} ({r.worst_score:.0f}) · avg of {r.n} cams",
+                    f"ติดสุด: {r.worst_name} ({r.worst_score:.0f}) · เฉลี่ย {r.n} กล้อง",
+                ))
                 + "</div></div>"
-                f"<span class='bkk-rank-score' style='color:{ci_to_traffic_color(rr.score)}'>{rr.score:.0f}</span></div>"
-            )
+                f"<span class='bkk-rank-score' style='color:{ci_to_traffic_color(r.avg)}'>{r.avg:.0f}</span></div>"
+                for i, r in enumerate(road_rank.head(5).itertuples(), start=1)
+            ]
+            title = tr("Top 5 most jammed roads", "5 ถนนที่ติดที่สุด")
+        else:
+            rows = []
+            for i, rr in enumerate(cam_rank.itertuples(), start=1):
+                dry = float(peak_cams.loc[int(rr.cam_id), "pred_dry_ci"]) if int(rr.cam_id) in peak_cams.index else None
+                extra = tr(f"dry {dry:.0f}", f"ไม่มีฝน {dry:.0f}") if dry is not None else ""
+                rows.append(
+                    f"<div class='bkk-rank'><span class='bkk-rank-n' style='background:{ci_to_traffic_color(rr.score)}'>{i}</span>"
+                    f"<div class='bkk-rank-body'><div class='bkk-rank-name'>{html.escape(str(rr.name))}</div>"
+                    f"<div class='bkk-rank-sub'>Cam {int(rr.cam_id)} · {html.escape(extra)} · "
+                    + html.escape(tr(f"{int(flood_map.get(int(rr.cam_id), 0))} flood reports", f"แจ้งน้ำท่วม {int(flood_map.get(int(rr.cam_id), 0))}"))
+                    + "</div></div>"
+                    f"<span class='bkk-rank-score' style='color:{ci_to_traffic_color(rr.score)}'>{rr.score:.0f}</span></div>"
+                )
+            title = tr("Top 5 bottlenecks", "5 จุดที่ติดที่สุด")
         st.markdown(
             "<div class='bkk-ranks'>"
-            f"<div class='bkk-sec'>{html.escape(tr('Top 5 bottlenecks', '5 จุดที่ติดที่สุด'))}<small>· {html.escape(when_lbl)}</small></div>"
+            f"<div class='bkk-sec'>{html.escape(title)}<small>· {html.escape(when_lbl)}</small></div>"
             + "".join(rows) + "</div>",
             unsafe_allow_html=True,
         )
+
+
+# Earth-tone / pastel colour per main road (the app's own chart palette), fixed by road. Roads that sit next to
+# each other get the most different hues: the three Old Town roads (rose / aqua / lavender), Phahon Yothin (sand)
+# beside Rama 5, Ratchadaphisek (sage) beside Phetchaburi (terracotta).
+_ROAD_COLOURS: dict[str, str] = {
+    "Chakkraphatdiphong Road": "#E3A1B8",  # rose
+    "Samsen Road": "#7EC4C1",  # aqua
+    "Rama 5 Road": "#B7A1D6",  # lavender
+    "Phahon Yothin": "#E0B36A",  # sand
+    "Ratchadaphisek": "#8FBC94",  # sage
+    "Phetchaburi Road": "#D9786F",  # terracotta
+    "Naradhiwas Ratchanakharin Road": "#7FA0C9",  # dusty blue
+}
+_SPARE_COLOURS = ("#E3A1B8", "#7EC4C1", "#B7A1D6", "#E0B36A", "#8FBC94", "#D9786F", "#7FA0C9")
+_CASING = "rgba(14,15,19,0.9)"
+
+
+def _draw_one_road(fig: go.Figure, segs: list[dict], pts: pd.DataFrame, flood_map: dict[int, float]) -> pd.DataFrame:
+    """One road: street line with each stretch in its traffic colour, cameras on top, top 5 numbered.
+    Returns the top-5 cameras (for the list)."""
+    score_of = pts.set_index("cam_id")["score"].to_dict()
+    if segs:
+        c_lat, c_lon = _joined(segs)
+        fig.add_trace(go.Scattermap(lat=c_lat, lon=c_lon, mode="lines", line=dict(width=10, color=_CASING),
+                                    hoverinfo="skip", showlegend=False))
+        by_colour: dict[str, list[dict]] = {}
+        for s in segs:
+            ends = [v for v in (score_of.get(s["from"]), score_of.get(s["to"])) if v is not None and np.isfinite(v)]
+            by_colour.setdefault(ci_to_traffic_color(float(np.mean(ends))) if ends else "#6B6F7A", []).append(s)
+        for colour, group in by_colour.items():
+            g_lat, g_lon = _joined(group)
+            fig.add_trace(go.Scattermap(lat=g_lat, lon=g_lon, mode="lines", line=dict(width=6, color=colour),
+                                        hoverinfo="skip", showlegend=False))
+    top5 = pts.sort_values("score", ascending=False).head(5)
+    rank = {int(c): i + 1 for i, c in enumerate(top5["cam_id"])}
+    sizes = [_ci_marker_size(v) + (10 if int(c) in rank else 4) for c, v in zip(pts["cam_id"], pts["score"])]
+    fig.add_trace(go.Scattermap(
+        lat=pts["lat"], lon=pts["lon"], mode="markers",
+        marker=dict(size=[s + 5 for s in sizes], color="#111113", opacity=0.8), hoverinfo="skip", showlegend=False,
+    ))
+    fig.add_trace(go.Scattermap(
+        lat=pts["lat"], lon=pts["lon"], mode="markers+text",
+        marker=dict(size=sizes, color=[ci_to_traffic_color(v) for v in pts["score"]], opacity=0.95),
+        text=[str(rank.get(int(c), "")) for c in pts["cam_id"]],
+        textfont=dict(color="#1C1C1E", size=12),
+        customdata=np.stack([
+            pts["name"].astype(str),
+            pts["score"].round().astype(int),
+            [ci_badge(v) for v in pts["score"]],
+            [int(flood_map.get(int(c), 0)) for c in pts["cam_id"]],
+        ], axis=-1),
+        hovertemplate=(
+            "<b>%{customdata[0]}</b><br>" + tr("Traffic Score", "คะแนนรถติด") + " <b>%{customdata[1]}</b> · %{customdata[2]}<br>"
+            + tr("Flood reports (6 mo): ", "แจ้งน้ำท่วม (6 ด.): ") + "%{customdata[3]}<extra></extra>"
+        ),
+        showlegend=False,
+    ))
+    return top5
+
+
+def _draw_all_roads(
+    fig: go.Figure, roads: list[str], segs: list[dict], on_road: pd.DataFrame, pts: pd.DataFrame
+) -> pd.DataFrame:
+    """All main roads, each in its own colour with its cameras as same-coloured dots; other cameras grey.
+    Ranks the roads by average predicted score and puts a numbered badge on each of the top 5.
+    Returns one row per road (corridor, colour, avg, n, worst_name, worst_score), most jammed first."""
+    cam_road = on_road.set_index("cam_id")["corridor"]
+    pts = pts.assign(corridor=pts["cam_id"].map(cam_road))
+    road_pts, grey_pts = pts[pts["corridor"].notna()], pts[pts["corridor"].isna()]
+    colour_of = {cor: _ROAD_COLOURS.get(str(cor), _SPARE_COLOURS[i % len(_SPARE_COLOURS)]) for i, cor in enumerate(roads)}
+
+    # Road ranking: average predicted score of the road's cameras; the worst camera named for context.
+    summary = []
+    for cor in roads:
+        rp = road_pts[road_pts["corridor"] == cor].dropna(subset=["score"])
+        if rp.empty:
+            continue
+        worst = rp.loc[rp["score"].idxmax()]
+        summary.append({"corridor": cor, "colour": colour_of[cor], "avg": float(rp["score"].mean()), "n": len(rp),
+                        "worst_name": str(worst["name"]), "worst_score": float(worst["score"])})
+    road_rank = pd.DataFrame(summary).sort_values("avg", ascending=False).reset_index(drop=True)
+    rank_of = {cor: i + 1 for i, cor in enumerate(road_rank["corridor"].head(5))}
+
+    # Off-road cameras first (bottom), as grey dots with a dark ring.
+    if not grey_pts.empty:
+        fig.add_trace(go.Scattermap(lat=grey_pts["lat"], lon=grey_pts["lon"], mode="markers",
+                                    marker=dict(size=12, color=_CASING), hoverinfo="skip", showlegend=False))
+        fig.add_trace(go.Scattermap(
+            lat=grey_pts["lat"], lon=grey_pts["lon"], mode="markers",
+            marker=dict(size=8, color="#8B8F99", opacity=0.9),
+            customdata=np.stack([grey_pts["name"].astype(str), grey_pts["score"].round().fillna(0).astype(int)], axis=-1),
+            hovertemplate=(
+                "<b>%{customdata[0]}</b><br>" + tr("Not on a main road", "ไม่ได้อยู่บนถนนสายหลัก")
+                + " · " + tr("Traffic Score", "คะแนนรถติด") + " %{customdata[1]}<extra></extra>"
+            ),
+            showlegend=False,
+        ))
+    if segs:
+        c_lat, c_lon = _joined(segs)
+        fig.add_trace(go.Scattermap(lat=c_lat, lon=c_lon, mode="lines", line=dict(width=10, color=_CASING),
+                                    hoverinfo="skip", showlegend=False))
+    n_cams = on_road.groupby("corridor")["cam_id"].count()
+    for cor in roads:
+        colour, grp = colour_of[cor], str(cor)
+        r_lat, r_lon = _joined([s for s in segs if s["corridor"] == cor])
+        label = f"{rank_of[cor]}. " if cor in rank_of else ""
+        fig.add_trace(go.Scattermap(
+            lat=r_lat, lon=r_lon, mode="lines", line=dict(width=6, color=colour),
+            name=f"{label}{road_name(cor)} ({int(n_cams.get(cor, 0))})", legendgroup=grp, legendrank=rank_of.get(cor, 99),
+            hovertemplate=f"<b>{html.escape(road_name(cor))}</b><extra></extra>",
+        ))
+        rp = road_pts[road_pts["corridor"] == cor]
+        # Camera dots in the road's colour, ringed in dark so they read on top of the line.
+        fig.add_trace(go.Scattermap(lat=rp["lat"], lon=rp["lon"], mode="markers", marker=dict(size=15, color=_CASING),
+                                    hoverinfo="skip", showlegend=False, legendgroup=grp))
+        fig.add_trace(go.Scattermap(
+            lat=rp["lat"], lon=rp["lon"], mode="markers", marker=dict(size=10, color=colour),
+            customdata=np.stack([rp["name"].astype(str), rp["score"].round().fillna(0).astype(int)], axis=-1),
+            hovertemplate=(
+                f"<b>%{{customdata[0]}}</b><br>{html.escape(road_name(cor))} · "
+                + tr("Traffic Score", "คะแนนรถติด") + " %{customdata[1]}<extra></extra>"
+            ),
+            showlegend=False, legendgroup=grp,
+        ))
+    # Rank badge on each top-5 road, at its middle camera.
+    for cor, rk in rank_of.items():
+        cams = on_road[on_road["corridor"] == cor]
+        mid = cams.iloc[len(cams) // 2]
+        fig.add_trace(go.Scattermap(lat=[mid["lat"]], lon=[mid["lon"]], mode="markers",
+                                    marker=dict(size=31, color=_CASING), hoverinfo="skip", showlegend=False, legendgroup=str(cor)))
+        fig.add_trace(go.Scattermap(
+            lat=[mid["lat"]], lon=[mid["lon"]], mode="markers+text", text=[str(rk)],
+            marker=dict(size=25, color=colour_of[cor]), textfont=dict(color="#1C1C1E", size=13),
+            hovertemplate=f"<b>#{rk} {html.escape(road_name(cor))}</b><extra></extra>",
+            showlegend=False, legendgroup=str(cor),
+        ))
+    return road_rank
+
+
+def _frame_map(fig: go.Figure, pts: pd.DataFrame) -> None:
+    """Centre and zoom on every camera shown, dark basemap, road legend top-left."""
+    lat_c = float((pts["lat"].max() + pts["lat"].min()) / 2)
+    lon_c = float((pts["lon"].max() + pts["lon"].min()) / 2)
+    lat_span = max(float(pts["lat"].max() - pts["lat"].min()), 0.004) * 1.4
+    lon_span = max(float(pts["lon"].max() - pts["lon"].min()), 0.004) * 1.4
+    # MapLibre (512-px tiles): degrees covered by `px` pixels at zoom z = px * 360 / (512 * 2**z)
+    fit = min(np.log2(470 * 360 / (512 * lat_span)), np.log2(760 * 360 / (512 * lon_span)))
+    fig.update_layout(
+        map=dict(style="carto-darkmatter", center=dict(lat=lat_c, lon=lon_c), zoom=float(np.clip(fit, 10.5, 15.0))),
+        height=470, margin=dict(l=0, r=0, t=0, b=0),
+        legend=dict(
+            x=0.01, y=0.99, xanchor="left", yanchor="top", bgcolor="rgba(28,28,30,0.85)",
+            bordercolor="rgba(255,255,255,0.08)", borderwidth=1,
+            font=dict(color="#F5F5F7", size=12), itemclick="toggle", itemdoubleclick="toggleothers",
+        ),
+    )
 
 
 def _prepare(

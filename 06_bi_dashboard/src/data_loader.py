@@ -112,6 +112,19 @@ def load_task04_tables() -> dict[str, pd.DataFrame]:
 
 
 @st.cache_data(show_spinner=False)
+def load_corridor_geometry() -> dict[str, list[dict[str, Any]]]:
+    """Road-following line per main road: {corridor: [{from, to, method, coords: [[lat, lon], ...]}, ...]}.
+
+    Built once by build_corridor_geometry.py (OSRM routes between neighbouring on-road cameras).
+    Empty dict if the file is missing — the map then joins cameras with straight segments.
+    """
+    p = DATA_DIR / "corridor_road_geometry.json"
+    if not p.is_file():
+        return {}
+    return json.loads(p.read_text(encoding="utf-8")).get("corridors", {})
+
+
+@st.cache_data(show_spinner=False)
 def load_task05_artifacts() -> dict[str, Any]:
     preds = _read_parquet_safe(DATA_DIR / "ml_forecast_predictions.parquet")
     if preds is not None:

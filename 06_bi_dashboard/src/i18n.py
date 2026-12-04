@@ -97,7 +97,7 @@ def pick_many(widget: Callable[..., Any], label: str, options: Sequence[Any], *,
 ROAD_NAMES: dict[str, tuple[str, str]] = {
     "Chakkraphatdiphong Road": ("Chakkraphatdiphong Rd", "ถ.จักรพรรดิพงษ์"),
     "East Bangkok (Ramkhamhaeng - On Nut)": ("East Bangkok (Ramkhamhaeng–On Nut)", "กรุงเทพฯ ตะวันออก (รามคำแหง–อ่อนนุช)"),
-    "Naradhiwas Ratchanakharin Road": ("Naradhiwas Rd area (Sathorn–Silom)", "ย่าน ถ.นราธิวาสฯ (สาทร–สีลม)"),
+    "Naradhiwas Ratchanakharin Road": ("Naradhiwas Rd", "ถ.นราธิวาสราชนครินทร์"),
     "Old Town - Dusit - Rama 5": ("Old Town & Dusit", "เมืองเก่า–ดุสิต"),
     "Phahon Yothin": ("Phahon Yothin Rd", "ถ.พหลโยธิน"),
     "Phetchaburi Road": ("Phetchaburi Rd", "ถ.เพชรบุรี"),
