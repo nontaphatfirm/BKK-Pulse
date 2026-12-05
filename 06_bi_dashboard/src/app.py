@@ -129,7 +129,7 @@ html {scroll-behavior: smooth;}
 .st-key-langsw [data-testid="stButtonGroup"] > div {border: 1px solid rgba(255,255,255,.1);}
 .st-key-langsw [data-testid="stButtonGroup"] button {min-width: 3.6rem; min-height: 2.2rem !important; padding: 0 1rem !important;}
 .st-key-langsw .bkk-seg-thumb {background: #D4A574; box-shadow: 0 2px 8px rgba(0,0,0,.3);}
-.st-key-langsw [data-testid="stButtonGroup"] button[data-testid$="Active"] p {color: #1C1C1E;}
+.st-key-langsw [data-testid="stButtonGroup"] button[aria-checked="true"] p {color: #1C1C1E;}
 /* Interactive affordance: every dropdown, popover button, toggle group and expander reacts on hover */
 [data-baseweb="select"] > div {transition: background .18s ease, border-color .18s ease, box-shadow .18s ease; cursor: pointer;}
 [data-baseweb="select"] > div:hover {
@@ -407,6 +407,8 @@ body.bkk-fs-lock {overflow: hidden;}
 .bkk-types-3 .bkk-type-lbl {min-height: 0; font-size: 1rem; color: rgba(245,245,247,.78);}
 /* Chosen junction, in large type above the results */
 .bkk-place {margin: .2rem 0 1.1rem; animation: bkkFadeUp .4s ease backwards;}
+/* The big area name in the rain simulator ("All 100 cameras") needs air above itself. */
+.bkk-place-wi .bkk-place-name {margin-top: 1.5rem;}
 .bkk-place-kicker {font-size: .76rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #D4A574;}
 .bkk-place-name {font-family: "EB Garamond", "Noto Serif Thai", serif; font-size: 2.6rem; font-weight: 600; line-height: 1.12; letter-spacing: -.01em; margin-top: .1rem;}
 .bkk-place-sub {font-size: .95rem; color: rgba(245,245,247,.6); margin-top: .3rem;}
@@ -533,7 +535,7 @@ _SEGMENT_JS = """
 <script>
 (function () {
   if (window.__bkkSeg) return; window.__bkkSeg = true;
-  const ACTIVE = 'button[data-testid$="Active"]';
+  const ACTIVE = 'button[aria-checked="true"], button[data-selected="true"]';
   function place(group, animate) {
     const row = group.querySelector(':scope > div'); if (!row) return;
     let thumb = row.querySelector(':scope > .bkk-seg-thumb');
@@ -558,7 +560,7 @@ _SEGMENT_JS = """
   let queued = false;
   new MutationObserver(function () {
     if (queued) return; queued = true; requestAnimationFrame(function () { queued = false; scan(); });
-  }).observe(document.body, {subtree: true, childList: true, attributes: true, attributeFilter: ['data-testid']});
+  }).observe(document.body, {subtree: true, childList: true, attributes: true, attributeFilter: ['data-testid', 'aria-checked', 'data-selected']});
   scan();
 })();
 </script>
@@ -905,10 +907,10 @@ def main() -> None:
             page(lambda: render_tidal_flow(t4), tr("In & out of town", "ขาเข้า–ขาออกเมือง"), "tidal"),
             page(lambda: render_road_types(t4), tr("Road types", "ประเภทถนน"), "road-types"),
         ],
-        tr("Rain & AI", "ฝนและ AI"): [
-            page(lambda: render_rain_whatif(*ml), tr("Rain what-if", "จำลองฝน"), "what-if"),
-            page(lambda: render_rain_air_risk(*ml), tr("Rain & air risk", "เสี่ยงฝนและฝุ่น"), "risk"),
-            page(lambda: render_model_accuracy(*ml, future_bundle=future_bundle), tr("Model accuracy", "ความแม่นยำโมเดล"), "accuracy"),
+        tr("Rain & AI", "ฝนและฝุ่น"): [
+            page(lambda: render_rain_whatif(*ml), tr("Rain what-if", "จำลองพื้นที่ฝนตก"), "what-if"),
+            page(lambda: render_rain_air_risk(*ml), tr("Rain & air risk", "ความเสี่ยงของฝนและฝุ่น"), "risk"),
+            page(lambda: render_model_accuracy(*ml, future_bundle=future_bundle), tr("Model accuracy", "ความแม่นยำของโมเดล"), "accuracy"),
         ],
         tr("Network", "เครือข่าย"): [
             page(lambda: render_camera_health(meta_df, manifest_df, cleaning_summary), tr("Camera health", "สุขภาพกล้อง"), "cameras"),

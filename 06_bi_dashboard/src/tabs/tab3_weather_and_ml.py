@@ -270,7 +270,7 @@ def _area_heading(sub: pd.DataFrame, n_total: int, whole_city: bool, extra: str)
         dist.append(tr(f"+{len(counts) - 3} more", f"+อีก {len(counts) - 3} เขต"))
     parts = ([", ".join(dist)] if dist and not whole_city else []) + [extra]
     st.markdown(
-        f"<div class='bkk-place'><div class='bkk-place-kicker'>{html.escape(kicker)}</div>"
+        f"<div class='bkk-place bkk-place-wi'><div class='bkk-place-kicker'>{html.escape(kicker)}</div>"
         f"<div class='bkk-place-name'{_roll('wi-area', title)}>{html.escape(title)}</div>"
         f"<div class='bkk-place-sub'{_roll('wi-area:sub', ' · '.join(parts))}>{html.escape(' · '.join(parts))}</div></div>",
         unsafe_allow_html=True,
@@ -353,7 +353,7 @@ def _render_whatif(meta_df: pd.DataFrame, t4: dict[str, pd.DataFrame], t5: dict[
              tr("Average · next 30 min", "ค่าเฉลี่ย · อีก 30 นาที"), DRY_COLOR),
             (tr("With the rain", "ถ้าฝนตก"), f"{wet:.0f}", _tier_name(wet),
              tr("Average · next 30 min", "ค่าเฉลี่ย · อีก 30 นาที"), _ci_accent_color(wet)),
-            (tr("Rain adds", "ฝนทำให้เพิ่ม"), f"{add:+.1f}", impact,
+            (tr("Rain adds", "ผลกระทบของฝน"), f"{add:+.1f}", impact,
              tr(f"Most: {float(worst['delta']):+.1f} · {worst_name}", f"มากสุด {float(worst['delta']):+.1f} · {worst_name}"), RAIN_COLOR),
             (tr("Get worse a level", "แย่ลงหนึ่งระดับขึ้นไป"), f"{worse_lvl}", tr(f"of {len(sub)} cameras", f"จาก {len(sub)} กล้อง"),
              tr(f"Heavy or worse: {heavy_dry} → {heavy_wet}", f"หนาแน่นขึ้นไป: {heavy_dry} → {heavy_wet}"), "#D9786F"),
@@ -733,7 +733,7 @@ def _render_accuracy(meta_df, manifest_df, vc_df, analytics_df, t5) -> None:  # 
 # =========================================================================
 def render_rain_whatif(meta_df, manifest_df, vc_df, analytics_df, ext_df, t4, t5, booster_bundle) -> None:  # noqa: ANN001
     page_header(
-        tr("Rain what-if", "จำลองฝน"),
+        tr("Rain what-if", "จำลองพื้นที่ฝนตก"),
         tr("Circle where it rains on the map, pick a time and how hard — see how much worse traffic gets 30 minutes ahead.",
            "วงพื้นที่ที่ฝนตกบนแผนที่ เลือกเวลาและความแรงของฝน แล้วดูว่าอีก 30 นาทีกล้องในพื้นที่นั้นจะติดเพิ่มเท่าไหร่"),
     )
@@ -742,7 +742,7 @@ def render_rain_whatif(meta_df, manifest_df, vc_df, analytics_df, ext_df, t4, t5
 
 def render_rain_air_risk(meta_df, manifest_df, vc_df, analytics_df, ext_df, t4, t5, booster_bundle) -> None:  # noqa: ANN001
     page_header(
-        tr("Rain & air risk", "เสี่ยงฝนและฝุ่น"),
+        tr("Rain & air risk", "ความเสี่ยงของฝนและฝุ่น"),
         tr("Which locations suffer most when it rains, and when big vehicles push up air pollution.",
            "จุดไหนแย่ที่สุดเมื่อฝนตก และช่วงไหนรถใหญ่ทำให้มลพิษอากาศสูงขึ้น"),
     )
@@ -751,7 +751,7 @@ def render_rain_air_risk(meta_df, manifest_df, vc_df, analytics_df, ext_df, t4, 
 
 def render_model_accuracy(meta_df, manifest_df, vc_df, analytics_df, ext_df, t4, t5, booster_bundle, future_bundle=None) -> None:  # noqa: ANN001
     page_header(
-        tr("Model accuracy", "ความแม่นยำโมเดล"),
+        tr("Model accuracy", "ความแม่นยำของโมเดล"),
         tr("Tested on two days the AI never saw (30–31 Aug).", "ทดสอบกับ 2 วันที่ AI ไม่เคยเห็นมาก่อน (30–31 ส.ค.)"),
     )
     _benchmarks(t5, future_bundle)
