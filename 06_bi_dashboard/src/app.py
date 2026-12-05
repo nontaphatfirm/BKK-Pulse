@@ -163,8 +163,9 @@ html {scroll-behavior: smooth;}
 /* Live map toolbar (date / time / area / map options) stays pinned to the top while scrolling.
    Streamlit may wrap a keyed container in stLayoutWrapper; the wrapper then has to be the sticky box. */
 [data-testid="stLayoutWrapper"]:has(> .st-key-t1-toolbar), .st-key-t1-toolbar,
-[data-testid="stLayoutWrapper"]:has(> .st-key-t1-adv-toolbar), .st-key-t1-adv-toolbar {position: sticky; top: .4rem; z-index: 990;}
-.st-key-t1-toolbar, .st-key-t1-adv-toolbar {
+[data-testid="stLayoutWrapper"]:has(> .st-key-t1-adv-toolbar), .st-key-t1-adv-toolbar,
+[data-testid="stLayoutWrapper"]:has(> .st-key-wi-filters), .st-key-wi-filters {position: sticky; top: .4rem; z-index: 990;}
+.st-key-t1-toolbar, .st-key-t1-adv-toolbar, .st-key-wi-filters {
   background: rgba(28,28,30,.94); backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4);
   border: 1px solid rgba(255,255,255,.08); border-radius: 22px; padding: .55rem .9rem .7rem !important;
   box-shadow: 0 10px 28px rgba(0,0,0,.35);
@@ -358,13 +359,24 @@ body.bkk-fs-lock {overflow: hidden;}
 /* Second line under a section title (e.g. "Avoid · 17:30 in rain" under the Top-5 list title) */
 .bkk-sec-sub {font-size: .92rem; color: rgba(245,245,247,.6); margin: .1rem 0 .5rem;}
 /* Rain & AI: filter panels and chart cards */
-.st-key-wi-filters, .st-key-acc-filters, [class*="st-key-card-"] {
+.st-key-acc-filters, [class*="st-key-card-"] {
   background: #2C2C2E; border: 1px solid rgba(255,255,255,.08); border-radius: 22px; padding: 1.1rem 1.35rem 1.2rem !important; margin-bottom: 1.2rem;
 }
-.st-key-wi-filters [data-baseweb="select"] > div, .st-key-acc-filters [data-baseweb="select"] > div,
+.st-key-acc-filters [data-baseweb="select"] > div,
 .st-key-acc-filters [data-testid="stPopover"] button {background: #3A3A3D; border: none;}
+.st-key-wi-filters {padding: .6rem 1.1rem .75rem !important; margin-bottom: 1.1rem;}
 .st-key-wi-filters [data-testid="stButtonGroup"] > div {background: rgba(255,255,255,.08);}
-.bkk-flt-h {font-size: .76rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: #D4A574; margin-bottom: .15rem;}
+.st-key-wi-filters [data-testid="stButtonGroup"] > div {flex-wrap: nowrap; width: max-content;}
+/* Rain what-if: hint above the area map, and the 2×2 result cards beside it */
+.bkk-area-hint {font-size: .9rem; line-height: 1.45; color: rgba(245,245,247,.62);}
+.bkk-types-2 {grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; margin: 0 0 .8rem;}
+.bkk-types-2 .bkk-type {padding: .95rem 1.05rem .85rem;}
+.bkk-types-2 .bkk-type-head {min-height: 0;}
+.bkk-types-2 .bkk-type-name {font-size: .92rem;}
+.bkk-types-2 .bkk-type-big {font-size: 2.3rem; margin-top: .55rem;}
+.bkk-types-2 .bkk-type-lbl {min-height: 0; font-size: .95rem; color: rgba(245,245,247,.78);}
+.bkk-types-2 .bkk-type-foot {font-size: .8rem; line-height: 1.4;}
+@media (max-width: 1100px) {.bkk-types-2 {grid-template-columns: 1fr;}}
 .bkk-types-3 {grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin-bottom: 1.6rem;}
 .bkk-types-3 .bkk-type-head {min-height: 0;}
 .bkk-types-3 .bkk-type-lbl {min-height: 0; font-size: 1rem; color: rgba(245,245,247,.78);}

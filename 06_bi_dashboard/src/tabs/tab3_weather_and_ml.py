@@ -14,7 +14,7 @@ import streamlit as st
 
 from data_loader import (
     resolve_frame_image_path,
-    run_what_if_forecast,
+    run_area_what_if,
 )
 from i18n import district_name, get_lang, pick, pick_many, place_labels, place_title, tr
 from ui_helpers import (
@@ -112,7 +112,7 @@ SHAP_GROUPS: dict[str, tuple[str, str, str]] = {
 }
 
 # Rain presets in mm/h; "custom" reveals a slider.
-RAIN_PRESETS: dict[str, float] = {"dry": 0.0, "light": 5.0, "heavy": 15.0, "storm": 30.0}
+RAIN_PRESETS: dict[str, float] = {"light": 5.0, "heavy": 15.0, "storm": 30.0}
 DEFAULT_CONTRAST = 48.0
 DRY_COLOR = "#8EB8CC"
 RAIN_COLOR = "#E3A06F"
@@ -138,7 +138,7 @@ def _tier_names() -> tuple[str, ...]:
     return (tr("Free flow", "โล่ง"), tr("Moderate", "ปานกลาง"), tr("Heavy", "หนาแน่น"), tr("Gridlock", "ติดหนัก"))
 
 
-def _cards(cards: list[tuple[str, str, str, str, str]]) -> None:
+def _cards(cards: list[tuple[str, str, str, str, str]], cls: str = "bkk-types-3") -> None:
     """Equal-height cards in one CSS grid: (title, big value, line under value, footnote, colour)."""
     body = "".join(
         f"<div class='bkk-type' style='--tone:{clr}'>"
@@ -149,7 +149,7 @@ def _cards(cards: list[tuple[str, str, str, str, str]]) -> None:
         f"<div class='bkk-type-foot'>{html.escape(foot)}</div></div>"
         for title, big, lbl, foot, clr in cards
     )
-    st.markdown(f"<div class='bkk-types bkk-types-3'>{body}</div>", unsafe_allow_html=True)
+    st.markdown(f"<div class='bkk-types {cls}'>{body}</div>", unsafe_allow_html=True)
 
 
 def _section(title: str, sub: str = "") -> None:
@@ -163,10 +163,6 @@ def _how(label: str, tip: str) -> None:
         f"<div class='bkk-how-row'><span class='bkk-how' data-tip='{html.escape(tip, quote=True).replace(chr(10), '&#10;')}'>ⓘ {html.escape(label)}</span></div>",
         unsafe_allow_html=True,
     )
-
-
-def _filter_label(text: str) -> None:
-    st.markdown(f"<div class='bkk-flt-h'>{html.escape(text)}</div>", unsafe_allow_html=True)
 
 
 def _cam_labels(meta_df: pd.DataFrame) -> dict[int, str]:
@@ -201,88 +197,80 @@ def _rain_label(mm: float) -> str:
 # =========================================================================
 # Rain what-if
 # =========================================================================
-@st.cache_data(show_spinner=False, max_entries=64)
-def _day_profile(_booster: Any, _schema: dict[str, Any], _test_feats: pd.DataFrame, cam_id: int, rain_mm: float, is_weekend: bool) -> pd.DataFrame:
-    """Forecast for every hour of a typical day at this junction, dry vs with rain (usual starting traffic)."""
-    rows = []
-    for h in range(6, 22):
-        bright = 105.0 if 6 <= h <= 17 else 52.0
-        typical = run_what_if_forecast(_booster, _schema, _test_feats, cam_id, h, 0.0, 0.0, is_weekend=is_weekend)["typical_ci_at_hour"]
-        res = run_what_if_forecast(
-            _booster, _schema, _test_feats, cam_id, h, float(typical), rain_mm,
-            contrast_std=DEFAULT_CONTRAST, brightness_mean=bright, is_weekend=is_weekend,
-        )
-        rows.append({"hour": h, "dry": res["pred_dry_at_ci"], "rain": res["pred_simulated"]})
-    return pd.DataFrame(rows)
-
-
-def _score_track(now: float, dry: float, wet: float, rain_mm: float) -> go.Figure:
-    """One 0–100 bar split into the four traffic levels, with the three scores pinned on it."""
-    fig = go.Figure()
-    ranges = ("0–39", "40–64", "65–74", "75+")
-    for (lo, hi, clr), name, rng in zip(TIERS, _tier_names(), ranges):
-        fig.add_shape(type="rect", x0=lo, x1=hi, y0=0.38, y1=0.62, fillcolor=clr, opacity=0.42, line_width=0, layer="below")
-        fig.add_annotation(x=(lo + hi) / 2, y=0.5, text=f"{name} <span style='color:rgba(245,245,247,.5)'>{rng}</span>",
-                           showarrow=False, font=dict(size=12, color="rgba(245,245,247,.85)"))
-
-    # "Now" sits below the bar; forecasts sit above (dry left/right of rain so labels never collide)
-    fig.add_annotation(
-        x=wet, y=0.62, ax=now, ay=0.38, xref="x", yref="y", axref="x", ayref="y",
-        showarrow=True, arrowhead=2, arrowsize=1.1, arrowwidth=1.6, arrowcolor="rgba(245,245,247,.45)", text="",
+@st.cache_data(show_spinner=False, max_entries=48)
+def _area_forecast(_booster: Any, _schema: dict[str, Any], _test_feats: pd.DataFrame, cam_ids: tuple[int, ...],
+                   hour: int, rain_mm: float, is_weekend: bool) -> pd.DataFrame:
+    """Dry vs rain forecast for every camera at this hour (each from its usual traffic); the page picks the area."""
+    return run_area_what_if(
+        _booster, _schema, _test_feats, list(cam_ids), hour, rain_mm,
+        contrast_std=DEFAULT_CONTRAST, brightness_mean=105.0 if 6 <= hour <= 17 else 52.0, is_weekend=is_weekend,
     )
-    fig.add_trace(go.Scatter(
-        x=[now], y=[0.38], mode="markers+text", text=[tr(f"Now {now:.0f}", f"ตอนนี้ {now:.0f}")], textposition="bottom center",
-        marker=dict(size=15, color="#1C1C1E", line=dict(color="#F5F5F7", width=2.5)), textfont=dict(size=13), hoverinfo="skip",
+
+
+def _tier_idx(ci: float) -> int:
+    return sum(ci >= lo for lo, _, _ in TIERS[1:])
+
+
+def _area_map(cams: pd.DataFrame) -> go.Figure:
+    """All cameras; lasso / box-select the ones under the rain. Depends only on the cameras, so a filter change
+    never redraws it and the drawn area survives."""
+    names = place_labels(cams)
+    fig = go.Figure(go.Scattermap(
+        lat=cams["lat"], lon=cams["lon"], mode="markers",
+        marker=dict(size=12, color=DRY_COLOR, opacity=0.9),
+        selected=dict(marker=dict(size=16, color=RAIN_COLOR, opacity=1.0)),
+        unselected=dict(marker=dict(opacity=0.3)),
+        customdata=cams["cam_id"].astype(int).tolist(),
+        text=[f"<b>{html.escape(names.get(int(c), str(c)))}</b><br>{html.escape(district_name(d))}"
+              for c, d in zip(cams["cam_id"], cams["district"])],
+        hoverinfo="text", showlegend=False,
     ))
-    dry_left = dry <= wet
-    fig.add_trace(go.Scatter(
-        x=[dry], y=[0.62], mode="markers+text", text=[tr(f"No rain {dry:.0f}", f"ไม่มีฝน {dry:.0f}")],
-        textposition="top left" if dry_left else "top right",
-        marker=dict(size=15, color=DRY_COLOR, line=dict(color="#1C1C1E", width=2)), textfont=dict(size=13, color=DRY_COLOR), hoverinfo="skip",
-    ))
-    if rain_mm > 0:
-        fig.add_trace(go.Scatter(
-            x=[wet], y=[0.62], mode="markers+text", text=[tr(f"With rain {wet:.0f}", f"มีฝน {wet:.0f}")],
-            textposition="top right" if dry_left else "top left",
-            marker=dict(size=19, color=RAIN_COLOR, symbol="diamond", line=dict(color="#1C1C1E", width=2)),
-            textfont=dict(size=14, color=RAIN_COLOR), hoverinfo="skip",
-        ))
     fig.update_layout(
-        height=150, showlegend=False, margin=dict(l=10, r=10, t=0, b=0),
-        xaxis=dict(range=[0, 100], visible=False, fixedrange=True),
-        yaxis=dict(range=[0.12, 0.88], visible=False, fixedrange=True),
-        plot_bgcolor="rgba(0,0,0,0)",
+        map=dict(style="carto-darkmatter", center=dict(lat=float(cams["lat"].mean()), lon=float(cams["lon"].mean())), zoom=11.2),
+        height=560, margin=dict(l=0, r=0, t=0, b=0), dragmode="lasso",
+        hoverlabel=dict(bgcolor="rgba(44,44,46,0.95)", bordercolor="rgba(255,255,255,0.15)", font=dict(color="#F5F5F7", size=12)),
     )
     return fig
 
 
-def _day_chart(prof: pd.DataFrame, hour: int, rain_mm: float) -> go.Figure:
-    fig = go.Figure()
-    for (lo, hi, clr), name in zip(TIERS, _tier_names()):
-        fig.add_hrect(y0=lo, y1=hi, fillcolor=clr, opacity=0.07, line_width=0, layer="below")
-        fig.add_annotation(x=1.0, xref="paper", xanchor="right", y=(lo + hi) / 2, text=name, showarrow=False,
-                           font=dict(size=11, color="rgba(245,245,247,.45)"))
-    fig.add_trace(go.Scatter(
-        x=prof["hour"], y=prof["dry"], name=tr("No rain", "ไม่มีฝน"), mode="lines+markers",
-        line=dict(color=DRY_COLOR, width=2.6), marker=dict(size=6),
-        hovertemplate=tr("%{x}:00 · no rain %{y:.0f}<extra></extra>", "%{x}:00 · ไม่มีฝน %{y:.0f}<extra></extra>"),
-    ))
-    if rain_mm > 0:
-        fig.add_trace(go.Scatter(
-            x=prof["hour"], y=prof["rain"], name=_rain_label(rain_mm).capitalize(), mode="lines+markers",
-            line=dict(color=RAIN_COLOR, width=2.6), marker=dict(size=6), fill="tonexty", fillcolor="rgba(227,160,111,.18)",
-            hovertemplate=tr("%{x}:00 · with rain %{y:.0f}<extra></extra>", "%{x}:00 · มีฝน %{y:.0f}<extra></extra>"),
-        ))
-    fig.add_vline(x=hour, line_dash="dot", line_color="rgba(245,245,247,.5)")
-    fig.add_annotation(x=hour, y=100, text=tr("Chosen hour", "เวลาที่เลือก"), showarrow=False, yanchor="bottom",
-                       font=dict(size=12, color="rgba(245,245,247,.7)"))
-    fig.update_layout(
-        height=340, margin=dict(l=10, r=10, t=30, b=10), hovermode="x unified",
-        xaxis=dict(tickmode="array", tickvals=list(range(6, 22, 2)), ticktext=[f"{h:02d}:00" for h in range(6, 22, 2)], showgrid=False),
-        yaxis=dict(range=[0, 100], title=tr("Traffic Score", "คะแนนรถติด"), gridcolor="rgba(255,255,255,.06)"),
-        legend=dict(orientation="h", y=1.12, x=0, traceorder="normal"),
+def _selected_cams(event: Any) -> list[int]:
+    try:
+        points = event["selection"]["points"]
+    except (KeyError, TypeError):
+        points = getattr(getattr(event, "selection", None), "points", []) or []
+    out: set[int] = set()
+    for p in points:
+        cid = p.get("customdata")
+        if isinstance(cid, (list, tuple)):
+            cid = cid[0] if cid else None
+        if cid is not None:
+            out.add(int(cid))
+    return sorted(out)
+
+
+def _clear_area() -> None:
+    st.session_state["t3_area_ver"] = st.session_state.get("t3_area_ver", 0) + 1
+
+
+def _area_heading(sub: pd.DataFrame, n_total: int, whole_city: bool, extra: str) -> None:
+    n = len(sub)
+    if whole_city:
+        title = tr(f"All {n_total} cameras", f"ทั้ง {n_total} กล้อง")
+        kicker = tr("Rain over the whole city", "ฝนตกทั้งเมือง")
+    else:
+        title = tr(f"{n} camera{'s' if n != 1 else ''}", f"{n} กล้อง")
+        kicker = tr("Rain over your area", "ฝนตกในพื้นที่ที่วง")
+    counts = sub["district"].value_counts()
+    dist = [district_name(d) for d in counts.index[:3]]
+    if len(counts) > 3:
+        dist.append(tr(f"+{len(counts) - 3} more", f"+อีก {len(counts) - 3} เขต"))
+    parts = ([", ".join(dist)] if dist and not whole_city else []) + [extra]
+    st.markdown(
+        f"<div class='bkk-place'><div class='bkk-place-kicker'>{html.escape(kicker)}</div>"
+        f"<div class='bkk-place-name'>{html.escape(title)}</div>"
+        f"<div class='bkk-place-sub'>{html.escape(' · '.join(parts))}</div></div>",
+        unsafe_allow_html=True,
     )
-    return fig
 
 
 def _render_whatif(meta_df: pd.DataFrame, t5: dict[str, Any], booster_bundle: tuple[Any, dict[str, Any]]) -> None:
@@ -291,11 +279,9 @@ def _render_whatif(meta_df: pd.DataFrame, t5: dict[str, Any], booster_bundle: tu
         st.warning(tr("Model not found (`models/lgbm_congestion_forecaster.txt`).", "ไม่พบโมเดล (`models/lgbm_congestion_forecaster.txt`)"))
         return
     test_feats: pd.DataFrame = t5.get("test_features", pd.DataFrame())
+    cams_df = meta_df.dropna(subset=["lat", "lon"]).sort_values("cam_id").reset_index(drop=True)
 
-    cams = sorted(int(c) for c in meta_df["cam_id"].tolist())
-    lbls = _cam_labels(meta_df)
     rain_lbls = {
-        "dry": tr("None", "ไม่ตก"),
         "light": tr("Light · 5", "ปรอย · 5"),
         "heavy": tr("Heavy · 15", "หนัก · 15"),
         "storm": tr("Storm · 30", "พายุ · 30"),
@@ -303,78 +289,82 @@ def _render_whatif(meta_df: pd.DataFrame, t5: dict[str, Any], booster_bundle: tu
     }
     day_lbls = {"Weekday": tr("Weekday", "วันธรรมดา"), "Weekend": tr("Weekend", "วันหยุด")}
 
+    # Sticky toolbar (`.st-key-wi-filters` in app.py): stays at the top while scrolling.
     with st.container(key="wi-filters"):
-        left, right = st.columns([1.0, 1.1], gap="large")
-        with left:
-            _filter_label(tr("Where & when", "ที่ไหน · เมื่อไร"))
-            cam = pick(st.selectbox, tr("Junction", "แยก"), cams, index=cams.index(913) if 913 in cams else 0,
-                       format_func=lambda c: lbls.get(c, str(c)), key="t3_sim_cam")
-            d1, d2 = st.columns([1.0, 1.4])
-            with d1:
-                daytype = pick(st.segmented_control, tr("Day", "วัน"), ["Weekday", "Weekend"],
-                               format_func=lambda d: day_lbls[d], key="t3_sim_daytype")
-            with d2:
-                hour = st.slider(tr("Time", "เวลา"), 6, 21, 17, format="%d:00", key="t3_sim_hr")
-        with right:
-            _filter_label(tr("Conditions", "สภาพตอนนี้"))
-            ci_now = st.slider(
-                tr("Traffic Score right now", "คะแนนรถติดตอนนี้"), 0, 100, 48, 2, key="t3_sim_ci",
-                help=tr("0 = empty road, 100 = gridlock. The forecast starts from this level.",
-                        "0 = ถนนโล่ง, 100 = ติดหนัก ใช้เป็นจุดเริ่มของการพยากรณ์"),
-            )
-            preset = pick(st.segmented_control, tr("Rain (mm/h)", "ฝน (mm/ชม.)"), list(rain_lbls), index=2,
+        c_day, c_hr, c_rain, c_mm = st.columns([1.5, 1.25, 2.3, 1.15], gap="medium", vertical_alignment="bottom")
+        with c_day:
+            daytype = pick(st.segmented_control, tr("Day", "วัน"), ["Weekday", "Weekend"],
+                           format_func=lambda d: day_lbls[d], key="t3_sim_daytype")
+        with c_hr:
+            hour = st.slider(tr("Time", "เวลา"), 6, 21, 17, format="%d:00", key="t3_sim_hr")
+        with c_rain:
+            preset = pick(st.segmented_control, tr("Rain (mm/h)", "ฝน (mm/ชม.)"), list(rain_lbls), index=1,
                           format_func=lambda k: rain_lbls[k], key="t3_rain_preset")
+        with c_mm:
             if preset == "custom":
-                rain_mm = float(st.slider(tr("Rainfall (mm/h)", "ปริมาณฝน (mm/ชม.)"), 0.0, 35.0, 10.0, 0.5, key="t3_sim_rain"))
+                rain_mm = float(st.slider(tr("Rainfall (mm/h)", "ปริมาณฝน (mm/ชม.)"), 0.5, 35.0, 10.0, 0.5, format="%.1f", key="t3_sim_rain"))
             else:
                 rain_mm = RAIN_PRESETS[preset]
 
     is_weekend = daytype == "Weekend"
-    _place_heading(meta_df, cam, lbls.get(cam, str(cam)),
-                   f"{day_lbls[daytype]} {hour:02d}:00 · {_rain_label(rain_mm)}")
-    res = run_what_if_forecast(
-        booster=booster, schema=schema, test_feats=test_feats, cam_id=cam, hour=hour,
-        congestion_t0=float(ci_now), rain_mm=rain_mm, contrast_std=DEFAULT_CONTRAST,
-        brightness_mean=105.0 if 6 <= hour <= 17 else 52.0, is_weekend=is_weekend,
-    )
-    dry = float(res["pred_dry_at_ci"])
-    wet = float(res["pred_simulated"])
-    diff = int(round(wet)) - int(round(dry))
+    all_ids = tuple(int(c) for c in cams_df["cam_id"])
+    with st.spinner(tr("Forecasting every camera…", "กำลังพยากรณ์ทุกกล้อง…")):
+        fc = _area_forecast(booster, schema, test_feats, all_ids, int(hour), float(rain_mm), is_weekend)
+    fc = fc.merge(cams_df[["cam_id", "district"]], on="cam_id", how="left")
 
-    # Results: three equal cards
-    if rain_mm <= 0:
-        impact_lbl = tr("No rain selected", "ยังไม่ได้เลือกฝน")
-    elif abs(diff) <= 1:
-        impact_lbl = tr("Barely changes traffic", "แทบไม่ทำให้รถติดเปลี่ยน")
+    c_map, c_res = st.columns([1.7, 1.0], gap="large")
+    with c_map:
+        hint_l, hint_r = st.columns([1, 0.22], vertical_alignment="center")
+        hint = tr(
+            "Drag on the map to circle where it rains. Switch to a box or pan in the map toolbar; double-click to clear.",
+            "ลากบนแผนที่เพื่อวงพื้นที่ที่ฝนตก เปลี่ยนเป็นกล่องหรือเลื่อนแผนที่ได้ที่แถบเครื่องมือมุมขวาบน ดับเบิลคลิกเพื่อล้าง",
+        )
+        hint_l.markdown(f"<div class='bkk-area-hint'>{html.escape(hint)}</div>", unsafe_allow_html=True)
+        hint_r.button(tr("Clear", "ล้าง"), icon=":material/ink_eraser:", on_click=_clear_area, key="t3_area_clear", width="stretch")
+        event = st.plotly_chart(
+            _area_map(cams_df), width="stretch", key=f"t3_area_map_{st.session_state.get('t3_area_ver', 0)}",
+            on_select="rerun", selection_mode=("lasso", "box"),
+            config={"scrollZoom": True, "displaylogo": False, "modeBarButtonsToRemove": ["toImage"]},
+        )
+
+    sel = _selected_cams(event)
+    whole_city = not sel
+    sub = fc if whole_city else fc[fc["cam_id"].isin(sel)]
+    dry, wet = float(sub["dry"].mean()), float(sub["rain"].mean())
+    add = float(sub["delta"].mean())
+    worst = sub.loc[sub["delta"].idxmax()]
+    worse_lvl = int(sum(_tier_idx(w) > _tier_idx(d) for d, w in zip(sub["dry"], sub["rain"])))
+    heavy_dry, heavy_wet = int((sub["dry"] >= 65).sum()), int((sub["rain"] >= 65).sum())
+    pct = abs(wet - dry) / max(dry, 1) * 100
+    if abs(add) < 0.05:
+        impact = tr("Barely changes traffic", "แทบไม่ทำให้รถติดเปลี่ยน")
     else:
-        impact_lbl = tr(f"{abs(wet - dry) / max(dry, 1) * 100:.0f}% {'more' if diff > 0 else 'less'} traffic", f"รถติด{'เพิ่มขึ้น' if diff > 0 else 'ลดลง'} {abs(wet - dry) / max(dry, 1) * 100:.0f}%")
-    _cards([
-        (tr("If it stays dry", "ถ้าฝนไม่ตก"), f"{dry:.0f}", _tier_name(dry),
-         tr("Forecast · next 30 min", "พยากรณ์ · 30 นาทีข้างหน้า"), DRY_COLOR),
-        (tr(f"With {_rain_label(rain_mm)}", f"กรณี{_rain_label(rain_mm)}"), f"{wet:.0f}", _tier_name(wet),
-         tr("Forecast · next 30 min", "พยากรณ์ · 30 นาทีข้างหน้า"), _ci_accent_color(wet)),
-        (tr("Rain adds", "ฝนทำให้เพิ่ม"), f"{diff:+d}", impact_lbl,
-         tr("Points on the 0–100 Traffic Score", "หน่วยเป็นคะแนนรถติด 0–100"), RAIN_COLOR),
-    ])
+        impact = tr(f"{pct:.1f}% {'more' if add > 0 else 'less'} traffic", f"รถติด{'เพิ่มขึ้น' if add > 0 else 'ลดลง'} {pct:.1f}%")
+    worst_name = place_labels(cams_df[cams_df["cam_id"] == worst["cam_id"]]).get(int(worst["cam_id"]), str(int(worst["cam_id"])))
 
-    _section(
-        tr("Where it lands", "อยู่ระดับไหน"),
-        tr(f"From {ci_now} now to {wet:.0f} in 30 min ({_tier_name(wet).lower()})",
-           f"จาก {ci_now} ตอนนี้ → {wet:.0f} ในอีก 30 นาที ({_tier_name(wet)})"),
+    with c_res:
+        _area_heading(sub, len(cams_df), whole_city, f"{day_lbls[daytype]} {hour:02d}:00 · {_rain_label(rain_mm)}")
+        _cards([
+            (tr("If it stays dry", "ถ้าฝนไม่ตก"), f"{dry:.0f}", _tier_name(dry),
+             tr("Average · next 30 min", "ค่าเฉลี่ย · อีก 30 นาที"), DRY_COLOR),
+            (tr("With the rain", "ถ้าฝนตก"), f"{wet:.0f}", _tier_name(wet),
+             tr("Average · next 30 min", "ค่าเฉลี่ย · อีก 30 นาที"), _ci_accent_color(wet)),
+            (tr("Rain adds", "ฝนทำให้เพิ่ม"), f"{add:+.1f}", impact,
+             tr(f"Most: {float(worst['delta']):+.1f} · {worst_name}", f"มากสุด {float(worst['delta']):+.1f} · {worst_name}"), RAIN_COLOR),
+            (tr("Get worse a level", "แย่ลงหนึ่งระดับขึ้นไป"), f"{worse_lvl}", tr(f"of {len(sub)} cameras", f"จาก {len(sub)} กล้อง"),
+             tr(f"Heavy or worse: {heavy_dry} → {heavy_wet}", f"หนาแน่นขึ้นไป: {heavy_dry} → {heavy_wet}"), "#D9786F"),
+        ], cls="bkk-types-2")
+    _how(
+        tr("How it's calculated", "คำนวณยังไง"),
+        tr(
+            "Each camera starts from its usual Traffic Score at that hour and day type. The AI forecasts the next 30 min "
+            "(average of +10, +20 and +30 min) twice: once dry, once with the chosen rain falling on the cameras in your area. "
+            "Cards show the average over those cameras; 'Rain adds' = with rain − dry, in points on the 0–100 score.",
+            "แต่ละกล้องเริ่มจากคะแนนรถติดปกติของชั่วโมงและประเภทวันนั้น AI พยากรณ์ 30 นาทีข้างหน้า (เฉลี่ย +10, +20, +30 นาที) "
+            "สองครั้ง คือไม่มีฝน และมีฝนตามที่เลือกตกบนกล้องในพื้นที่ที่วง การ์ดแสดงค่าเฉลี่ยของกล้องเหล่านั้น "
+            "'ฝนทำให้เพิ่ม' = มีฝน − ไม่มีฝน หน่วยเป็นคะแนนรถติด 0–100",
+        ),
     )
-    st.plotly_chart(_score_track(float(ci_now), dry, wet, rain_mm), width="stretch", config={"displayModeBar": False})
-
-    _section(
-        tr("Across the day", "ตลอดทั้งวัน"),
-        tr(f"Forecast for every hour on a usual {day_lbls[daytype].lower()} · shaded gap = effect of rain",
-           f"พยากรณ์ทุกชั่วโมงของ{day_lbls[daytype]}ปกติ · ช่องแรเงา = ผลจากฝน"),
-    )
-    prof = _day_profile(booster, schema, test_feats, cam, rain_mm, is_weekend)
-    st.plotly_chart(_day_chart(prof, hour, rain_mm), width="stretch")
-    st.caption(tr(
-        "Forecast = average Traffic Score over the next 10, 20 and 30 min. The daily view starts each hour from that junction's usual traffic.",
-        "ค่าพยากรณ์ = คะแนนรถติดเฉลี่ยของ 10, 20, 30 นาทีข้างหน้า · กราฟรายวันเริ่มจากระดับรถปกติของแยกนั้นในแต่ละชั่วโมง",
-    ))
 
 
 # =========================================================================
@@ -735,8 +725,8 @@ def _render_accuracy(meta_df, manifest_df, vc_df, analytics_df, t5) -> None:  # 
 def render_rain_whatif(meta_df, manifest_df, vc_df, analytics_df, ext_df, t4, t5, booster_bundle) -> None:  # noqa: ANN001
     page_header(
         tr("Rain what-if", "จำลองฝน"),
-        tr("Pick a junction, a time and how hard it rains — see the traffic 30 minutes ahead.",
-           "เลือกแยก เวลา และความแรงของฝน แล้วดูว่าอีก 30 นาทีรถจะติดแค่ไหน"),
+        tr("Circle where it rains on the map, pick a time and how hard — see how much worse traffic gets 30 minutes ahead.",
+           "วงพื้นที่ที่ฝนตกบนแผนที่ เลือกเวลาและความแรงของฝน แล้วดูว่าอีก 30 นาทีกล้องในพื้นที่นั้นจะติดเพิ่มเท่าไหร่"),
     )
     _render_whatif(meta_df, t5, booster_bundle)
 

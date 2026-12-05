@@ -506,3 +506,44 @@ def run_what_if_forecast(
         "weather_delta": round(pred_sim - pred_dry_at_ci, 2),
         "total_delta": round(pred_sim - pred_dry_typical, 2),
     }
+
+
+def run_area_what_if(
+    booster: lgb.Booster,
+    schema: dict[str, Any],
+    test_feats: pd.DataFrame,
+    cam_ids: list[int],
+    hour: int,
+    rain_mm: float,
+    contrast_std: float = 48.0,
+    brightness_mean: float = 115.0,
+    is_weekend: bool = False,
+) -> pd.DataFrame:
+    """t+30m forecast, dry vs rain, for many cameras in one model call.
+
+    Each camera starts from its own usual traffic at that hour (same as `run_what_if_forecast` with
+    `congestion_t0 = typical_ci_at_hour`). Returns cam_id, typical_ci, dry, rain, delta.
+    """
+    cam_ids = [int(c) for c in cam_ids]
+    if not cam_ids:
+        return pd.DataFrame(columns=["cam_id", "typical_ci", "dry", "rain", "delta"])
+    dry_bright = 115.0 if 6 <= hour <= 17 else 55.0
+    typical: list[float] = []
+    frames: list[pd.DataFrame] = []
+    for cid in cam_ids:
+        base = _build_what_if_row(schema, test_feats, cam_id=cid, hour=hour)
+        ci0 = float(base.get("congestion_t0", 35.0) or 35.0)
+        typical.append(ci0)
+        common = dict(base_row=base, schema=schema, hour=hour, congestion_t0=ci0, is_weekend=is_weekend)
+        frames.append(_row_to_model_df(_apply_time_and_scenario(**common, rain_mm=0.0, contrast_std=48.0, brightness_mean=dry_bright), schema))
+        frames.append(_row_to_model_df(_apply_time_and_scenario(**common, rain_mm=rain_mm, contrast_std=contrast_std, brightness_mean=brightness_mean), schema))
+    X = pd.concat(frames, ignore_index=True)
+    # Concatenating one-row frames can drop the category dtype; restore it with the model's categories.
+    cats_map = schema.get("categories", {})
+    for c in schema.get("categorical_features", []):
+        if c in X.columns:
+            X[c] = pd.Categorical(X[c].astype(str), categories=cats_map[c]) if cats_map.get(c) else X[c].astype("category")
+    pred = np.clip(booster.predict(X), 0.0, 100.0)
+    out = pd.DataFrame({"cam_id": cam_ids, "typical_ci": typical, "dry": pred[0::2], "rain": pred[1::2]})
+    out["delta"] = out["rain"] - out["dry"]
+    return out
