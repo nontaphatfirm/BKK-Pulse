@@ -112,6 +112,19 @@ def load_task04_tables() -> dict[str, pd.DataFrame]:
 
 
 @st.cache_data(show_spinner=False)
+def load_corridor_geometry() -> dict[str, list[dict[str, Any]]]:
+    """Road-following line per main road: {corridor: [{from, to, method, coords: [[lat, lon], ...]}, ...]}.
+
+    Built once by build_corridor_geometry.py (OSRM routes between neighbouring on-road cameras).
+    Empty dict if the file is missing — the map then joins cameras with straight segments.
+    """
+    p = DATA_DIR / "corridor_road_geometry.json"
+    if not p.is_file():
+        return {}
+    return json.loads(p.read_text(encoding="utf-8")).get("corridors", {})
+
+
+@st.cache_data(show_spinner=False)
 def load_task05_artifacts() -> dict[str, Any]:
     preds = _read_parquet_safe(DATA_DIR / "ml_forecast_predictions.parquet")
     if preds is not None:
@@ -171,6 +184,59 @@ def load_future_planner_oof() -> pd.DataFrame:
     df["cam_id"] = df["cam_id"].astype(int)
     df["timestamp"] = pd.to_datetime(df["timestamp"])
     return df
+
+
+@st.cache_data(show_spinner=False)
+def load_traffy_complaints() -> tuple[pd.DataFrame, str]:
+    """Individual geo-tagged Traffy Fondue complaints for the report list and the map layer.
+
+    Prefers the full Task 02 export (`data/traffy_complaints_near_cctv.parquet`, git-ignored), then the
+    committed dashboard-week extract (`data/traffy_complaints_dashboard_week.parquet`, 25–31 Aug), then the
+    Playwright sample. Returns `(frame, source)` where source is `"full"`, `"week"`, `"sample"` or `""`.
+    `problem_type` is `flood` / `traffic` / `other` (Task 02's `category_map.json`).
+    """
+    cols = [
+        "ticket_id", "timestamp", "type_raw", "problem_type", "status", "description", "lat", "lon",
+        "address", "photo_url", "after_photo", "note",  # only in the dashboard-week extract (share API)
+    ]
+    full = _read_parquet_safe(DATA_DIR / "traffy_complaints_near_cctv.parquet")
+    week = _read_parquet_safe(DATA_DIR / "traffy_complaints_dashboard_week.parquet")
+    if full is not None and not full.empty:
+        out, source = full.copy(), "full"
+    elif week is not None and not week.empty:
+        out, source = week.copy(), "week"
+    else:
+        sample_p = PROJECT_ROOT / "02_scraping_traffy_playwright" / "artifacts" / "playwright_filtered_complaints.json"
+        if not sample_p.is_file():
+            return pd.DataFrame(columns=cols), ""
+        out, source = pd.DataFrame(json.loads(sample_p.read_text(encoding="utf-8"))), "sample"
+    for c in cols:
+        if c not in out.columns:
+            out[c] = None
+    out = out[cols].dropna(subset=["lat", "lon"]).drop_duplicates("ticket_id")
+    out["timestamp"] = pd.to_datetime(out["timestamp"], errors="coerce")
+    out["lat"] = out["lat"].astype(float)
+    out["lon"] = out["lon"].astype(float)
+    # The geojson feed cuts descriptions at 255 characters; the week extract restores the full text from the share API
+    # where it can. Text still exactly 255 long was cut at the source, so say so instead of ending mid-word.
+    desc = out["description"].fillna("").astype(str)
+    out["description"] = desc.where(desc.str.len() != 255, desc + " …")
+    missing = out["problem_type"].isna()
+    if missing.any():
+        out.loc[missing, "problem_type"] = out.loc[missing, "type_raw"].map(_traffy_bucket)
+    return out.reset_index(drop=True), source
+
+
+_TRAFFY_CATEGORY_MAP = PROJECT_ROOT / "02_scraping_traffy_playwright" / "src" / "category_map.json"
+_TRAFFY_TAGS: dict[str, str] = (
+    json.loads(_TRAFFY_CATEGORY_MAP.read_text(encoding="utf-8")).get("tags", {}) if _TRAFFY_CATEGORY_MAP.is_file() else {}
+)
+
+
+def _traffy_bucket(raw_type: Any) -> str:
+    """Same rule as Task 02's `classify`: flood beats traffic beats other."""
+    buckets = {_TRAFFY_TAGS.get(t.strip(), "other") for t in str(raw_type or "").split(",") if t.strip()}
+    return "flood" if "flood" in buckets else ("traffic" if "traffic" in buckets else "other")
 
 
 def resolve_frame_image_path(
@@ -440,3 +506,88 @@ def run_what_if_forecast(
         "weather_delta": round(pred_sim - pred_dry_at_ci, 2),
         "total_delta": round(pred_sim - pred_dry_typical, 2),
     }
+
+
+# Measured rain effect → what-if. The forecaster leans almost entirely on the current traffic state
+# (rain columns ≈ 0.3% of its gain; training rain tops out ~14 mm/h), so changing only the rain columns
+# moves the forecast < 1 point. In reality rain shows up in the *current* state first, so the what-if raises
+# each camera's current Traffic Score by its measured rain effect and lets the model carry it 30 min ahead.
+RAIN_EFFECT_REF_MM = 1.0        # typical API rain while cameras see rain (mean 1.04 mm/h) → the measured effect
+RAIN_EFFECT_PRIOR_FRAMES = 30.0  # shrink cameras with few rainy frames toward the city-wide effect
+RAIN_SHOCK_BOUNDS = (-10.0, 40.0)
+
+
+def rain_effect_by_cam(rank_df: pd.DataFrame) -> dict[int, float]:
+    """Per-camera Traffic Score change while it rains (time-of-day matched vs dry), shrunk toward the city mean."""
+    if rank_df is None or rank_df.empty or "cam_id" not in rank_df.columns:
+        return {}
+    col = "delta_congestion_active_rain" if "delta_congestion_active_rain" in rank_df.columns else "delta_congestion_rain"
+    if col not in rank_df.columns:
+        return {}
+    eff = pd.to_numeric(rank_df[col], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+    n = (pd.to_numeric(rank_df["rain_frame_count"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+         if "rain_frame_count" in rank_df.columns else np.full(len(eff), RAIN_EFFECT_PRIOR_FRAMES))
+    city = float(np.average(eff, weights=n)) if n.sum() > 0 else float(eff.mean())
+    shrunk = (n * eff + RAIN_EFFECT_PRIOR_FRAMES * city) / (n + RAIN_EFFECT_PRIOR_FRAMES)
+    out = {int(c): round(float(v), 3) for c, v in zip(rank_df["cam_id"], shrunk)}
+    out[-1] = round(city, 3)  # fallback for cameras without a measurement
+    return out
+
+
+def rain_state_shock(effect: float, rain_mm: float) -> float:
+    """Extra current Traffic Score at `rain_mm` mm/h: the measured effect at ~1 mm/h, grown with log intensity.
+
+    Dips (rain thinning traffic) were only seen in light rain, so they are not extrapolated past it.
+    """
+    if rain_mm <= 0:
+        return 0.0
+    g = math.log1p(rain_mm) / math.log1p(RAIN_EFFECT_REF_MM)
+    if effect < 0:
+        g = min(g, 1.0)
+    return float(np.clip(effect * g, *RAIN_SHOCK_BOUNDS))
+
+
+def run_area_what_if(
+    booster: lgb.Booster,
+    schema: dict[str, Any],
+    test_feats: pd.DataFrame,
+    cam_ids: list[int],
+    hour: int,
+    rain_mm: float,
+    contrast_std: float = 48.0,
+    brightness_mean: float = 115.0,
+    is_weekend: bool = False,
+    rain_effects: dict[int, float] | None = None,
+) -> pd.DataFrame:
+    """t+30m forecast, dry vs rain, for many cameras in one model call.
+
+    Each camera starts from its own usual traffic at that hour (same as `run_what_if_forecast` with
+    `congestion_t0 = typical_ci_at_hour`). With `rain_effects` (see `rain_effect_by_cam`), the rain run also
+    starts from that traffic plus the camera's measured rain effect. Returns cam_id, typical_ci, dry, rain, delta.
+    """
+    cam_ids = [int(c) for c in cam_ids]
+    if not cam_ids:
+        return pd.DataFrame(columns=["cam_id", "typical_ci", "dry", "rain", "delta"])
+    effects = rain_effects or {}
+    dry_bright = 115.0 if 6 <= hour <= 17 else 55.0
+    typical: list[float] = []
+    frames: list[pd.DataFrame] = []
+    for cid in cam_ids:
+        base = _build_what_if_row(schema, test_feats, cam_id=cid, hour=hour)
+        ci0 = float(base.get("congestion_t0", 35.0) or 35.0)
+        typical.append(ci0)
+        shock = rain_state_shock(effects.get(cid, effects.get(-1, 0.0)), rain_mm) if effects else 0.0
+        ci_wet = float(np.clip(ci0 + shock, 0.0, 100.0))
+        common = dict(base_row=base, schema=schema, hour=hour, is_weekend=is_weekend)
+        frames.append(_row_to_model_df(_apply_time_and_scenario(**common, congestion_t0=ci0, rain_mm=0.0, contrast_std=48.0, brightness_mean=dry_bright), schema))
+        frames.append(_row_to_model_df(_apply_time_and_scenario(**common, congestion_t0=ci_wet, rain_mm=rain_mm, contrast_std=contrast_std, brightness_mean=brightness_mean), schema))
+    X = pd.concat(frames, ignore_index=True)
+    # Concatenating one-row frames can drop the category dtype; restore it with the model's categories.
+    cats_map = schema.get("categories", {})
+    for c in schema.get("categorical_features", []):
+        if c in X.columns:
+            X[c] = pd.Categorical(X[c].astype(str), categories=cats_map[c]) if cats_map.get(c) else X[c].astype("category")
+    pred = np.clip(booster.predict(X), 0.0, 100.0)
+    out = pd.DataFrame({"cam_id": cam_ids, "typical_ci": typical, "dry": pred[0::2], "rain": pred[1::2]})
+    out["delta"] = out["rain"] - out["dry"]
+    return out

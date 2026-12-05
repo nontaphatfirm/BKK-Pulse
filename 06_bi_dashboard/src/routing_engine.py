@@ -13,12 +13,12 @@ import pandas as pd
 def ci_to_traffic_color(ci: float) -> str:
     """Map Congestion Index (0-100) to Google-Maps style hex color."""
     if ci >= 75.0:
-        return "#ef4444"  # Red: Gridlock
+        return "#D9786F"  # Red: Gridlock
     if ci >= 65.0:
-        return "#f97316"  # Orange: Heavy
+        return "#E3A06F"  # Orange: Heavy
     if ci >= 40.0:
-        return "#eab308"  # Yellow: Moderate
-    return "#10b981"      # Green: Free Flow
+        return "#E6C77F"  # Yellow: Moderate
+    return "#8FBC94"      # Green: Free Flow
 
 
 def ci_to_status_badge(ci: float) -> str:

@@ -1,6 +1,9 @@
-"""Tab 2: Corridor Bottlenecks, Macro/Micro Tidal Wave & Urban Road Archetypes."""
+"""Main-road pages: when each road jams, inbound vs outbound flow (reversible lanes), and road types."""
 
 from __future__ import annotations
+
+import html
+import re
 
 import numpy as np
 import pandas as pd
@@ -8,7 +11,77 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-from i18n import tr
+from i18n import PAIR_NAMES, get_lang, pair_name, pick, road_name, road_type_name, tr
+from ui_helpers import DIVERGING_SCALE, ci_badge, page_header
+
+_GRID = "rgba(148,163,184,0.2)"
+PAIR_NAMES_EN = {k: v[0] for k, v in PAIR_NAMES.items()}  # CSV export stays in English
+# In & out of town page: blue = into the city, red = out of the city (lines, bars and heatmap alike).
+_IN_COL = "#7FA0C9"
+_OUT_COL = "#D9786F"
+_IN_OUT_SCALE = [[1.0 - pos, col] for pos, col in reversed(DIVERGING_SCALE)]  # +(in − out) → blue
+
+
+def _slot_end(t: str) -> str:
+    """'07:30' -> '08:00' (end of a 30-minute slot)."""
+    m = int(t[:2]) * 60 + int(t[3:]) + 30
+    return f"{m // 60:02d}:{m % 60:02d}"
+
+
+def _hour_tick(t: str) -> str:
+    return t if get_lang() == "en" else f"{int(t[:2])} น."
+
+
+def _hour_tick_range(t0: str, t1: str) -> str:
+    """'07:00', '09:30' -> '7:00–9:30' (Thai: '7:00–9:30 น.')."""
+    rng = f"{int(t0[:2])}:{t0[3:]}–{int(t1[:2])}:{t1[3:]}"
+    return rng if get_lang() == "en" else f"{rng} น."
+
+
+# Words that repeat on almost every camera name (the road is already chosen above), dropped for axis labels.
+_SHORT_EN = (
+    (r"\s*\(.*?\)", ""),  # any "(detail)"
+    (r"^(Footbridge|Pedestrian bridge)\s+(near|in front of|opposite|at)\s+", ""),
+    (r"^(In front of|Near|Entrance to|Opposite)\s+", ""),
+    (r"\s+on\s+[\w\s.-]+?\s+Road$", ""),
+    (r"\s+Road$", " Rd"),
+    (r"\bThe\s+", ""),
+    (r"\s+Branch\b", ""),
+    (r"\s+Roundabout\b", ""),
+    (r"\bHospital\b", "Hosp."),
+    (r"\bRatchadaphisek\b", "Ratchada"),
+    (r"\bNaradhiwas Rajanagarindra\b", "Naradhiwas"),
+    (r"\s+Intersection\b", " Jct"),
+)
+_SHORT_TH = (
+    (r"\s*\(.*?\)", ""),
+    (r"^สะพานลอย(ใกล้|หน้า|ที่|ตรงข้าม)?\s*", ""),
+    (r"^ปากซอย\s*", "ซอย"),
+    (r"^(หน้า|ใกล้|ตรงข้าม)\s*", ""),
+    (r"\s+ถนน.*$", ""),  # trailing "ถนน…" (road is already chosen above)
+    (r"ซอย\s*", "ซ."),
+    (r"^วงเวียน", ""),
+    (r"โรงพยาบาล", "รพ."),
+    (r"โรงเรียน", "รร."),
+    (r"รัชดาภิเษก", "รัชดาฯ"),
+    (r"นราธิวาสราชนครินทร์", "นราธิวาสฯ"),
+)
+
+
+# Axis labels where a shop/brand name reads poorly: show the road instead (cam_id -> (EN, TH)).
+_LABEL_OVERRIDES: dict[int, tuple[str, str]] = {
+    135: ("Ratchadaphisek Rd", "ถ.รัชดาภิเษก"),  # "Footbridge in front of Toyota Sure"
+}
+
+
+def _short_place(name: str, max_len: int = 24) -> str:
+    """'Footbridge near Soi Ratchadaphisek 3 on Ratchadaphisek Road' -> 'Soi Ratchada 3'."""
+    rules = _SHORT_TH if re.search(r"[฀-๿]", name) else _SHORT_EN
+    out = name.strip()
+    for pat, rep in rules:
+        out = re.sub(pat, rep, out).strip()
+    out = out or name.strip()
+    return out if len(out) <= max_len else out[: max_len - 1].rstrip() + "…"
 
 
 def _find_crossover_hours(hours: np.ndarray, diff: np.ndarray) -> list[float]:
@@ -28,228 +101,65 @@ def _fmt_hour_hm(hr_float: float) -> str:
     return f"{tot_m // 60:02d}:{tot_m % 60:02d}"
 
 
-def _render_corridor_period_profile(sub_h: pd.DataFrame, piv: pd.DataFrame, order_lbls: list[str]) -> None:
-    """Render Morning vs Midday vs Evening spatial profile with zoomed scale and delta mode."""
-    period_labels = {
-        "morn": tr("🌅 Morning (07:00–09:30)", "🌅 เช้า (07:00–09:30)"),
-        "mid": tr("☀️ Midday (11:00–14:30)", "☀️ กลางวัน (11:00–14:30)"),
-        "eve": tr("🌆 Evening (16:30–19:30)", "🌆 เย็น (16:30–19:30)"),
-    }
-    mode_labels = {
-        "zoomed_ci": tr("🔍 Zoomed CI Scale", "🔍 สเกลละเอียดตามช่วงข้อมูล (CI)"),
-        "delta_midday": tr("📊 Delta vs Midday (Δ)", "📊 เทียบส่วนต่างจากกลางวัน (Δ จากกลางวัน)"),
-    }
-
-    hdr_l, hdr_r = st.columns([1.35, 1.45])
-    with hdr_l:
-        st.markdown(tr("**Corridor Bottleneck Profile: Morning vs Midday vs Evening**", "**โปรไฟล์คอขวดตามแนวถนน: เช้า vs กลางวัน vs เย็น**"))
-        st.caption(
-            tr(
-                "Peaks mark recurring bottlenecks · Vertical grey bars highlight the spread across time periods.",
-                "เส้นที่พุ่งสูงตรงแยกไหน = แยกนั้นเป็นคอขวดประจำช่วงเวลานั้น · ขีดเทาแนวตั้ง = ระยะห่างความต่างของช่วงเวลา",
-            )
-        )
-    prof_mode = hdr_r.radio(
-        tr("Profile View Mode", "โหมดแสดงผลโปรไฟล์"),
-        ["zoomed_ci", "delta_midday"],
-        index=0,
-        format_func=lambda k: mode_labels[k],
-        horizontal=True,
-        key="t2_prof_mode",
-        label_visibility="collapsed",
-    )
-
-    windows = (
-        ("morn", 420, 570),
-        ("mid", 660, 870),
-        ("eve", 990, 1170),
-    )
-    prof_rows: list[pd.DataFrame] = []
-    for p_key, min_lo, min_hi in windows:
-        win_df = (
-            sub_h[(sub_h["min_day"] >= min_lo) & (sub_h["min_day"] <= min_hi)]
-            .groupby("cam_id", as_index=False)["congestion_index"]
-            .mean()
-        )
-        win_df["period_key"] = p_key
-        prof_rows.append(win_df)
-
-    prof_all = pd.concat(prof_rows, ignore_index=True)
-    cam_lbl_lookup = piv[["cam_id", "cam_lbl", "corridor_order"]].drop_duplicates()
-    prof_all = prof_all.merge(cam_lbl_lookup, on="cam_id", how="inner").sort_values("corridor_order")
-    if prof_all.empty:
-        st.info(tr("No period profile data found for this corridor.", "ไม่พบข้อมูลโปรไฟล์รายช่วงเวลาสำหรับสายนี้"))
-        return
-
-    prof_piv = prof_all.pivot(index="cam_lbl", columns="period_key", values="congestion_index").reindex(index=order_lbls)
-    present_cols = [c for c in ("morn", "mid", "eve") if c in prof_piv.columns]
-    if not present_cols:
-        st.info(tr("No period profile data found for this corridor.", "ไม่พบข้อมูลโปรไฟล์รายช่วงเวลาสำหรับสายนี้"))
-        return
-
-    spread_series = prof_piv[present_cols].max(axis=1) - prof_piv[present_cols].min(axis=1)
-    top_spread_cam = str(spread_series.idxmax()) if spread_series.notna().any() else ""
-    top_spread_val = float(spread_series.max()) if spread_series.notna().any() else 0.0
-
-    if prof_mode == "zoomed_ci":
-        vals = prof_all["congestion_index"].to_numpy(dtype=float)
-        vals = vals[np.isfinite(vals)]
-        vmin = float(np.min(vals)) if len(vals) else 0.0
-        vmax = float(np.max(vals)) if len(vals) else 95.0
-        y_lo = max(0, int(np.floor((vmin - 4.0) / 5.0) * 5))
-        y_hi = min(100, int(np.ceil((vmax + 5.0) / 5.0) * 5))
-        if y_hi - y_lo < 20:
-            y_hi = min(100, y_lo + 20)
-            if y_hi - y_lo < 20:
-                y_lo = max(0, y_hi - 20)
-
-        fig_prof = go.Figure()
-        seg_x: list[str | None] = []
-        seg_y: list[float | None] = []
-        for cam_lbl in prof_piv.index:
-            row_vals = prof_piv.loc[cam_lbl, present_cols].dropna()
-            if len(row_vals) >= 2:
-                seg_x.extend([cam_lbl, cam_lbl, None])
-                seg_y.extend([float(row_vals.min()), float(row_vals.max()), None])
-        if seg_x:
-            fig_prof.add_trace(
-                go.Scatter(
-                    x=seg_x,
-                    y=seg_y,
-                    mode="lines",
-                    line=dict(color="rgba(148,163,184,0.55)", width=3),
-                    hoverinfo="skip",
-                    showlegend=False,
-                )
-            )
-
-        trace_styles = (
-            ("morn", "#f59e0b", "solid", 2.8, 8),
-            ("mid", "#10b981", "dash", 2.0, 7),
-            ("eve", "#ef4444", "solid", 2.8, 8),
-        )
-        for p_key, col, dash_s, lw, msz in trace_styles:
-            if p_key in prof_piv.columns:
-                p_lbl = period_labels[p_key]
-                fig_prof.add_trace(
-                    go.Scatter(
-                        x=prof_piv.index.tolist(),
-                        y=prof_piv[p_key].tolist(),
-                        mode="lines+markers",
-                        name=p_lbl,
-                        line=dict(color=col, width=lw, dash=dash_s),
-                        marker=dict(size=msz),
-                        hovertemplate="%{y:.1f} CI<extra>" + p_lbl + "</extra>",
-                    )
-                )
-
-        if y_hi >= 75 >= y_lo:
-            fig_prof.add_hline(y=75, line_dash="dot", line_color="#ef4444", annotation_text=tr("Gridlock 75+", "วิกฤต 75+"))
-
-        fig_prof.update_layout(
-            height=440,
-            margin=dict(l=10, r=10, t=22, b=10),
-            hovermode="x unified",
-            xaxis_title=tr("Intersections (Inner City → Outer Suburbs)", "เรียงแยกจากในเมือง → นอกเมือง"),
-            xaxis_tickangle=-25,
-            yaxis=dict(
-                range=[y_lo, y_hi],
-                dtick=5,
-                showgrid=True,
-                gridcolor="rgba(148,163,184,0.25)",
-                title=tr("Mean Congestion Index (CI)", "คะแนนรถติดเฉลี่ย (CI)"),
-            ),
-            legend=dict(orientation="h", y=1.12),
-        )
-        st.plotly_chart(fig_prof, use_container_width=True)
-        spread_note = (
-            tr(
-                f" · Largest time-of-day swing: **`{top_spread_cam}`** (`{top_spread_val:.1f} CI` spread)",
-                f" · แยกที่ช่วงเช้า–กลางวัน–เย็นต่างกันสุด: **`{top_spread_cam}`** (ห่าง `{top_spread_val:.1f} CI`)",
-            )
-            if top_spread_cam
-            else ""
-        )
-        st.caption(
-            tr(
-                f"📏 Auto-zoomed Y-axis to **`{y_lo}–{y_hi} CI`** (5-pt grid) to reveal period separation{spread_note}",
-                f"📏 ปรับสเกลแกน Y อัตโนมัติอยู่ที่ **`{y_lo}–{y_hi} CI`** (ขีดละ 5 คะแนน) เพื่อขับเน้นความต่างระหว่างช่วงเวลา{spread_note}",
-            )
-        )
-    else:
-        if "mid" not in prof_piv.columns:
-            st.info(tr("Midday baseline (11:00–14:30) unavailable for this corridor.", "ไม่มีข้อมูลช่วงกลางวัน (11:00–14:30) สำหรับเทียบส่วนต่างในสายนี้"))
-            return
-        delta_df = prof_piv.dropna(subset=["mid"]).copy()
-        if delta_df.empty:
-            st.info(tr("Midday baseline (11:00–14:30) unavailable for this corridor.", "ไม่มีข้อมูลช่วงกลางวัน (11:00–14:30) สำหรับเทียบส่วนต่างในสายนี้"))
-            return
-
-        fig_delta = go.Figure()
-        bar_vals: list[float] = []
-        for p_key, bar_name, col in (
-            ("morn", tr("🌅 Morning − Midday", "🌅 เช้า − กลางวัน"), "#f59e0b"),
-            ("eve", tr("🌆 Evening − Midday", "🌆 เย็น − กลางวัน"), "#ef4444"),
-        ):
-            if p_key in delta_df.columns:
-                diff_s = delta_df[p_key] - delta_df["mid"]
-                bar_vals.extend(diff_s.dropna().tolist())
-                fig_delta.add_trace(
-                    go.Bar(
-                        x=delta_df.index.tolist(),
-                        y=diff_s.tolist(),
-                        name=bar_name,
-                        marker_color=col,
-                        hovertemplate="%{y:+.1f} CI<extra>" + bar_name + "</extra>",
-                    )
-                )
-
-        max_abs = max((abs(v) for v in bar_vals), default=10.0)
-        dtick_val = 2 if max_abs <= 15.0 else 5
-        fig_delta.add_hline(y=0, line_width=1.4, line_color="#64748b", annotation_text=tr("Midday Baseline (0)", "ฐานกลางวัน (0)"))
-        fig_delta.update_layout(
-            height=440,
-            barmode="group",
-            margin=dict(l=10, r=10, t=22, b=10),
-            hovermode="x unified",
-            xaxis_title=tr("Intersections (Inner City → Outer Suburbs)", "เรียงแยกจากในเมือง → นอกเมือง"),
-            xaxis_tickangle=-25,
-            yaxis=dict(
-                dtick=dtick_val,
-                showgrid=True,
-                gridcolor="rgba(148,163,184,0.25)",
-                title=tr("Delta vs Midday (Δ CI)", "ส่วนต่างจากช่วงกลางวัน (Δ CI)"),
-            ),
-            legend=dict(orientation="h", y=1.12),
-        )
-        st.plotly_chart(fig_delta, use_container_width=True)
-        st.caption(
-            tr(
-                "📊 Comparing **Peak Hour − Midday Baseline (11:00–14:30)** per camera — positive (+) = peak surge, negative (−) = lighter than midday.",
-                "📊 เทียบ **ชั่วโมงเร่งด่วน − ฐานกลางวัน (11:00–14:30)** ของแต่ละแยกโดยตรง — ค่าบวก (+) = รถติดพุ่งกว่ากลางวัน · ค่าลบ (−) = โล่งกว่ากลางวัน",
-            )
-        )
+# Same rule as stage 04 (analyze_corridor_and_tidal.py): one side clearly heavier and actually jammed.
+_TIDAL_IMBALANCE_MIN = 0.40
+_TIDAL_JAM_MIN = 40.0
+_LANE_MIN_WINDOW = 30  # minutes — shorter blips aren't worth switching a lane for
+_LANE_MAX_GAP = 20  # minutes — one missing 10-min slot doesn't split a window
 
 
-def render_tab2(t4: dict[str, pd.DataFrame]) -> None:
+def _reversible_schedule(fb_sub: pd.DataFrame) -> pd.DataFrame:
+    """Time windows when each camera pair should open a reversible lane, on a typical day.
+
+    Averages each 10-minute slot over the days given, flags slots where one direction is clearly heavier
+    (|imbalance| > 0.40) and jammed (score >= 40), then merges consecutive same-direction slots into windows.
+    Returns pair_id, direction ('in' / 'out'), start_min, end_min, peak (worst score on the heavy side).
+    """
+    cols = ["pair_id", "direction", "start_min", "end_min", "peak"]
+    if fb_sub.empty:
+        return pd.DataFrame(columns=cols)
+    g = fb_sub.groupby(["pair_id", "time_bin"], as_index=False)[["congestion_inbound", "congestion_outbound"]].mean()
+    g["m"] = g["time_bin"].str[:2].astype(int) * 60 + g["time_bin"].str[3:].astype(int)
+    g = g[g["m"] < 21 * 60]
+    c_in, c_out = g["congestion_inbound"], g["congestion_outbound"]
+    imb = (c_in - c_out) / (c_in + c_out + 1e-6)
+    jammed = np.maximum(c_in, c_out) >= _TIDAL_JAM_MIN
+    g["dir"] = np.where(jammed & (imb > _TIDAL_IMBALANCE_MIN), "in", np.where(jammed & (imb < -_TIDAL_IMBALANCE_MIN), "out", ""))
+    g["heavy"] = np.where(g["dir"] == "in", c_in, c_out)
+
+    rows: list[dict] = []
+    for pair, s in g[g["dir"] != ""].sort_values("m").groupby("pair_id"):
+        cur: dict | None = None
+        for r in s.itertuples():
+            if cur and r.dir == cur["direction"] and r.m - cur["last"] <= _LANE_MAX_GAP:
+                cur["last"], cur["peak"] = r.m, max(cur["peak"], r.heavy)
+            else:
+                if cur:
+                    rows.append(cur)
+                cur = {"pair_id": pair, "direction": r.dir, "start_min": r.m, "last": r.m, "peak": r.heavy}
+        if cur:
+            rows.append(cur)
+    out = pd.DataFrame(rows, columns=[*cols, "last"])
+    out["end_min"] = out["last"] + 10
+    out = out[out["end_min"] - out["start_min"] >= _LANE_MIN_WINDOW]
+    return out[cols].sort_values(["pair_id", "start_min"]).reset_index(drop=True)
+
+
+def _hm(m: int) -> str:
+    return f"{int(m) // 60:02d}:{int(m) % 60:02d}"
+
+
+def _render(t4: dict[str, pd.DataFrame], view: str) -> None:
     heatmap_df = t4.get("corridor_spacetime_heatmap", pd.DataFrame())
     corridor_order_df = t4.get("corridor_camera_order", pd.DataFrame())
     macro_df = t4.get("macro_directional_flow", pd.DataFrame())
     fb_df = t4.get("footbridge_tidal_flow", pd.DataFrame())
     clust_df = t4.get("camera_clusters_pca", pd.DataFrame())
 
-    sub1, sub2, sub3 = st.tabs(
-        [
-            tr("🔥 Corridor Waves & Bottlenecks", "🔥 คลื่นรถติด & คอขวดรายถนน"),
-            tr("🔄 Tidal Flow & Reversible Lanes", "🔄 คลื่นเข้า-ออกเมือง & เลนสวน"),
-            tr("🧭 4 Urban Road Archetypes", "🧭 ประเภทถนน 4 สไตล์"),
-        ]
-    )
-
     # -------------------------------------------------------------------------
     # Sub-Tab 1: Corridor Space-Time Heatmap (30-min smoothed + Surge mode)
     # -------------------------------------------------------------------------
-    with sub1:
+    if view == "waves":
         if not heatmap_df.empty:
             corridor_counts = (
                 heatmap_df.groupby("corridor")["cam_id"]
@@ -257,46 +167,32 @@ def render_tab2(t4: dict[str, pd.DataFrame]) -> None:
                 .sort_values(ascending=False)
             )
             corridors = corridor_counts.index.tolist()
-            hm_mode_labels = {
-                "surge": tr("🌊 Relative Peak Wave (Surge Δ)", "🌊 คลื่นพีคเทียบปกติของแยก (Surge Δ)"),
-                "raw_ci": tr("🔥 Observed CI (0–100)", "🔥 คะแนนรถติดจริง (CI 0–100)"),
-            }
-
-            corr_opt_labels = {
-                c: tr(f"{c} ({int(corridor_counts[c])} cams)", f"{c} ({int(corridor_counts[c])} กล้อง)")
-                for c in corridors
-            }
+            corr_opt_labels = {c: f"{road_name(c)} · {int(corridor_counts[c])} " + tr("cameras", "กล้อง") for c in corridors}
             day_opt_labels = {
-                "Weekday": tr("Weekday (Mon–Fri)", "วันทำงาน (จ.–ศ.)"),
-                "Weekend": tr("Weekend (Sat–Sun)", "วันหยุด (ส.–อา.)"),
+                "Weekday": tr("Weekday", "วันทำงาน"),
+                "Weekend": tr("Weekend", "วันหยุด"),
             }
-            with st.container(border=True):
-                c1, c2, c3 = st.columns([1.45, 0.95, 1.4])
-                sel_corr = c1.selectbox(
-                    tr("Select Major Corridor", "เลือกถนนสายหลัก"),
+            # Compact filter card: sized to its two controls instead of spanning the page.
+            with st.container(
+                border=True, horizontal=True, width="content", gap="medium",
+                vertical_alignment="bottom", key="t2-filters",
+            ):
+                # pick() (not a bare selectbox) keeps the choice valid when the language flips:
+                # a plain selectbox sends back the old-language label, which matches no option.
+                sel_corr = pick(
+                    st.selectbox,
+                    tr("Road", "ถนน"),
                     corridors,
-                    index=0,
                     format_func=lambda c: corr_opt_labels.get(c, str(c)),
                     key="t2_corr",
+                    width=380,
                 )
-                day_type = c2.radio(
-                    tr("Day Regime", "ประเภทวัน"),
+                day_type = pick(
+                    st.segmented_control,
+                    tr("Day", "วัน"),
                     ["Weekday", "Weekend"],
                     format_func=lambda d: day_opt_labels[d],
-                    horizontal=True,
                     key="t2_daytype",
-                )
-                hm_mode = c3.radio(
-                    tr("Color Scale Mode", "มุมมองสี"),
-                    ["surge", "raw_ci"],
-                    index=0,
-                    format_func=lambda k: hm_mode_labels[k],
-                    horizontal=True,
-                    key="t2_hm_mode",
-                    help=tr(
-                        "Surge Δ subtracts each camera's daily mean so simultaneous corridor waves stand out clearly.",
-                        "Surge Δ = หักค่าเฉลี่ยของแต่ละแยกออก เพื่อขับเน้นช่วงเวลาที่รถติดลามพร้อมกันหลายแยกให้เห็นชัด",
-                    ),
                 )
             is_wknd = day_type == "Weekend"
 
@@ -315,17 +211,44 @@ def render_tab2(t4: dict[str, pd.DataFrame]) -> None:
                 else:
                     sub_h["cum_dist_km"] = np.nan
 
-                def _cam_axis_label(r: pd.Series) -> str:
-                    dist_txt = f"{r['cum_dist_km']:.1f}km · " if pd.notna(r["cum_dist_km"]) else ""
-                    dir_tag = " [In]" if r["direction"] == "Inbound" else (" [Out]" if r["direction"] == "Outbound" else "")
-                    return f"{dist_txt}C{int(r['cam_id'])}{dir_tag} {str(r['location_en'])[:18]}"
+                th_names = (
+                    corridor_order_df.drop_duplicates("cam_id").set_index("cam_id")["location_th"].to_dict()
+                    if get_lang() == "th" and "location_th" in corridor_order_df.columns
+                    else {}
+                )
+
+                def _full_name(r: pd.Series) -> str:  # row is indexed by cam_id (see below)
+                    name = str(th_names.get(int(r.name)) or r["location_en"])
+                    return re.sub(r"\s*\(.*?\)\s*$", "", name).strip()  # drop trailing "(...)" detail
+
+                def _cam_detail(r: pd.Series) -> str:
+                    return {"Inbound": tr("Inbound (into town)", "ขาเข้าเมือง"), "Outbound": tr("Outbound (out of town)", "ขาออกเมือง")}.get(str(r["direction"]), "")
 
                 piv = (
                     sub_h.groupby(["corridor_order", "cam_id", "location_en", "direction", "cum_dist_km", "slot_min", "time_30m"], as_index=False, dropna=False)["congestion_index"]
                     .mean()
                     .sort_values(["corridor_order", "slot_min"])
                 )
-                piv["cam_lbl"] = piv.apply(_cam_axis_label, axis=1)
+                cam_rows = piv.drop_duplicates("cam_id").set_index("cam_id")
+                # Axis label = short place name + ↓ inbound / ↑ outbound; camera number and full name go in the hover.
+                def _cam_axis_label(r: pd.Series) -> str:
+                    arrow = " ↓" if r["direction"] == "Inbound" else (" ↑" if r["direction"] == "Outbound" else "")
+                    override = _LABEL_OVERRIDES.get(int(r.name))
+                    place = tr(*override) if override else _short_place(_full_name(r))
+                    return place + arrow
+
+                cam_rows = cam_rows.sort_values("corridor_order")
+                cam_lbl_map = cam_rows.apply(_cam_axis_label, axis=1)
+                # Several cameras at one junction can end up with the same label: number them (1), (2), … along the road.
+                dup = cam_lbl_map.duplicated(keep=False)
+                if dup.any():
+                    nth = cam_lbl_map[dup].groupby(cam_lbl_map[dup]).cumcount() + 1
+                    cam_lbl_map[dup] = [f"{lbl} ({n})" for lbl, n in zip(cam_lbl_map[dup], nth)]
+                piv["cam_lbl"] = piv["cam_id"].map(cam_lbl_map)
+                # Camera number + full place name, and direction, per axis label — for hover text in both charts.
+                cam_info = {
+                    cam_lbl_map[cid]: (f"C{cid} · {_full_name(r)}", _cam_detail(r)) for cid, r in cam_rows.iterrows()
+                }
                 order_lbls = piv[["corridor_order", "cam_lbl"]].drop_duplicates().sort_values("corridor_order")["cam_lbl"].tolist()
                 time_cols = [f"{m // 60:02d}:{m % 60:02d}" for m in range(360, 1260, 30)]
 
@@ -340,93 +263,157 @@ def render_tab2(t4: dict[str, pd.DataFrame]) -> None:
                 else:
                     peak_cam_lbl, peak_time_lbl, peak_val = order_lbls[0], "17:30", 0.0
 
-                x_lbl = tr("Time (30-min Bins)", "เวลา (ทุก 30 นาที)")
-                y_lbl = tr("Camera Position (Inner City → Outer Suburbs)", "ตำแหน่งกล้อง (เรียงจากในเมือง → นอกเมือง)")
-                if hm_mode == "surge":
-                    mat_plot = mat_ci.sub(mat_ci.mean(axis=1), axis=0)
-                    arr_p = mat_plot.to_numpy(dtype=float)
-                    zmax_d = max(12.0, float(np.nanmax(np.abs(arr_p))) if np.isfinite(arr_p).any() else 15.0)
-                    fig_hm = px.imshow(
-                        mat_plot,
-                        aspect="auto",
-                        color_continuous_scale="RdBu_r",
-                        zmin=-zmax_d,
-                        zmax=zmax_d,
-                        labels=dict(x=x_lbl, y=y_lbl, color=tr("Surge (±CI)", "ต่างจากปกติ (±CI)")),
-                        height=390,
-                    )
-                else:
-                    fig_hm = px.imshow(
-                        mat_ci,
-                        aspect="auto",
-                        color_continuous_scale="YlOrRd",
-                        zmin=15,
-                        zmax=75,
-                        labels=dict(x=x_lbl, y=y_lbl, color=tr("Congestion (CI)", "คะแนนรถติด (CI)")),
-                        height=390,
-                    )
+                pts = tr("pts", "คะแนน")
+                mat_plot = mat_ci.sub(mat_ci.mean(axis=1), axis=0)
+                arr_p = mat_plot.to_numpy(dtype=float)
+                zmax_d = max(12.0, float(np.nanmax(np.abs(arr_p))) if np.isfinite(arr_p).any() else 15.0)
+                fig_hm = px.imshow(
+                    mat_plot,
+                    aspect="auto",
+                    color_continuous_scale=DIVERGING_SCALE,
+                    zmin=-zmax_d,
+                    zmax=zmax_d,
+                )
+                cbar = dict(
+                    title=dict(text=tr("vs this spot's<br>daily average", "เทียบค่าเฉลี่ย<br>ทั้งวันของจุดนั้น"), side="top"),
+                    tickvals=[-zmax_d * 0.8, 0, zmax_d * 0.8],
+                    ticktext=[tr("Quieter", "โล่งกว่า"), tr("Usual", "ปกติ"), tr("Busier", "ติดกว่า")],
+                )
+                cbar.update(thickness=14, len=0.9, outlinewidth=0)
 
-                for t_ref in ("07:00", "09:30", "16:30", "19:30"):
-                    if t_ref in time_cols:
-                        fig_hm.add_vline(x=time_cols.index(t_ref), line_dash="dot", line_color="rgba(15,23,42,0.45)", line_width=1)
+                # Hover per cell: camera + place name, direction, time window, score + tier, vs its own average.
+                row_avg = np.nanmean(arr_ci, axis=1)
+                custom = np.empty(arr_ci.shape + (5,), dtype=object)
+                for i, lbl in enumerate(order_lbls):
+                    nm, detail = cam_info.get(lbl, (lbl, ""))
+                    for j, t in enumerate(time_cols):
+                        v = arr_ci[i, j]
+                        ok = np.isfinite(v)
+                        custom[i, j] = (
+                            nm,
+                            detail,
+                            f"{t}–{_slot_end(t)}",
+                            f"{v:.0f}/100 · {ci_badge(v)}" if ok else tr("no data", "ไม่มีข้อมูล"),
+                            f"{v - row_avg[i]:+.0f} {pts}" if ok and np.isfinite(row_avg[i]) else "–",
+                        )
+                fig_hm.update_traces(
+                    customdata=custom,
+                    hovertemplate=(
+                        "<b>%{customdata[0]}</b><br><span style='color:#94a3b8'>%{customdata[1]}</span><br>"
+                        + tr("Time", "เวลา") + ": %{customdata[2]}<br>"
+                        + tr("Traffic score", "คะแนนรถติด") + ": %{customdata[3]}<br>"
+                        + tr("vs its daily average", "เทียบค่าเฉลี่ยทั้งวัน") + ": %{customdata[4]}"
+                        + "<extra></extra>"
+                    ),
+                )
 
+                # Rush-hour windows, styled like the page's active segmented-control pill (sand tint + sand outline):
+                # a thin sand frame on a soft dark halo (readable on light and dark cells) and a sand-tinted label chip.
+                sand = "#D4A574"
+                halo_col = "rgba(28,28,30,0.55)"
+                for t0, t1, name_txt in (
+                    ("07:00", "09:30", tr("Morning rush", "เร่งด่วนเช้า")),
+                    ("16:30", "19:30", tr("Evening rush", "เร่งด่วนเย็น")),
+                ):
+                    if t0 in time_cols and t1 in time_cols:
+                        x0, x1 = time_cols.index(t0) - 0.5, time_cols.index(t1) - 0.5
+                        for col, width in ((halo_col, 5), (sand, 2)):
+                            fig_hm.add_shape(
+                                type="rect", xref="x", yref="paper", x0=x0, x1=x1, y0=0, y1=1,
+                                line=dict(color=col, width=width), fillcolor="rgba(0,0,0,0)", layer="above",
+                            )
+                        fig_hm.add_annotation(
+                            x=(x0 + x1) / 2, y=1, xref="x", yref="paper", yanchor="bottom", yshift=10, showarrow=False,
+                            text=(
+                                f"<b>{name_txt}</b><br>"
+                                f"<span style='font-size:13px;color:rgba(245,245,247,0.78)'>{_hour_tick_range(t0, t1)}</span>"
+                            ),
+                            font=dict(size=16, color="#E8C9A6"),
+                            bgcolor="rgba(212,165,116,0.22)",
+                            bordercolor="rgba(212,165,116,0.55)",
+                            borderwidth=1,
+                            borderpad=7,
+                        )
+
+                day_txt = day_opt_labels[day_type].lower() if get_lang() == "en" else day_opt_labels[day_type]
+                peak_name = cam_info.get(peak_cam_lbl, (peak_cam_lbl, ""))[0]
+                star_hover = tr(
+                    "<b>★ Worst jam on this road</b><br>"
+                    f"The most congested spot and half-hour on an average {day_txt}.<br><br>"
+                    f"Where: {peak_name}<br>"
+                    f"When: {peak_time_lbl}–{_slot_end(peak_time_lbl)}<br>"
+                    f"Traffic score: {peak_val:.0f}/100 · {ci_badge(peak_val)}<br>"
+                    "<span style='color:#94a3b8'>Tip: avoid this spot around this time.</span><extra></extra>",
+                    "<b>★ จุดที่ติดหนักที่สุดของถนนนี้</b><br>"
+                    f"จุดและช่วงครึ่งชั่วโมงที่รถติดที่สุดใน{day_txt}โดยเฉลี่ย<br><br>"
+                    f"ที่ไหน: {peak_name}<br>"
+                    f"เมื่อไหร่: {peak_time_lbl}–{_slot_end(peak_time_lbl)} น.<br>"
+                    f"คะแนนรถติด: {peak_val:.0f}/100 · {ci_badge(peak_val)}<br>"
+                    "<span style='color:#94a3b8'>แนะนำ: เลี่ยงจุดนี้ในช่วงเวลานี้</span><extra></extra>",
+                )
                 fig_hm.add_trace(
                     go.Scatter(
                         x=[peak_time_lbl],
                         y=[peak_cam_lbl],
-                        mode="markers+text",
-                        text=[tr("★ Bottleneck #1", "★ คอขวด #1")],
-                        textposition="top center",
-                        textfont=dict(color="#111827", size=11),
-                        marker=dict(symbol="star", size=14, color="#facc15", line=dict(color="#111827", width=1.2)),
-                        showlegend=False,
-                        hovertemplate=tr(
-                            f"Peak Bottleneck: {peak_cam_lbl}<br>Time {peak_time_lbl} ({peak_val:.0f} CI)<extra></extra>",
-                            f"คอขวดหนักสุด: {peak_cam_lbl}<br>เวลา {peak_time_lbl} ({peak_val:.0f} CI)<extra></extra>",
-                        ),
+                        mode="markers",
+                        marker=dict(symbol="star", size=20, color="#E6C77F", line=dict(color="#111827", width=1.5)),
+                        name=tr("Worst jam", "ติดหนักสุด"),
+                        showlegend=True,
+                        hovertemplate=star_hover,
+                        hoverlabel=dict(bgcolor="#1C1C1E", bordercolor="#E6C77F", font=dict(color="#F5F5F7", size=13)),
                     )
                 )
-                fig_hm.update_layout(margin=dict(l=10, r=10, t=12, b=10))
 
-                cam_morn = sub_h[(sub_h["min_day"] >= 420) & (sub_h["min_day"] <= 570)]["congestion_index"].mean()
-                cam_eve = sub_h[(sub_h["min_day"] >= 990) & (sub_h["min_day"] <= 1170)]["congestion_index"].mean()
-                rush_txt = (
-                    tr(f"Evening peak heavier than morning ({cam_eve:.0f} vs {cam_morn:.0f} CI)", f"ช่วงเย็นหนักกว่าเช้า ({cam_eve:.0f} vs {cam_morn:.0f} CI)")
-                    if cam_eve >= cam_morn
-                    else tr(f"Morning peak heavier than evening ({cam_morn:.0f} vs {cam_eve:.0f} CI)", f"ช่วงเช้าหนักกว่าเย็น ({cam_morn:.0f} vs {cam_eve:.0f} CI)")
+                hour_ticks = [t for t in time_cols if t.endswith(":00")]
+                fig_hm.update_layout(
+                    height=max(380, 34 * len(order_lbls) + 150),
+                    margin=dict(l=10, r=10, t=72, b=50),
+                    coloraxis_colorbar=cbar,
+                    xaxis=dict(
+                        title=tr("Time of day", "เวลา"),
+                        tickmode="array",
+                        tickvals=hour_ticks,
+                        ticktext=[_hour_tick(t) for t in hour_ticks],
+                        tickangle=0,
+                        showgrid=False,
+                    ),
+                    # Pin the range to the rows (top = city centre) so the star doesn't pad it and the rush frames fit exactly.
+                    yaxis=dict(
+                        title=None, automargin=True, tickfont=dict(size=13),
+                        autorange=False, range=[len(order_lbls) - 0.5, -0.5],
+                    ),
+                    legend=dict(
+                        orientation="h", yanchor="top", y=-0.12, x=1, xanchor="right",
+                        font=dict(size=12), itemclick=False, itemdoubleclick=False,
+                    ),
+                    hoverlabel=dict(align="left"),
+                    plot_bgcolor="rgba(0,0,0,0)",
                 )
-                st.info(
-                    tr(
-                        f"💡 **{sel_corr} Summary:** #1 bottleneck is **`{peak_cam_lbl}`** around **{peak_time_lbl}** (`{peak_val:.0f} / 100`) · {rush_txt}",
-                        f"💡 **สรุปสาย {sel_corr}:** คอขวดหนักสุดคือ **`{peak_cam_lbl}`** ช่วง **{peak_time_lbl} น.** (`{peak_val:.0f} / 100`) · ภาพรวมสายนี้ {rush_txt}",
-                    )
-                )
-                st.plotly_chart(fig_hm, use_container_width=True)
-
-                _render_corridor_period_profile(sub_h=sub_h, piv=piv, order_lbls=order_lbls)
+                st.plotly_chart(fig_hm, width="stretch")
             else:
-                st.info(tr("No heatmap records for this corridor and day type.", "ไม่พบข้อมูลสำหรับถนนและประเภทวันที่เลือก"))
+                st.info(tr("No data for this road and day.", "ไม่มีข้อมูลของถนนและวันที่เลือก"))
         else:
-            st.info(tr("Heatmap table missing. Run Stage 04 first.", "ไม่พบข้อมูล Heatmap (กรุณารัน Task 04 ก่อน)"))
+            st.info(tr("Heatmap table missing — run stage 04 first.", "ไม่พบข้อมูล heatmap · รัน stage 04 ก่อน"))
 
     # -------------------------------------------------------------------------
     # Sub-Tab 2: Macro Tidal Flow (Morning In / Evening Out) & 6 Footbridges
     # -------------------------------------------------------------------------
-    with sub2:
+    if view == "tidal":
         tidal_day_labels = {
-            "Weekday": tr("Weekday (Mon–Fri) — Clear Inbound/Outbound Wave", "วันทำงาน (จ.–ศ.) — เห็นคลื่นเข้า-ออกเมืองชัดที่สุด"),
-            "Weekend": tr("Weekend (Sat–Sun)", "วันหยุด (ส.–อา.)"),
+            "Weekday": tr("Weekday", "วันทำงาน"),
+            "Weekend": tr("Weekend", "วันหยุด"),
         }
-        tidal_day = st.radio(
-            tr("Day Regime (Applies to Bangkok Macro & 6 Footbridges)", "ประเภทวัน (ใช้กับทั้งภาพรวม กทม. และ 6 สะพานลอย)"),
+        tidal_day = pick(
+            st.segmented_control,
+            tr("Day", "วัน"),
             ["Weekday", "Weekend"],
             format_func=lambda d: tidal_day_labels[d],
-            horizontal=True,
             key="t2_tidal_daytype",
+            label_visibility="collapsed",
         )
         tidal_wknd = tidal_day == "Weekend"
 
-        st.markdown(tr("### 1. City-Wide Tidal Wave: Morning Inbound vs Evening Outbound", "### 1. คลื่นจราจรทั้ง กทม.: เช้าคนเข้าเมือง — เย็นคนกลับบ้าน"))
+        st.subheader(tr("All Bangkok: into vs out of the city", "ทั้ง กทม.: ขาเข้าเมือง เทียบ ขาออกเมือง"), anchor=False)
         if not macro_df.empty:
             sub_m = (
                 macro_df[(macro_df["is_weekend"] == tidal_wknd) & (macro_df["direction"].isin(["Inbound", "Outbound"])) & (macro_df["hour"] <= 20)]
@@ -436,54 +423,27 @@ def render_tab2(t4: dict[str, pd.DataFrame]) -> None:
             )
             if not sub_m.empty and {"Inbound", "Outbound"}.issubset(sub_m.columns):
                 sub_m["net_in_minus_out"] = sub_m["Inbound"] - sub_m["Outbound"]
-                morn_diff = float(sub_m.loc[(sub_m["hour"] >= 6) & (sub_m["hour"] <= 10), "net_in_minus_out"].mean())
-                eve_diff = float(sub_m.loc[(sub_m["hour"] >= 17) & (sub_m["hour"] <= 19), "net_in_minus_out"].mean())
                 crossings = _find_crossover_hours(sub_m["hour"].to_numpy(dtype=float), sub_m["net_in_minus_out"].to_numpy(dtype=float))
-                cross_txt = (
-                    tr(
-                        f" · 🔄 Direction flips from Inbound to Outbound at **`{_fmt_hour_hm(crossings[0])}`**",
-                        f" · 🔄 จุดพลิกทิศจากเข้าเมืองเป็นออกเมืองเวลา **`{_fmt_hour_hm(crossings[0])} น.`**",
-                    )
-                    if crossings
-                    else ""
-                )
-
-                if not tidal_wknd:
-                    st.info(
-                        tr(
-                            f"💡 **Clear Weekday Commuter Tide:** Morning `06:00–10:00` **Inbound heavier (`{morn_diff:+.1f} CI`)** · "
-                            f"Evening `17:00–19:00` **Outbound heavier (`{-eve_diff:+.1f} CI`)**{cross_txt}",
-                            f"💡 **วันทำงานเห็นคลื่น Tidal ชัดเจน:** ช่วงเช้า `06:00–10:00` **ขาเข้าเมืองติดกว่า (`{morn_diff:+.1f} CI`)** · "
-                            f"ช่วงเย็น `17:00–19:00` **ขาออกเมืองกลับบ้านติดกว่า (`{-eve_diff:+.1f} CI`)**{cross_txt}",
-                        )
-                    )
-                else:
-                    st.caption(
-                        tr(
-                            f"Weekend pattern: Morning spread `{morn_diff:+.1f} CI` · Evening spread `{-eve_diff:+.1f} CI` (minimal commuter tide compared to weekdays).",
-                            f"วันหยุดสุดสัปดาห์: ความต่างเช้า `{morn_diff:+.1f} CI` · เย็น `{-eve_diff:+.1f} CI` (ไม่มีคลื่นคนทำงานเข้า-ออกแรงเท่าวันธรรมดา)",
-                        )
-                    )
 
                 c_mac1, c_mac2 = st.columns([1.25, 1.0])
                 with c_mac1:
                     fig_mac = go.Figure()
-                    fig_mac.add_trace(go.Scatter(x=sub_m["hour"], y=sub_m["Inbound"], mode="lines+markers", name=tr("🔴 Inbound (23 cams)", "🔴 ขาเข้าเมือง (23 กล้อง)"), line=dict(color="#ef4444", width=2.8)))
-                    fig_mac.add_trace(go.Scatter(x=sub_m["hour"], y=sub_m["Outbound"], mode="lines+markers", name=tr("🔵 Outbound (18 cams)", "🔵 ขาออกเมือง (18 กล้อง)"), line=dict(color="#3b82f6", width=2.8)))
+                    fig_mac.add_trace(go.Scatter(x=sub_m["hour"], y=sub_m["Inbound"], mode="lines+markers", name=tr("Into the city (23 cams)", "ขาเข้าเมือง (23 กล้อง)"), line=dict(color=_IN_COL, width=2.8)))
+                    fig_mac.add_trace(go.Scatter(x=sub_m["hour"], y=sub_m["Outbound"], mode="lines+markers", name=tr("Out of the city (18 cams)", "ขาออกเมือง (18 กล้อง)"), line=dict(color=_OUT_COL, width=2.8)))
                     for cx in crossings[:2]:
-                        fig_mac.add_vline(x=cx, line_dash="dash", line_color="#f59e0b", annotation_text=tr(f"Flip {_fmt_hour_hm(cx)}", f"พลิกทิศ {_fmt_hour_hm(cx)}"))
+                        fig_mac.add_vline(x=cx, line_dash="dash", line_color="#E0B36A", annotation_text=_fmt_hour_hm(cx))
                     fig_mac.update_layout(
                         height=300,
                         margin=dict(l=10, r=10, t=15, b=10),
-                        xaxis_title=tr("Hour (06:00–20:00)", "ชั่วโมง (06:00–20:00)"),
-                        yaxis_title=tr("Mean Congestion Index (CI)", "คะแนนรถติดเฉลี่ย (CI)"),
+                        xaxis_title=tr("Hour", "ชั่วโมง"),
+                        yaxis_title=tr("Avg Traffic Score", "คะแนนรถติดเฉลี่ย"),
                         yaxis_range=[10, 60],
                         legend=dict(orientation="h", y=1.15),
                     )
-                    st.plotly_chart(fig_mac, use_container_width=True)
+                    st.plotly_chart(fig_mac, width="stretch")
 
                 with c_mac2:
-                    bar_colors = ["#ef4444" if v >= 0 else "#3b82f6" for v in sub_m["net_in_minus_out"]]
+                    bar_colors = [_IN_COL if v >= 0 else _OUT_COL for v in sub_m["net_in_minus_out"]]
                     fig_div = go.Figure(
                         go.Bar(
                             x=sub_m["hour"],
@@ -492,8 +452,8 @@ def render_tab2(t4: dict[str, pd.DataFrame]) -> None:
                             text=[f"{v:+.1f}" for v in sub_m["net_in_minus_out"]],
                             textposition="outside",
                             hovertemplate=tr(
-                                "Hour %{x}:00<br>Inbound − Outbound: %{y:+.1f} CI<extra></extra>",
-                                "เวลา %{x}:00 น.<br>ขาเข้า − ขาออก: %{y:+.1f} CI<extra></extra>",
+                                "%{x}:00<br>Into minus out of city: %{y:+.1f}<extra></extra>",
+                                "%{x}:00 น.<br>ขาเข้าลบขาออก: %{y:+.1f}<extra></extra>",
                             ),
                         )
                     )
@@ -502,191 +462,384 @@ def render_tab2(t4: dict[str, pd.DataFrame]) -> None:
                         height=300,
                         margin=dict(l=10, r=10, t=30, b=10),
                         title=dict(
-                            text=tr("Red (+) = Inbound Heavier | Blue (−) = Outbound Heavier", "แท่งแดง (บน) = เข้าเมืองหนักกว่า | แท่งน้ำเงิน (ล่าง) = ออกเมืองหนักกว่า"),
+                            text=tr("Blue: busier into the city · Red: busier out of the city", "ฟ้า: ขาเข้าเมืองติดกว่า · แดง: ขาออกเมืองติดกว่า"),
                             font=dict(size=12),
                         ),
-                        xaxis_title=tr("Hour (06:00–20:00)", "ชั่วโมง (06:00–20:00)"),
-                        yaxis_title=tr("Inbound − Outbound (CI)", "ขาเข้า − ขาออก (CI)"),
+                        xaxis_title=tr("Hour", "ชั่วโมง"),
+                        yaxis_title=tr("Into − out of city", "ขาเข้า − ขาออก"),
                         yaxis_range=[-13, 13],
                     )
-                    st.plotly_chart(fig_div, use_container_width=True)
+                    st.plotly_chart(fig_div, width="stretch")
 
         st.divider()
-        st.markdown(tr("### 2. Reversible-Lane Candidates (6 Bidirectional Footbridge Pairs)", "### 2. จุดแนะนำเปิดเลนสวน (6 สะพานลอยฝั่งตรงข้าม)"))
+        st.subheader(
+            tr("When to open a reversible lane", "ควรเปิดเลนสวนช่วงไหน"),
+            anchor=False,
+            help=tr(
+                "A **reversible lane** borrows one lane from the quieter side of the road and gives it to the jammed "
+                "side for a set time. In the morning, for example, police cone off an out-of-town lane for traffic "
+                "heading into town, then hand it back once the rush is over. It adds road space where it is needed "
+                "without building a new road.",
+                "**เลนสวน (ช่องทางพิเศษ / reversible lane)** คือการยืมช่องจราจร 1 ช่องจากฝั่งที่รถน้อย "
+                "ไปให้ฝั่งที่รถติดใช้ชั่วคราวในช่วงเวลาที่กำหนด เช่น ช่วงเช้าตำรวจตั้งกรวยกั้นเลนขาออกเมือง "
+                "ให้รถขาเข้าเมืองวิ่ง แล้วคืนเลนเมื่อหมดช่วงเร่งด่วน ช่วยเพิ่มพื้นที่ถนนให้ฝั่งที่ต้องการโดยไม่ต้องสร้างถนนใหม่",
+            ),
+        )
         if not fb_df.empty:
             fb_sub_all = fb_df[(fb_df["is_weekend"] == tidal_wknd) & (fb_df["hour"] <= 20)].copy()
             fb_sub_all["net_diff"] = fb_sub_all["congestion_inbound"] - fb_sub_all["congestion_outbound"]
 
+            day_word = tidal_day_labels[tidal_day]
             st.caption(
                 tr(
-                    "Heatmap guide: **Red cells** = Inbound heavier (open contraflow Inbound) · **Blue cells** = Outbound heavier (open contraflow Outbound).",
-                    "วิธีอ่าน Heatmap 6 สะพานลอย: **ช่องสีแดง** = ฝั่งขาเข้าติดหนักกว่า (เปิดเลนสวนให้รถเข้าเมือง) · **ช่องสีน้ำเงิน** = ฝั่งขาออกติดหนักกว่า (เปิดเลนสวนให้รถกลับบ้าน)",
+                    f"Typical {day_word.lower()} · colour = which side is more jammed · "
+                    "gold frame = open a reversible lane (one side clearly more jammed for 30+ min)",
+                    f"{day_word}ทั่วไป · สี = ฝั่งไหนติดกว่า · "
+                    "กรอบสีทอง = ช่วงที่ควรเปิดเลนสวน (ฝั่งหนึ่งติดกว่าอีกฝั่งชัดเจนต่อเนื่อง 30 นาทีขึ้นไป)",
                 )
             )
-            fb_piv = (
-                fb_sub_all.groupby(["pair_id", "hour"], as_index=False)["net_diff"]
-                .mean()
-                .pivot(index="pair_id", columns="hour", values="net_diff")
+
+            # ── Main chart: every spot × half-hour, into − out; the reversible-lane windows framed on top ──────
+            sched = _reversible_schedule(fb_sub_all)
+            pair_ids = sorted(fb_df["pair_id"].unique().tolist())
+            pair_lbls = [pair_name(p) for p in pair_ids]
+            slot_mins = list(range(360, 21 * 60, 30))
+
+            hm = fb_sub_all.assign(
+                slot=(fb_sub_all["time_bin"].str[:2].astype(int) * 60 + fb_sub_all["time_bin"].str[3:].astype(int)) // 30 * 30
             )
-            arr_fb = fb_piv.to_numpy(dtype=float)
-            fb_zmax = max(20.0, float(np.nanmax(np.abs(arr_fb))) if np.isfinite(arr_fb).any() else 35.0)
-            fig_fb_hm = px.imshow(
-                fb_piv.round(1),
-                aspect="auto",
-                color_continuous_scale="RdBu_r",
-                zmin=-fb_zmax,
-                zmax=fb_zmax,
-                labels=dict(
-                    x=tr("Hour (06:00–20:00)", "ชั่วโมง (06:00–20:00)"),
-                    y=tr("Footbridge Pair", "คู่กล้องสะพานลอย"),
-                    color=tr("In − Out (CI)", "เข้า − ออก (CI)"),
+            hm = hm.groupby(["pair_id", "slot"])[["congestion_inbound", "congestion_outbound", "net_diff"]].mean()
+            idx = pd.MultiIndex.from_product([pair_ids, slot_mins], names=["pair_id", "slot"])
+            hm = hm.reindex(idx)
+            shape = (len(pair_ids), len(slot_mins))
+            z = hm["net_diff"].to_numpy(dtype=float).reshape(shape)
+            z_in = hm["congestion_inbound"].to_numpy(dtype=float).reshape(shape)
+            z_out = hm["congestion_outbound"].to_numpy(dtype=float).reshape(shape)
+            zmax = max(20.0, float(np.nanmax(np.abs(z))) if np.isfinite(z).any() else 35.0)
+
+            th_suffix = " น." if get_lang() == "th" else ""
+            nd = tr("no data", "ไม่มีข้อมูล")
+            custom = np.empty(shape + (4,), dtype=object)
+            for i, lbl in enumerate(pair_lbls):
+                for j, m in enumerate(slot_mins):
+                    ok = np.isfinite(z[i, j])
+                    custom[i, j] = (
+                        lbl,
+                        f"{_hm(m)}–{_hm(m + 30)}{th_suffix}",
+                        f"{z_in[i, j]:.0f}" if ok else nd,
+                        f"{z_out[i, j]:.0f}" if ok else nd,
+                    )
+
+            fig_lane = go.Figure(
+                go.Heatmap(
+                    z=z,
+                    x=[m / 60.0 + 0.25 for m in slot_mins],  # cell centres → cells span their half-hour exactly
+                    y=pair_lbls,
+                    colorscale=_IN_OUT_SCALE,
+                    zmin=-zmax,
+                    zmax=zmax,
+                    customdata=custom,
+                    hovertemplate=(
+                        "<b>%{customdata[0]}</b> · %{customdata[1]}<br>"
+                        + tr("Into the city", "ขาเข้าเมือง") + ": %{customdata[2]}/100<br>"
+                        + tr("Out of the city", "ขาออกเมือง") + ": %{customdata[3]}/100<br>"
+                        + tr("Into − out", "เข้า − ออก") + ": %{z:+.0f}<extra></extra>"
+                    ),
+                    colorbar=dict(
+                        title=dict(text=tr("Which side<br>is busier", "ฝั่งไหน<br>ติดกว่า"), side="top"),
+                        tickvals=[-zmax * 0.8, 0, zmax * 0.8],
+                        ticktext=[tr("Out of town", "ขาออก"), tr("Even", "พอ ๆ กัน"), tr("Into town", "ขาเข้า")],
+                        thickness=14, len=0.9, outlinewidth=0,
+                    ),
+                    showscale=True,
+                )
+            )
+
+            # Reversible-lane windows: a sand frame on a dark halo, like the rush-hour frames on the Rush hours page
+            # (stands out on blue, red and pale cells),
+            # with a time chip just inside the frame's top edge; hover the chip for direction and worst jam.
+            row_of = {p: i for i, p in enumerate(pair_ids)}
+            lane_name = {
+                "in": tr("Extra lane into the city", "เพิ่มเลนขาเข้าเมือง"),
+                "out": tr("Extra lane out of the city", "เพิ่มเลนขาออกเมือง"),
+            }
+            for r in sched.itertuples():
+                i = row_of.get(r.pair_id)
+                if i is None:
+                    continue
+                x0, x1 = r.start_min / 60.0, r.end_min / 60.0
+                for col, width in (("rgba(28,28,30,0.75)", 7), ("#D4A574", 3)):
+                    fig_lane.add_shape(
+                        type="rect", xref="x", yref="y", x0=x0, x1=x1, y0=i - 0.46, y1=i + 0.46,
+                        line=dict(color=col, width=width), fillcolor="rgba(0,0,0,0)", layer="above",
+                    )
+                arrow = "↓ " if r.direction == "in" else "↑ "
+                fig_lane.add_annotation(
+                    # Hangs down from the frame's top edge, so it stays inside its own row.
+                    x=(x0 + x1) / 2, y=i - 0.46, xref="x", yref="y", yanchor="top", yshift=-3, showarrow=False,
+                    text=f"{arrow}{_hm(r.start_min)}–{_hm(r.end_min)}",
+                    font=dict(size=11, color="#E8C9A6"),
+                    bgcolor="rgba(28,28,30,0.88)", bordercolor="#D4A574", borderwidth=1, borderpad=2,
+                    hovertext=(
+                        f"<b>{pair_name(r.pair_id)}</b><br>{_hm(r.start_min)}–{_hm(r.end_min)}{th_suffix} · {lane_name[r.direction]}<br>"
+                        + tr("Worst jam on the busy side", "ฝั่งที่ติดหนักสุด") + f": {r.peak:.0f}/100"
+                    ),
+                )
+            # Legend key for the frame (the colour bar already explains the cells).
+            fig_lane.add_trace(
+                go.Scatter(
+                    x=[None], y=[None], mode="markers", hoverinfo="skip", showlegend=True,
+                    marker=dict(symbol="square-open", size=14, color="#D4A574", line=dict(width=3)),
+                    name=tr("Open a reversible lane (↓ into town · ↑ out of town)", "ควรเปิดเลนสวน (↓ ขาเข้า · ↑ ขาออก)"),
+                )
+            )
+            fig_lane.update_layout(
+                height=64 * len(pair_ids) + 120,
+                margin=dict(l=10, r=10, t=10, b=10),
+                xaxis=dict(
+                    range=[6, 21], tickmode="array", tickvals=list(range(6, 22)),
+                    ticktext=[f"{h:02d}:00" if get_lang() == "en" else f"{h} น." for h in range(6, 22)],
+                    showgrid=False, zeroline=False, title=None,
                 ),
-                height=260,
+                yaxis=dict(
+                    categoryorder="array", categoryarray=pair_lbls, autorange="reversed",
+                    title=None, tickfont=dict(size=13), showgrid=False,
+                ),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0, itemclick=False, itemdoubleclick=False),
+                hoverlabel=dict(align="left"),
+                plot_bgcolor="rgba(0,0,0,0)",
             )
-            fig_fb_hm.update_layout(margin=dict(l=10, r=10, t=10, b=10))
-            st.plotly_chart(fig_fb_hm, use_container_width=True)
+            st.plotly_chart(fig_lane, width="stretch")
 
-            pairs = sorted(fb_df["pair_id"].unique().tolist())
-            sel_pair = st.selectbox(
-                tr("Inspect Single Footbridge Pair (Hourly Inbound vs Outbound)", "เจาะดูรายสะพานลอย (เปรียบเทียบขาเข้า vs ขาออกรายชั่วโมง)"),
-                pairs,
-                key="t2_fb_pair",
+            # Download = the framed windows above, for weekdays and weekends.
+            dl_parts = []
+            for wk, day_lbl in ((False, "Weekday"), (True, "Weekend")):
+                part = _reversible_schedule(fb_df[(fb_df["is_weekend"] == wk) & (fb_df["hour"] <= 20)])
+                dl_parts.append(part.assign(day=day_lbl))
+            dl = pd.concat(dl_parts, ignore_index=True)
+            dl = pd.DataFrame(
+                {
+                    "day": dl["day"],
+                    "spot": [PAIR_NAMES_EN.get(p, p) for p in dl["pair_id"]],
+                    "pair_id": dl["pair_id"],
+                    "open_lane": dl["direction"].map({"in": "into city", "out": "out of city"}),
+                    "start": dl["start_min"].map(_hm),
+                    "end": dl["end_min"].map(_hm),
+                    "worst_jam_score": dl["peak"].round(0),
+                }
             )
-            fb_pair = fb_sub_all[fb_sub_all["pair_id"] == sel_pair].copy()
-            if not fb_pair.empty:
-                h_fb = (
-                    fb_pair.groupby("hour", as_index=False)[["congestion_inbound", "congestion_outbound", "net_diff"]]
-                    .mean()
-                    .sort_values("hour")
-                )
-                rev_slots_pair = int(fb_pair["is_congested_reversible_candidate"].sum())
-                max_in_row = h_fb.loc[h_fb["net_diff"].idxmax()]
-                max_out_row = h_fb.loc[h_fb["net_diff"].idxmin()]
-                st.caption(
-                    tr(
-                        f"📌 **{sel_pair}:** `{rev_slots_pair}` qualifying 10-min contraflow slots · "
-                        f"Peak Inbound advantage at **{int(max_in_row['hour']):02d}:00** (`In−Out {max_in_row['net_diff']:+.1f}`) · "
-                        f"Peak Outbound advantage at **{int(max_out_row['hour']):02d}:00** (`In−Out {max_out_row['net_diff']:+.1f}`)",
-                        f"📌 **{sel_pair}:** คุ้มค่าเปิดเลนสวน `{rev_slots_pair}` ช่วงเวลา (สล็อต 10 นาที) · "
-                        f"ฝั่งเข้าเมืองหนักสุดเวลา **{int(max_in_row['hour']):02d}:00 น.** (`เข้า-ออก {max_in_row['net_diff']:+.1f}`) · "
-                        f"ฝั่งออกเมืองหนักสุดเวลา **{int(max_out_row['hour']):02d}:00 น.** (`เข้า-ออก {max_out_row['net_diff']:+.1f}`)",
-                    )
-                )
-
-                fig_p = go.Figure()
-                fig_p.add_trace(go.Scatter(x=h_fb["hour"], y=h_fb["congestion_inbound"], mode="lines+markers", name=tr("🔴 Inbound", "🔴 ขาเข้า (Inbound)"), line=dict(color="#ef4444", width=2.4)))
-                fig_p.add_trace(go.Scatter(x=h_fb["hour"], y=h_fb["congestion_outbound"], mode="lines+markers", name=tr("🔵 Outbound", "🔵 ขาออก (Outbound)"), line=dict(color="#3b82f6", width=2.4)))
-                fig_p.add_trace(
-                    go.Bar(
-                        x=h_fb["hour"],
-                        y=h_fb["net_diff"],
-                        name=tr("Spread (In − Out)", "ส่วนต่าง (เข้า − ออก)"),
-                        marker_color=["rgba(239,68,68,0.35)" if v >= 0 else "rgba(59,130,246,0.35)" for v in h_fb["net_diff"]],
-                    )
-                )
-                fig_p.add_hline(y=0, line_color="#64748b", line_width=1)
-                fig_p.update_layout(
-                    height=280,
-                    margin=dict(l=10, r=10, t=15, b=10),
-                    xaxis_title=tr("Hour (06:00–20:00)", "ชั่วโมง (06:00–20:00)"),
-                    yaxis_title=tr("CI / Spread", "CI / ส่วนต่าง"),
-                    legend=dict(orientation="h", y=1.16),
-                )
-                st.plotly_chart(fig_p, use_container_width=True)
-
-            rev_windows = fb_df[fb_df["is_congested_reversible_candidate"]].copy()
             st.download_button(
-                tr(
-                    f"📥 Download BMA Reversible-Lane Schedule ({len(rev_windows):,} slots · .csv)",
-                    f"📥 ดาวน์โหลดตารางเวลาเปิดเลนสวนสำหรับ กทม. ({len(rev_windows):,} ช่วงเวลา · .csv)",
-                ),
-                data=rev_windows[["pair_id", "corridor", "location_en", "timestamp", "time_bin", "congestion_inbound", "congestion_outbound", "tidal_imbalance", "recommended_direction"]].to_csv(index=False).encode("utf-8"),
+                tr("Download schedule (CSV)", "ดาวน์โหลดตารางเลนสวน (CSV)"),
+                data=dl.to_csv(index=False).encode("utf-8"),
                 file_name="bma_reversible_lane_schedule.csv",
                 mime="text/csv",
+                icon=":material/download:",
             )
+
+            # ── Per camera: the two cameras of one spot, hour by hour (kept in a dropdown) ──────────────────
+            st.divider()
+            st.subheader(tr("Per camera: into vs out of town at each spot", "รายกล้อง: ขาเข้าเทียบขาออกของแต่ละจุด"), anchor=False)
+            with st.expander(tr("Open the per-camera chart", "เปิดดูกราฟรายกล้อง")):
+                pairs = sorted(fb_df["pair_id"].unique().tolist())
+                pair_opt_labels = {p: pair_name(p) for p in pairs}  # fixed per run, like the road picker
+                sel_pair = pick(  # pick(): translated labels stay valid when the language flips
+                    st.selectbox,
+                    tr("Spot", "จุด"),
+                    pairs,
+                    format_func=lambda p: pair_opt_labels.get(p, str(p)),
+                    key="t2_fb_pair",
+                )
+                fb_pair = fb_sub_all[fb_sub_all["pair_id"] == sel_pair].copy()
+                if not fb_pair.empty:
+                    h_fb = (
+                        fb_pair.groupby("hour", as_index=False)[["congestion_inbound", "congestion_outbound", "net_diff"]]
+                        .mean()
+                        .sort_values("hour")
+                    )
+                    cam_in, cam_out = int(fb_pair["cam_id_inbound"].iloc[0]), int(fb_pair["cam_id_outbound"].iloc[0])
+                    max_in_row = h_fb.loc[h_fb["net_diff"].idxmax()]
+                    max_out_row = h_fb.loc[h_fb["net_diff"].idxmin()]
+                    st.caption(
+                        tr(
+                            f"Camera C{cam_in} (into the city) · camera C{cam_out} (out of the city) · "
+                            f"into the city peaks **{int(max_in_row['hour']):02d}:00** · out of the city peaks **{int(max_out_row['hour']):02d}:00**",
+                            f"กล้อง C{cam_in} (ขาเข้าเมือง) · กล้อง C{cam_out} (ขาออกเมือง) · "
+                            f"ขาเข้าติดสุด **{int(max_in_row['hour']):02d}:00 น.** · ขาออกติดสุด **{int(max_out_row['hour']):02d}:00 น.**",
+                        )
+                    )
+
+                    fig_p = go.Figure()
+                    fig_p.add_trace(go.Scatter(x=h_fb["hour"], y=h_fb["congestion_inbound"], mode="lines+markers", name=tr(f"Into the city (C{cam_in})", f"ขาเข้าเมือง (C{cam_in})"), line=dict(color=_IN_COL, width=2.4)))
+                    fig_p.add_trace(go.Scatter(x=h_fb["hour"], y=h_fb["congestion_outbound"], mode="lines+markers", name=tr(f"Out of the city (C{cam_out})", f"ขาออกเมือง (C{cam_out})"), line=dict(color=_OUT_COL, width=2.4)))
+                    fig_p.add_trace(
+                        go.Bar(
+                            x=h_fb["hour"],
+                            y=h_fb["net_diff"],
+                            name=tr("Difference", "ส่วนต่าง"),
+                            marker_color=["rgba(127,160,201,0.4)" if v >= 0 else "rgba(217,120,111,0.4)" for v in h_fb["net_diff"]],
+                        )
+                    )
+                    fig_p.add_hline(y=0, line_color="#64748b", line_width=1)
+                    fig_p.update_layout(
+                        height=280,
+                        margin=dict(l=10, r=10, t=15, b=10),
+                        xaxis_title=tr("Hour", "ชั่วโมง"),
+                        yaxis_title=tr("Traffic Score", "คะแนนรถติด"),
+                        legend=dict(orientation="h", y=1.16),
+                    )
+                    st.plotly_chart(fig_p, width="stretch")
         else:
-            st.info(tr("Footbridge tidal dataset missing.", "ไม่พบข้อมูลคู่กล้องสะพานลอย"))
+            st.info(tr("Reversible-lane data missing.", "ไม่พบข้อมูลช่องทางพิเศษ"))
 
     # -------------------------------------------------------------------------
     # Sub-Tab 3: 4 Urban Road Archetypes (Map + 3D PCA + Signature Heatmap)
     # -------------------------------------------------------------------------
-    with sub3:
-        st.caption(
-            tr(
-                "K-Means (`StandardScaler`, `k=4`) groups all 100 cameras by congestion timing and vehicle composition.",
-                "K-Means (`StandardScaler`, `k=4`) จัดกลุ่มกล้องทั้ง 100 จุดตามช่วงเวลาที่ติดและประเภทรถ",
-            )
-        )
+    if view == "types":
         if not clust_df.empty:
             archetype_colors = {
-                "Central Motorcycle Intersections": "#06b6d4",
-                "All-Day Heavy Traffic": "#ef4444",
-                "Weekday Evening Outbound": "#f59e0b",
-                "Outer Freight & Weekend Roads": "#8b5cf6",
+                road_type_name(k): v
+                for k, v in {
+                    "Central Motorcycle Intersections": "#8EB8CC",
+                    "All-Day Heavy Traffic": "#D9786F",
+                    "Weekday Evening Outbound": "#E0B36A",
+                    "Outer Freight & Weekend Roads": "#B7A1D6",
+                }.items()
             }
+            sig_cols = [
+                "morning_rush_score",
+                "midday_score",
+                "evening_rush_score",
+                "weekend_weekday_ratio",
+                "motorcycle_share",
+                "heavy_vehicle_share",
+            ]
+            # Per-type averages, keyed by the raw (English) type name from the data.
+            prof_raw = clust_df.groupby("archetype_label")[sig_cols].mean()
+            prof_raw["avg_score"] = prof_raw[["morning_rush_score", "midday_score", "evening_rush_score"]].mean(axis=1)
+
+            # Each card leads with the one number that makes this type different, plus a plain-language label.
+            card_text = {
+                "Central Motorcycle Intersections": (
+                    lambda p: f"{p['motorcycle_share'] * 100:.0f}%",
+                    tr("of vehicles are motorbikes — the most of any type", "ของรถเป็นมอเตอร์ไซค์ มากที่สุด"),
+                ),
+                "All-Day Heavy Traffic": (
+                    lambda p: f"{p['avg_score']:.0f}",
+                    tr("traffic score all day — the most jammed type", "คะแนนรถติดทั้งวัน ติดหนักที่สุด"),
+                ),
+                "Weekday Evening Outbound": (
+                    lambda p: f"{p['evening_rush_score']:.0f}",
+                    tr("evening score — peaks after work, quiet at weekends", "คะแนนช่วงเย็น พีคหลังเลิกงาน วันหยุดโล่ง"),
+                ),
+                "Outer Freight & Weekend Roads": (
+                    lambda p: f"{p['heavy_vehicle_share'] * 100:.0f}%",
+                    tr("buses & trucks — the most of any type", "เป็นรถใหญ่ มากที่สุด"),
+                ),
+            }
+            raw_order = (
+                clust_df.groupby("archetype_label")["cluster_id"].first().sort_values().index.tolist()
+            )
+            raw_counts = clust_df.groupby("archetype_label")["cam_id"].count()
+            cards_html = ""
+            for raw in raw_order:
+                p = prof_raw.loc[raw]
+                lbl = road_type_name(raw)
+                clr = archetype_colors.get(lbl, "#8EB8CC")
+                big_fmt, big_lbl = card_text.get(raw, (lambda _p: "", ""))
+                foot = tr(
+                    f"{int(raw_counts[raw])} cameras · avg score {p['avg_score']:.0f}",
+                    f"{int(raw_counts[raw])} กล้อง · คะแนนเฉลี่ย {p['avg_score']:.0f}",
+                )
+                cards_html += (
+                    f"<div class='bkk-type' style='--tone:{clr}'>"
+                    f"<div class='bkk-type-head'><span class='bkk-type-dot'></span>"
+                    f"<span class='bkk-type-name'>{html.escape(lbl)}</span></div>"
+                    f"<div class='bkk-type-big'>{big_fmt(p)}</div>"
+                    f"<div class='bkk-type-lbl'>{html.escape(big_lbl)}</div>"
+                    f"<div class='bkk-type-foot'>{html.escape(foot)}</div></div>"
+                )
+            # One grid (not 4 Streamlit columns) so every card is the same height.
+            st.markdown(f"<div class='bkk-types'>{cards_html}</div>", unsafe_allow_html=True)
+
+            # Show readable, translated type names everywhere below
+            clust_df = clust_df.assign(archetype_label=clust_df["archetype_label"].map(road_type_name))
             grp_counts = clust_df.groupby(["cluster_id", "archetype_label"], as_index=False)["cam_id"].count().sort_values("cluster_id")
-            desc_map = {
-                0: tr("Highest motorcycle share · Inner-city POI core", "มอเตอร์ไซค์เยอะสุด · ใจกลางเมือง (POI สูงสุด)"),
-                1: tr("Persistently congested all day (morning–midday–evening)", "รถติดหนาแน่นเกือบทั้งวัน (เช้า–กลางวัน–เย็น)"),
-                2: tr("Lightest on weekends · Sharp weekday evening spikes", "วันหยุดโล่งสุด · ไปติดหนักช่วงเย็นวันทำงาน"),
-                3: tr("Highest heavy-vehicle share · Busy on weekends too", "รถใหญ่/รถบรรทุกเยอะ · วันหยุดรถแน่นเท่าวันทำงาน"),
-            }
-            cols_card = st.columns(4)
-            for idx, r in enumerate(grp_counts.itertuples()):
-                with cols_card[idx % 4]:
-                    with st.container(border=True):
-                        st.markdown(f"**{r.archetype_label}**")
-                        st.metric(tr("Cameras", "จำนวนกล้อง"), tr(f"{int(r.cam_id)} cams", f"{int(r.cam_id)} จุด"))
-                        st.caption(desc_map.get(int(r.cluster_id), ""))
 
             view_labels = {
-                "map": tr("🗺️ Bangkok Map (Default)", "🗺️ แผนที่ กทม. (แนะนำ)"),
-                "pca_3d": tr("🔬 3D PCA (Rotatable)", "🔬 3D PCA (หมุนดูได้)"),
-                "physical": tr("📊 Physical Axes (Mean CI vs Weekend÷Weekday)", "📊 กราฟมิติจริง (รถติดเฉลี่ย vs วันหยุด÷วันทำงาน)"),
+                "map": tr("Map", "แผนที่"),
+                "pca_3d": tr("3D view", "มุมมอง 3 มิติ"),
             }
-            c_vis, c_sig = st.columns([1.25, 1.0])
+            c_vis = st.container()
             with c_vis:
-                clust_view = st.radio(
-                    tr("Cluster Visualization", "มุมมองการกระจายกลุ่ม"),
-                    ["map", "pca_3d", "physical"],
+                clust_view = pick(
+                    st.segmented_control,
+                    tr("View", "มุมมอง"),
+                    ["map", "pca_3d"],
                     index=0,
                     format_func=lambda k: view_labels[k],
-                    horizontal=True,
                     key="t2_clust_view",
+                    label_visibility="collapsed",
                 )
                 if clust_view == "map":
+                    type_lbls = grp_counts["archetype_label"].tolist()
+                    cam_score = clust_df[["morning_rush_score", "midday_score", "evening_rush_score"]].mean(axis=1)
+                    # Dot size follows how jammed the camera is (avg score ~20 → small, ~70 → large).
+                    # (no leading "_" in these names: itertuples() renames such columns)
+                    clust_df = clust_df.assign(
+                        score_avg=cam_score, dot_size=(9 + (cam_score - 20.0) / 50.0 * 13).clip(9, 22)
+                    )
+
+                    def _hover(sub: pd.DataFrame, lbl: str) -> list[str]:
+                        return [
+                            f"<b>C{int(r.cam_id)} · {r.location_en}</b><br>"
+                            + tr(
+                                f"{lbl} · avg score {r.score_avg:.0f}<br>"
+                                f"Morning {r.morning_rush_score:.0f} · evening {r.evening_rush_score:.0f}<br>"
+                                f"Motorbikes {r.motorcycle_share*100:.0f}% · buses & trucks {r.heavy_vehicle_share*100:.0f}%",
+                                f"{lbl} · คะแนนเฉลี่ย {r.score_avg:.0f}<br>"
+                                f"เช้า {r.morning_rush_score:.0f} · เย็น {r.evening_rush_score:.0f}<br>"
+                                f"มอเตอร์ไซค์ {r.motorcycle_share*100:.0f}% · รถใหญ่ {r.heavy_vehicle_share*100:.0f}%",
+                            )
+                            for r in sub.itertuples()
+                        ]
+
                     fig_map = go.Figure()
-                    for lbl in grp_counts["archetype_label"].tolist():
+                    for lbl in type_lbls:
                         sub_c = clust_df[clust_df["archetype_label"] == lbl]
                         fig_map.add_trace(
                             go.Scattermap(
                                 lat=sub_c["lat"],
                                 lon=sub_c["lon"],
                                 mode="markers",
-                                marker=dict(size=12, color=archetype_colors.get(str(lbl), "#38bdf8"), opacity=0.9),
+                                marker=dict(
+                                    size=sub_c["dot_size"],
+                                    color=archetype_colors.get(str(lbl), "#8EB8CC"),
+                                    opacity=0.9,
+                                ),
                                 name=f"{lbl} ({len(sub_c)})",
-                                text=[
-                                    f"<b>Cam {int(r.cam_id)}: {r.location_en}</b><br>"
-                                    + tr(
-                                        f"Archetype: {lbl}<br>"
-                                        f"Morning {r.morning_rush_score:.0f} / Evening {r.evening_rush_score:.0f} CI<br>"
-                                        f"Moto {r.motorcycle_share*100:.0f}% · Heavy {r.heavy_vehicle_share*100:.0f}%",
-                                        f"สไตล์: {lbl}<br>"
-                                        f"เช้า {r.morning_rush_score:.0f} / เย็น {r.evening_rush_score:.0f} CI<br>"
-                                        f"มอเตอร์ไซค์ {r.motorcycle_share*100:.0f}% · รถใหญ่ {r.heavy_vehicle_share*100:.0f}%",
-                                    )
-                                    for r in sub_c.itertuples()
-                                ],
+                                text=_hover(sub_c, str(lbl)),
                                 hoverinfo="text",
                             )
                         )
+
+                    # Fit the view to the cameras instead of a fixed city-wide zoom (less empty map around them).
+                    lat_lo, lat_hi = float(clust_df["lat"].min()), float(clust_df["lat"].max())
+                    lon_lo, lon_hi = float(clust_df["lon"].min()), float(clust_df["lon"].max())
+                    map_h, map_w = 480, 1150  # px, approx. rendered size
+                    zoom_lon = np.log2(map_w * 360.0 / (256.0 * max(lon_hi - lon_lo, 1e-3)))
+                    zoom_lat = np.log2(map_h * 360.0 / (256.0 * max(lat_hi - lat_lo, 1e-3) * 1.03))
+                    fit_zoom = float(min(zoom_lon, zoom_lat)) - 0.85  # padding so edge cameras aren't clipped
                     fig_map.update_layout(
-                        map=dict(style="open-street-map", center=dict(lat=13.7563, lon=100.532), zoom=11.3),
-                        height=380,
-                        margin=dict(l=0, r=0, t=5, b=0),
+                        map=dict(
+                            style="carto-darkmatter",
+                            center=dict(lat=(lat_lo + lat_hi) / 2, lon=(lon_lo + lon_hi) / 2),
+                            zoom=fit_zoom,
+                        ),
+                        height=map_h,
+                        margin=dict(l=0, r=0, t=0, b=0),
                         legend=dict(orientation="h", y=0.99, x=0.01, bgcolor="rgba(17,20,24,0.72)", font=dict(color="#ffffff", size=11)),
                     )
-                    st.plotly_chart(fig_map, use_container_width=True)
+                    st.plotly_chart(fig_map, width="stretch")
                 elif clust_view == "pca_3d":
                     if "pca_3" in clust_df.columns:
                         fig_3d = px.scatter_3d(
@@ -699,16 +852,60 @@ def render_tab2(t4: dict[str, pd.DataFrame]) -> None:
                             hover_name="location_en",
                             hover_data=["cam_id", "district"],
                             labels={
-                                "pca_1": tr("PC1 (Overall Congestion)", "PC1 (ติดรวม)"),
-                                "pca_2": tr("PC2 (Freight / Weekend)", "PC2 (รถใหญ่/วันหยุด)"),
-                                "pca_3": tr("PC3 (Moto / Evening)", "PC3 (มอเตอร์ไซค์/เย็น)"),
-                                "archetype_label": tr("Archetype", "สไตล์ถนน"),
+                                "pca_1": tr("Overall traffic", "ความติดโดยรวม"),
+                                "pca_2": tr("Trucks & weekends", "รถบรรทุก & วันหยุด"),
+                                "pca_3": tr("Motorbikes & evenings", "มอเตอร์ไซค์ & ช่วงเย็น"),
+                                "archetype_label": tr("Type", "ประเภท"),
                             },
-                            height=380,
+                            category_orders={"archetype_label": grp_counts["archetype_label"].tolist()},
+                            height=480,
                         )
-                        fig_3d.update_traces(marker=dict(size=5))
-                        fig_3d.update_layout(margin=dict(l=0, r=0, t=10, b=0), legend=dict(orientation="h", y=-0.05))
-                        st.plotly_chart(fig_3d, use_container_width=True)
+                        fig_3d.update_traces(marker=dict(size=5, line=dict(width=0)))
+                        # Highlight each type's cluster: a translucent hull around its core points (the 90% nearest
+                        # its centre, so a few outliers don't balloon the shape). No centre labels — the centres sit
+                        # close together and the names overlap; the legend names the colours.
+                        # Same legendgroup as the points, so clicking a legend entry shows/hides the whole group.
+                        for lbl in grp_counts["archetype_label"].tolist():
+                            pts = clust_df.loc[clust_df["archetype_label"] == lbl, ["pca_1", "pca_2", "pca_3"]].to_numpy(dtype=float)
+                            pts = pts[np.isfinite(pts).all(axis=1)]
+                            if len(pts) < 4:
+                                continue
+                            ctr = pts.mean(axis=0)
+                            dist = np.linalg.norm(pts - ctr, axis=1)
+                            core = pts[dist <= np.quantile(dist, 0.9)]
+                            clr = archetype_colors.get(str(lbl), "#8EB8CC")
+                            if len(core) >= 4:
+                                fig_3d.add_trace(
+                                    go.Mesh3d(
+                                        x=core[:, 0], y=core[:, 1], z=core[:, 2], alphahull=0,
+                                        color=clr, opacity=0.2, flatshading=True,
+                                        lighting=dict(ambient=0.9, diffuse=0.2, specular=0.0),
+                                        hoverinfo="skip", showlegend=False, legendgroup=str(lbl),
+                                    )
+                                )
+                        # Dark, low-contrast box instead of Plotly's light default; PCA tick numbers carry no meaning.
+                        # Opaque colours: WebGL 3D scenes don't reliably honour alpha in axis backgrounds.
+                        axis_style = dict(
+                            backgroundcolor="#1A1C22",
+                            showbackground=True,
+                            gridcolor="#2C2F37",
+                            zerolinecolor="#3A3E48",
+                            showticklabels=False,
+                            showspikes=False,
+                            title_font=dict(size=13, color="rgba(245,245,247,0.75)"),
+                        )
+                        fig_3d.update_layout(
+                            scene=dict(xaxis=axis_style, yaxis=axis_style, zaxis=axis_style, bgcolor="rgba(0,0,0,0)"),
+                            paper_bgcolor="rgba(0,0,0,0)",
+                            margin=dict(l=0, r=0, t=10, b=0),
+                            # 2 × 2 legend instead of 3 + 1
+                            legend=dict(
+                                title=None, orientation="h", yanchor="top", y=0.0, x=0.5, xanchor="center",
+                                # 34% per entry → exactly 2 per row at any width
+                                entrywidth=0.34, entrywidthmode="fraction", font=dict(size=13),
+                            ),
+                        )
+                        st.plotly_chart(fig_3d, width="stretch")
                     else:
                         fig_pca = px.scatter(
                             clust_df,
@@ -719,117 +916,96 @@ def render_tab2(t4: dict[str, pd.DataFrame]) -> None:
                             hover_name="location_en",
                             height=380,
                         )
-                        st.plotly_chart(fig_pca, use_container_width=True)
-                else:
-                    plot_df = clust_df.copy()
-                    plot_df["avg_ci"] = plot_df[["morning_rush_score", "midday_score", "evening_rush_score"]].mean(axis=1)
-                    plot_df["moto_pct"] = (plot_df["motorcycle_share"] * 100.0).round(1)
-                    fig_phys = px.scatter(
-                        plot_df,
-                        x="avg_ci",
-                        y="weekend_weekday_ratio",
-                        size="moto_pct",
-                        color="archetype_label",
-                        color_discrete_map=archetype_colors,
-                        hover_name="location_en",
-                        hover_data=["cam_id", "district", "moto_pct"],
-                        labels={
-                            "avg_ci": tr("Mean Daytime Congestion (CI)", "ความติดขัดเฉลี่ยทั้งวัน (CI)"),
-                            "weekend_weekday_ratio": tr("Weekend ÷ Weekday CI (1.0× = as busy as weekdays)", "รถวันหยุด ÷ วันทำงาน (1.0× = แน่นเท่าวันธรรมดา)"),
-                            "archetype_label": tr("Archetype", "สไตล์ถนน"),
-                        },
-                        height=380,
-                    )
-                    fig_phys.add_hline(y=0.80, line_dash="dot", line_color="#94a3b8")
-                    fig_phys.update_layout(margin=dict(l=10, r=10, t=10, b=10), legend=dict(orientation="h", y=-0.22))
-                    st.plotly_chart(fig_phys, use_container_width=True)
+                        st.plotly_chart(fig_pca, width="stretch")
 
-            with c_sig:
-                st.markdown(tr("**🔥 Cluster Signature Heatmap**", "**🔥 ลายเซ็นจุดเด่นของแต่ละกลุ่ม (Cluster Signature)**"))
-                st.caption(
-                    tr(
-                        "Red = above city average · Blue = below average (`Weekend ÷ Weekday`: 1.0× = busy on weekends too, <0.7× = much quieter on weekends).",
-                        "สีแดง = สูงกว่ากลุ่มอื่น · สีน้ำเงิน = ต่ำกว่ากลุ่มอื่น (`รถวันหยุด ÷ วันทำงาน`: 1.0× = ติดพอๆ กับวันทำงาน, <0.7× = วันหยุดโล่งกว่ามาก)",
-                    )
+            # ── "What sets each type apart": real numbers side by side, a mini bar per cell, top value in bold ──
+            st.markdown(
+                f"<div class='bkk-sec-title'>{html.escape(tr('What sets each type apart', 'จุดเด่นของแต่ละประเภท'))}</div>",
+                unsafe_allow_html=True,
+            )
+            st.caption(tr("Bold = emphasize", "ตัวหนา = จุดเด่น"))
+            cmp_cols = (
+                # column key, header, value -> display text
+                ("morning_rush_score", tr("Morning", "เช้า"), lambda v: f"{v:.0f}"),
+                ("midday_score", tr("Midday", "กลางวัน"), lambda v: f"{v:.0f}"),
+                ("evening_rush_score", tr("Evening", "เย็น"), lambda v: f"{v:.0f}"),
+                ("weekend_weekday_ratio", tr("Weekend vs weekday", "วันหยุด เทียบวันทำงาน"), lambda v: f"{v * 100:.0f}%"),
+                ("motorcycle_share", tr("Motorbikes", "มอเตอร์ไซค์"), lambda v: f"{v * 100:.0f}%"),
+                ("heavy_vehicle_share", tr("Buses & trucks", "รถใหญ่"), lambda v: f"{v * 100:.0f}%"),
+            )
+            col_max = {c: float(prof_raw[c].max()) for c, _, _ in cmp_cols}
+            # Emphasised cells = the highest in each column, plus each type's defining trait even when another
+            # type scores higher (e.g. "Evening Outbound" peaks in the evening, though "All-Day Jam" is higher),
+            # and its weekend ratio, which matters for being the *lowest* (the quietest weekends of any type).
+            extra_emphasis = {("Weekday Evening Outbound", "evening_rush_score"), ("Weekday Evening Outbound", "weekend_weekday_ratio")}
+            col_tips = {
+                "weekend_weekday_ratio": tr(
+                    "Average traffic score on weekends divided by weekdays, at the same cameras. "
+                    "100% = just as jammed on weekends. Below 100% = quieter on weekends: "
+                    "the lower it is, the more the road is driven by work commutes.",
+                    "คะแนนรถติดเฉลี่ยวันหยุด หารด้วยวันทำงาน ของกล้องกลุ่มเดียวกัน · "
+                    "100% = วันหยุดติดเท่าวันทำงาน · ต่ำกว่า 100% = วันหยุดโล่งกว่า "
+                    "ยิ่งต่ำยิ่งเป็นถนนที่รถติดเพราะคนไปทำงาน",
+                ),
+            }
+            head_grp = (
+                "<tr><th></th>"
+                f"<th class='grp' colspan='3'>{html.escape(tr('Traffic score (0–100)', 'คะแนนรถติด (0–100)'))}</th>"
+                f"<th class='grp'>{html.escape(tr('Weekend', 'วันหยุด'))}</th>"
+                f"<th class='grp' colspan='2'>{html.escape(tr('Vehicle mix', 'สัดส่วนรถ'))}</th></tr>"
+            )
+            def _th(c: str, h: str) -> str:
+                tip = col_tips.get(c)
+                icon = (
+                    f" <span class='bkk-tip' tabindex='0' aria-label='{html.escape(tip, quote=True)}' "
+                    f"data-tip='{html.escape(tip, quote=True)}'>i</span>"
+                    if tip else ""
                 )
-                sig_cols = [
-                    "morning_rush_score",
-                    "midday_score",
-                    "evening_rush_score",
-                    "weekend_weekday_ratio",
-                    "motorcycle_share",
-                    "heavy_vehicle_share",
-                ]
-                sig_labels = [
-                    tr("Morning", "ติดเช้า"),
-                    tr("Midday", "ติดกลางวัน"),
-                    tr("Evening", "ติดเย็น"),
-                    tr("Wknd ÷ Wkday", "รถวันหยุด ÷ วันทำงาน"),
-                    tr("Moto %", "มอเตอร์ไซค์%"),
-                    tr("Heavy %", "รถใหญ่%"),
-                ]
-                prof = clust_df.groupby(["cluster_id", "archetype_label"], as_index=False)[sig_cols].mean().sort_values("cluster_id")
-                vals_mat = prof[sig_cols].to_numpy(dtype=float)
-                col_std = np.where(vals_mat.std(axis=0) > 1e-9, vals_mat.std(axis=0), 1.0)
-                z_mat = (vals_mat - vals_mat.mean(axis=0)) / col_std
+                return f"<th>{html.escape(h)}{icon}</th>"
 
-                text_mat = []
-                for row_v in vals_mat:
-                    text_mat.append([
-                        f"{row_v[0]:.0f}",
-                        f"{row_v[1]:.0f}",
-                        f"{row_v[2]:.0f}",
-                        f"{row_v[3]:.2f}×",
-                        f"{row_v[4]*100:.0f}%",
-                        f"{row_v[5]*100:.1f}%",
-                    ])
-
-                y_names = [f"{r.archetype_label} ({int(grp_counts.set_index('archetype_label').loc[r.archetype_label, 'cam_id'])})" for r in prof.itertuples()]
-                fig_sig = go.Figure(
-                    data=go.Heatmap(
-                        z=z_mat,
-                        x=sig_labels,
-                        y=y_names,
-                        text=text_mat,
-                        texttemplate="%{text}",
-                        colorscale="RdBu_r",
-                        zmid=0,
-                        showscale=False,
-                        hovertemplate="<b>%{y}</b><br>%{x}: %{text}<br>Z-Score: %{z:+.2f}<extra></extra>",
+            head = "<tr><th></th>" + "".join(_th(c, h) for c, h, _ in cmp_cols) + "</tr>"
+            body = ""
+            for raw in raw_order:
+                p = prof_raw.loc[raw]
+                lbl = road_type_name(raw)
+                clr = archetype_colors.get(lbl, "#8EB8CC")
+                cells = ""
+                for c, _, fmt in cmp_cols:
+                    v = float(p[c])
+                    top = " top" if np.isclose(v, col_max[c]) or (raw, c) in extra_emphasis else ""
+                    pct = 100.0 * v / col_max[c] if col_max[c] > 0 else 0.0
+                    cells += (
+                        f"<td><div class='v{top}'>{fmt(v)}</div>"
+                        f"<div class='bar'><div class='{top.strip()}' style='width:{pct:.0f}%'></div></div></td>"
                     )
-                )
-                fig_sig.update_layout(height=380, margin=dict(l=10, r=10, t=10, b=10))
-                st.plotly_chart(fig_sig, use_container_width=True)
-
-            with st.expander(tr("📋 View Cluster Mean Summary Table", "📋 ดูตารางค่าเฉลี่ยตัวเลขของทั้ง 4 กลุ่ม")):
-                summary_tbl = (
-                    clust_df.groupby(["cluster_id", "archetype_label"], as_index=False)
-                    .agg(
-                        n_cams=("cam_id", "count"),
-                        morning=("morning_rush_score", "mean"),
-                        midday=("midday_score", "mean"),
-                        evening=("evening_rush_score", "mean"),
-                        wknd_pct=("weekend_weekday_ratio", lambda s: s.mean() * 100.0),
-                        moto_pct=("motorcycle_share", lambda s: s.mean() * 100.0),
-                        heavy_pct=("heavy_vehicle_share", lambda s: s.mean() * 100.0),
-                        avg_pois=("poi_total_count", "mean"),
-                    )
-                    .round(1)
-                    .rename(
-                        columns={
-                            "cluster_id": "Cluster",
-                            "archetype_label": tr("Archetype", "สไตล์ถนน"),
-                            "n_cams": tr("Cameras", "จำนวนกล้อง"),
-                            "morning": tr("Morning", "เช้า"),
-                            "midday": tr("Midday", "กลางวัน"),
-                            "evening": tr("Evening", "เย็น"),
-                            "wknd_pct": tr("Weekend (% of Weekday)", "วันหยุด (% ของวันทำงาน)"),
-                            "moto_pct": tr("Motorcycle (%)", "มอเตอร์ไซค์ (%)"),
-                            "heavy_pct": tr("Heavy Veh (%)", "รถใหญ่ (%)"),
-                            "avg_pois": "POI 500m",
-                        }
-                    )
-                )
-                st.dataframe(summary_tbl, use_container_width=True, hide_index=True)
+                body += f"<tr style='--tone:{clr}'><td class='type'><i></i>{html.escape(lbl)}</td>{cells}</tr>"
+            st.markdown(f"<table class='bkk-cmp'><thead>{head_grp}{head}</thead><tbody>{body}</tbody></table>", unsafe_allow_html=True)
         else:
-            st.info(tr("Road clustering dataset missing. Run Stage 04 first.", "ไม่พบข้อมูลการจัดกลุ่มถนน (กรุณารัน Task 04 ก่อน)"))
+            st.info(tr("Road-type data missing — run stage 04 first.", "ไม่พบข้อมูลประเภทถนน · รัน stage 04 ก่อน"))
+
+
+def render_corridor_waves(t4: dict[str, pd.DataFrame]) -> None:
+    page_header(
+        tr("Rush hours", "ช่วงเวลารถติด"),
+        tr("When and where each main road jams, from the city centre to the outskirts.", "ถนนสายหลักแต่ละเส้นติดตรงไหน ช่วงเวลาใด ตั้งแต่ใจกลางเมืองถึงรอบนอก"),
+    )
+    _render(t4, "waves")
+
+
+def render_tidal_flow(t4: dict[str, pd.DataFrame]) -> None:
+    page_header(
+        tr("In & out of town", "ขาเข้า–ขาออกเมือง"),
+        tr("Mornings jam into the city, evenings out of it — and where a reversible lane would help.", "เช้ารถติดขาเข้าเมือง เย็นติดขาออก และจุดที่ควรเปิดช่องทางพิเศษ (เลนสวน)"),
+    )
+    _render(t4, "tidal")
+
+
+def render_road_types(t4: dict[str, pd.DataFrame]) -> None:
+    page_header(
+        tr("Road types", "ประเภทถนน"),
+        tr(
+            "All 100 cameras grouped into 4 types by when they jam and which vehicles use them.",
+            "แบ่งกล้อง 100 จุดเป็น 4 ประเภท ตามช่วงเวลาที่ติดและประเภทรถที่ใช้ถนน",
+        ),
+    )
+    _render(t4, "types")
