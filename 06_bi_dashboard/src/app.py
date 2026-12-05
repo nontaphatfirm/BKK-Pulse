@@ -228,6 +228,8 @@ html {scroll-behavior: smooth;}
 .bkk-rainbar-max {opacity: .6; white-space: nowrap;}
 .bkk-pinkey {display: inline-flex; align-items: center; gap: .35rem; opacity: .85;}
 .bkk-pinkey i {width: .55rem; height: .55rem; border-radius: 50%; display: inline-block; opacity: .8;}
+.bkk-rep-dot.sq, .bkk-pinkey i.sq {border-radius: 1px;}
+.bkk-rep-dot.tri, .bkk-pinkey i.tri {border-radius: 0; width: .7rem; clip-path: polygon(50% 0, 100% 100%, 0 100%);}
 .st-key-campick {background: #2C2C2E; border: 1px solid rgba(255,255,255,.08); border-radius: 22px; padding: .75rem .8rem .8rem !important; gap: .55rem !important;}
 .st-key-campick [data-baseweb="select"] > div {background: #3A3A3D; border: none;}
 /* Image-mode toggle floats on the camera frame; frame keeps a fixed 11:9 box so switching never shifts layout */
@@ -367,6 +369,9 @@ body.bkk-fs-lock {overflow: hidden;}
 .st-key-wi-filters {padding: .6rem 1.1rem .75rem !important; margin-bottom: 1.1rem;}
 .st-key-wi-filters [data-testid="stButtonGroup"] > div {background: rgba(255,255,255,.08);}
 .st-key-wi-filters [data-testid="stButtonGroup"] > div {flex-wrap: nowrap; width: max-content;}
+/* Time slider fills the row but never gets too short to drag; keep its thumb clear of the edges */
+.st-key-wi-filters .st-key-t3_sim_hr {min-width: 200px; padding: 0 .5rem;}
+.st-key-wi-filters .st-key-t3_sim_rain {padding: 0 .5rem;}
 /* Rain what-if: hint above the area map, and the 2×2 result cards beside it */
 .bkk-area-hint {font-size: .9rem; line-height: 1.45; color: rgba(245,245,247,.62);}
 .bkk-types-2 {grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; margin: 0 0 .8rem;}
@@ -377,6 +382,26 @@ body.bkk-fs-lock {overflow: hidden;}
 .bkk-types-2 .bkk-type-lbl {min-height: 0; font-size: .95rem; color: rgba(245,245,247,.78);}
 .bkk-types-2 .bkk-type-foot {font-size: .8rem; line-height: 1.4;}
 @media (max-width: 1100px) {.bkk-types-2 {grid-template-columns: 1fr;}}
+/* Value roll (see _ROLL_JS): real text goes transparent, an overlay slides old → new */
+.bkk-rolling {position: relative; -webkit-text-fill-color: transparent;}
+.bkk-roll {position: absolute; overflow: hidden; pointer-events: none; -webkit-text-fill-color: currentColor;}
+.bkk-roll-num {white-space: pre;}
+.bkk-roll-c {display: inline-block; white-space: pre;}
+.bkk-roll-col, .bkk-roll-text {position: relative; overflow: hidden; vertical-align: top;}
+.bkk-roll-text {display: block;}
+.bkk-roll-g {visibility: hidden;}
+.bkk-roll-o, .bkk-roll-n {position: absolute; left: 0; top: 0; right: 0; white-space: inherit;
+  animation-duration: .5s; animation-timing-function: cubic-bezier(.22,.9,.24,1); animation-fill-mode: both;}
+.bkk-roll-o.bkk-roll-up {animation-name: bkkRollOutUp;}
+.bkk-roll-n.bkk-roll-up {animation-name: bkkRollInUp;}
+.bkk-roll-o.bkk-roll-down {animation-name: bkkRollOutDown;}
+.bkk-roll-n.bkk-roll-down {animation-name: bkkRollInDown;}
+@keyframes bkkRollOutUp {from {transform: translateY(0); opacity: 1;} to {transform: translateY(-100%); opacity: 0;}}
+@keyframes bkkSwap {from {opacity: 0; transform: translateY(5px);} to {opacity: 1; transform: none;}}
+.bkk-swap {animation: bkkSwap .38s cubic-bezier(.22,.9,.24,1);}
+@keyframes bkkRollInUp {from {transform: translateY(100%); opacity: 0;} to {transform: translateY(0); opacity: 1;}}
+@keyframes bkkRollOutDown {from {transform: translateY(0); opacity: 1;} to {transform: translateY(100%); opacity: 0;}}
+@keyframes bkkRollInDown {from {transform: translateY(-100%); opacity: 0;} to {transform: translateY(0); opacity: 1;}}
 .bkk-types-3 {grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); margin-bottom: 1.6rem;}
 .bkk-types-3 .bkk-type-head {min-height: 0;}
 .bkk-types-3 .bkk-type-lbl {min-height: 0; font-size: 1rem; color: rgba(245,245,247,.78);}
@@ -539,9 +564,231 @@ _SEGMENT_JS = """
 </script>
 """
 
+# Values marked `data-roll="<key>" data-v="<text>"` slide when they change between reruns: up when the number
+# goes up, down when it goes down. Pure numbers roll digit by digit (only the digits that changed); other text
+# slides as one line. `<key>:lbl`-style keys follow the direction of `<key>`. The animation is an overlay on
+# top of the (transparent) real text, so the nodes React owns are never touched.
+_ROLL_JS = """
+<script>
+(function () {
+  if (window.__bkkRoll) return; window.__bkkRoll = true;
+  const last = new Map(), dirs = new Map();
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const NUM = /^[+\\-\\u2212]?\\d[\\d.,]*%?$/;
+  const num = (s) => { const m = String(s).replace('\\u2212', '-').match(/[-+]?\\d+(?:[.,]\\d+)?/); return m ? parseFloat(m[0].replace(',', '.')) : NaN; };
+  function span(cls, text) { const e = document.createElement('span'); e.className = cls; e.textContent = text; return e; }
+  function clear(el) {
+    if (el.__bkkRoll) { el.__bkkRoll.remove(); el.__bkkRoll = null; }
+    clearTimeout(el.__bkkRollT); el.classList.remove('bkk-rolling');
+  }
+  function slidePair(box, oldT, newT, dir, delay) {
+    const o = span('bkk-roll-o bkk-roll-' + dir, oldT), n = span('bkk-roll-n bkk-roll-' + dir, newT);
+    o.style.animationDelay = n.style.animationDelay = delay + 'ms';
+    box.append(o, n);
+  }
+  function animate(el, oldV, newV, dir) {
+    clear(el);
+    const cs = getComputedStyle(el);
+    const ov = document.createElement('span'); ov.className = 'bkk-roll'; ov.setAttribute('aria-hidden', 'true');
+    ov.style.top = cs.paddingTop; ov.style.left = cs.paddingLeft; ov.style.right = cs.paddingRight; ov.style.bottom = cs.paddingBottom;
+    let maxDelay = 0;
+    if (NUM.test(newV) && NUM.test(oldV)) {
+      ov.classList.add('bkk-roll-num');
+      const pad = Math.max(oldV.length, newV.length);
+      const o = oldV.padStart(pad, ' '), n = newV.padStart(pad, ' ');
+      const lead = pad - newV.length;
+      for (let i = lead; i < pad; i++) {
+        if (o[i] === n[i]) { ov.append(span('bkk-roll-c', n[i])); continue; }
+        const col = span('bkk-roll-c bkk-roll-col', ''); col.append(span('bkk-roll-g', n[i]));
+        const d = (pad - 1 - i) * 45; maxDelay = Math.max(maxDelay, d);
+        slidePair(col, o[i].trim(), n[i], dir, d); ov.append(col);
+      }
+    } else {
+      const box = span('bkk-roll-text', ''); box.append(span('bkk-roll-g', newV));
+      slidePair(box, oldV, newV, dir, 0); ov.append(box);
+    }
+    el.classList.add('bkk-rolling'); el.append(ov); el.__bkkRoll = ov;
+    el.__bkkRollT = setTimeout(() => clear(el), 560 + maxDelay);
+  }
+  // Text of an element without the roll overlay it may be carrying.
+  function ownText(el) {
+    let t = '';
+    el.childNodes.forEach(function (c) { if (!(c.classList && c.classList.contains('bkk-roll'))) t += c.textContent; });
+    return t.trim();
+  }
+  // st.metric: tag value + delta so they roll like the custom cards (key = page + position).
+  function tagMetrics() {
+    const page = location.pathname;
+    document.querySelectorAll('[data-testid="stMetric"]').forEach(function (m, i) {
+      [['stMetricValue', ''], ['stMetricDelta', ':d']].forEach(function (p) {
+        const el = m.querySelector('[data-testid="' + p[0] + '"]');
+        if (!el) return;
+        const v = ownText(el);
+        el.dataset.roll = page + '#m' + i + p[1];
+        if (el.dataset.v !== v) el.dataset.v = v;
+      });
+    });
+  }
+  // Captions, headings and plain markdown whose text changes: a quick fade-up instead of an instant swap.
+  // (Blocks with their own rolling values are left to the roll.)
+  const SWAP = '[data-testid="stCaptionContainer"], [data-testid="stHeading"], [data-testid="stMarkdownContainer"]';
+  function swapFade() {
+    if (reduce.matches) return;
+    document.querySelectorAll('.stMainBlockContainer [data-testid="stElementContainer"]').forEach(function (box) {
+      const blk = box.querySelector(SWAP);
+      if (!blk || blk.querySelector('[data-roll], .bkk-roll')) return;
+      const t = blk.textContent;
+      const prev = box.__bkkTxt; box.__bkkTxt = t;
+      if (prev === undefined || prev === t) return;
+      blk.classList.remove('bkk-swap'); void blk.offsetWidth; blk.classList.add('bkk-swap');
+    });
+  }
+  function scan() {
+    tagMetrics();
+    swapFade();
+    const els = Array.from(document.querySelectorAll('[data-roll]'));
+    els.sort((a, b) => a.dataset.roll.includes(':') - b.dataset.roll.includes(':'));
+    for (const el of els) {
+      const k = el.dataset.roll, v = el.dataset.v;
+      if (v === undefined || el.__bkkShown === v) continue;
+      el.__bkkShown = v;
+      const prev = last.get(k); last.set(k, v);
+      if (prev === undefined || prev === v || reduce.matches) { clear(el); continue; }
+      const base = k.split(':')[0];
+      let dir;
+      if (base !== k && dirs.has(base)) dir = dirs.get(base);
+      else { const a = num(prev), b = num(v); dir = (!isNaN(a) && !isNaN(b) && b < a) ? 'down' : 'up'; }
+      if (base === k) dirs.set(k, dir);
+      animate(el, prev, v, dir);
+    }
+  }
+  let queued = false;
+  new MutationObserver(function () {
+    if (queued) return; queued = true; requestAnimationFrame(function () { queued = false; scan(); });
+  }).observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['data-v']});
+  scan();
+})();
+</script>
+"""
+
 # Fullscreen button for the maps, matching Streamlit's own st.image fullscreen button (same icon, size,
 # position and hover behaviour). Plotly charts get no Streamlit fullscreen toolbar, so we add one: the map's
 # container is pinned over the viewport and Plotly is re-laid-out to the screen height (and back on close).
+_MORPH_JS = """
+<script>
+// Streamlit remounts a Plotly chart whenever its figure changes, so Plotly's own transitions never run.
+// When a chart is replaced in the same spot, start the new one from the old values and animate to the new ones
+// (line / bar charts with the same categories). Anything else (maps, heatmaps, different points) fades in.
+(function () {
+  if (window.__bkkMorph) return; window.__bkkMorph = true;
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const BOX = '[data-testid="stElementContainer"]';
+  const DUR = 480;
+  const arr = (a) => (a == null ? null : Array.from(a));
+  const isAxis = (k) => /^[xy]axis\\d*$/.test(k);
+  function snap(gd) {
+    const fl = gd._fullLayout, fd = gd._fullData;
+    if (!fl || !fd || !fd.length) return null;
+    const traces = fd.map(function (t) {
+      const h = t.orientation === 'h';
+      return {type: t.type, visible: t.visible, h: h, cat: arr(h ? t.y : t.x), val: arr(h ? t.x : t.y)};
+    });
+    const axes = {};
+    Object.keys(fl).filter(isAxis).forEach(function (k) {
+      if (fl[k] && fl[k].range) axes[k] = {range: fl[k].range.slice(), type: fl[k].type, auto: fl[k].autorange};
+    });
+    return {traces: traces, axes: axes};
+  }
+  function morphable(a, b) {
+    if (!a || !b || a.traces.length !== b.traces.length) return false;
+    for (let i = 0; i < a.traces.length; i++) {
+      const o = a.traces[i], n = b.traces[i];
+      if ((n.type !== 'scatter' && n.type !== 'bar') || o.type !== n.type || o.h !== n.h || o.visible !== n.visible) return false;
+      if (!o.val || !n.val || !o.cat || !n.cat || o.val.length !== n.val.length || o.cat.length !== n.cat.length) return false;
+      for (let j = 0; j < n.cat.length; j++) if (String(o.cat[j]) !== String(n.cat[j])) return false;
+    }
+    for (const k in b.axes) if (!a.axes[k] || a.axes[k].type !== b.axes[k].type) return false;
+    return true;
+  }
+  function fadeIn(gd) {
+    gd.style.transition = 'opacity .38s ease'; gd.style.opacity = '1';
+    setTimeout(function () { gd.style.transition = ''; }, 420);
+  }
+  function morph(gd, from, to) {
+    if (!window.Plotly || !morphable(from, to)) { fadeIn(gd); return Promise.resolve(); }
+    const idx = to.traces.map(function (_, i) { return i; });
+    const key = (t) => (t.h ? 'x' : 'y');
+    const startData = {}, startLayout = {}, endLayout = {};
+    to.traces.forEach(function (t, i) { (startData[key(t)] = startData[key(t)] || [])[i] = from.traces[i].val; });
+    for (const k in to.axes) { startLayout[k + '.range'] = from.axes[k].range; endLayout[k + '.range'] = to.axes[k].range; }
+    // Keys missing for some traces (mixed h / v) are filled with each trace's own new values.
+    ['x', 'y'].forEach(function (k) {
+      if (!startData[k]) return;
+      for (let i = 0; i < idx.length; i++) if (startData[k][i] === undefined) startData[k][i] = key(to.traces[i]) === k ? from.traces[i].val : (k === 'x' ? arr(gd._fullData[i].x) : arr(gd._fullData[i].y));
+    });
+    return Plotly.update(gd, startData, startLayout, idx).then(function () {
+      gd.style.opacity = '1';
+      const frame = {data: to.traces.map(function (t) { const d = {}; d[key(t)] = t.val; return d; }), traces: idx, layout: endLayout};
+      return Plotly.animate(gd, frame, {transition: {duration: DUR, easing: 'cubic-in-out'}, frame: {duration: DUR, redraw: false}, mode: 'immediate'});
+    }).then(function () {
+      // Hand the axes back to autorange where the figure asked for it (same range, so nothing moves).
+      const back = {};
+      for (const k in to.axes) if (to.axes[k].auto === true) back[k + '.autorange'] = true;
+      if (Object.keys(back).length) return Plotly.relayout(gd, back);
+    }).catch(function () { gd.style.opacity = '1'; });
+  }
+  function whenReady(gd, cb, tries) {
+    if (gd._fullData && gd._fullLayout && gd._fullLayout._size) { requestAnimationFrame(function () { cb(); }); return; }
+    if ((tries || 0) > 120) { gd.style.opacity = '1'; return; }
+    requestAnimationFrame(function () { whenReady(gd, cb, (tries || 0) + 1); });
+  }
+  // Each chart keeps a snapshot of what it shows, keyed by its place in the page (Streamlit rebuilds the element
+  // box and react-plotly purges the old chart before removing it, so neither can be read at that point).
+  const figs = new Map();
+  function placeKey(box) {
+    const path = [];
+    for (let e = box; e && e.parentElement && !e.matches('.stMainBlockContainer'); e = e.parentElement) {
+      path.push(Array.prototype.indexOf.call(e.parentElement.children, e));
+    }
+    return location.pathname + '|' + path.join('.');
+  }
+  function track(gd, key) {
+    const save = function () { if (gd.isConnected && !gd.__bkkMorphing) figs.set(key, snap(gd)); };
+    save();
+    if (gd.on) ['plotly_restyle', 'plotly_relayout', 'plotly_afterplot'].forEach(function (e) { gd.on(e, save); });
+  }
+  function adopt(gd) {
+    if (gd.__bkkSeen) return;
+    gd.__bkkSeen = true;
+    const box = gd.closest(BOX);
+    if (!box) return;
+    const key = placeKey(box);
+    const from = figs.get(key);
+    figs.delete(key);
+    if (!from || reduce.matches || !gd.isConnected) { whenReady(gd, function () { track(gd, key); }); return; }
+    gd.style.opacity = '0';  // hidden until it can start from the old values (no flash of the new ones)
+    whenReady(gd, function () {
+      const to = snap(gd);
+      gd.__bkkMorphing = true;
+      morph(gd, from, to).then(function () { gd.__bkkMorphing = false; track(gd, key); });
+    });
+  }
+  // Plotly adds the class after the div is inserted, so watch class changes too.
+  new MutationObserver(function (muts) {
+    muts.forEach(function (m) {
+      if (m.type === 'attributes') { if (m.target.matches('.js-plotly-plot')) adopt(m.target); return; }
+      m.addedNodes.forEach(function (n) {
+        if (!(n instanceof Element)) return;
+        if (n.matches('.js-plotly-plot')) adopt(n);
+        else n.querySelectorAll('.js-plotly-plot').forEach(adopt);
+      });
+    });
+  }).observe(document.body, {subtree: true, childList: true, attributes: true, attributeFilter: ['class']});
+  document.querySelectorAll('.js-plotly-plot').forEach(adopt);
+})();
+</script>
+"""
+
 _MAPFS_JS = """
 <script>
 (function () {
@@ -625,6 +872,8 @@ def main() -> None:
     st.markdown(_CSS, unsafe_allow_html=True)
     st.html(_SEGMENT_JS, unsafe_allow_javascript=True)
     st.html(_MAPFS_JS, unsafe_allow_javascript=True)
+    st.html(_ROLL_JS, unsafe_allow_javascript=True)
+    st.html(_MORPH_JS, unsafe_allow_javascript=True)
 
     meta_df = load_camera_meta()
     manifest_df = load_quality_manifest()

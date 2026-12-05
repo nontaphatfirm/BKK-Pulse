@@ -508,6 +508,45 @@ def run_what_if_forecast(
     }
 
 
+# Measured rain effect → what-if. The forecaster leans almost entirely on the current traffic state
+# (rain columns ≈ 0.3% of its gain; training rain tops out ~14 mm/h), so changing only the rain columns
+# moves the forecast < 1 point. In reality rain shows up in the *current* state first, so the what-if raises
+# each camera's current Traffic Score by its measured rain effect and lets the model carry it 30 min ahead.
+RAIN_EFFECT_REF_MM = 1.0        # typical API rain while cameras see rain (mean 1.04 mm/h) → the measured effect
+RAIN_EFFECT_PRIOR_FRAMES = 30.0  # shrink cameras with few rainy frames toward the city-wide effect
+RAIN_SHOCK_BOUNDS = (-10.0, 40.0)
+
+
+def rain_effect_by_cam(rank_df: pd.DataFrame) -> dict[int, float]:
+    """Per-camera Traffic Score change while it rains (time-of-day matched vs dry), shrunk toward the city mean."""
+    if rank_df is None or rank_df.empty or "cam_id" not in rank_df.columns:
+        return {}
+    col = "delta_congestion_active_rain" if "delta_congestion_active_rain" in rank_df.columns else "delta_congestion_rain"
+    if col not in rank_df.columns:
+        return {}
+    eff = pd.to_numeric(rank_df[col], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+    n = (pd.to_numeric(rank_df["rain_frame_count"], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+         if "rain_frame_count" in rank_df.columns else np.full(len(eff), RAIN_EFFECT_PRIOR_FRAMES))
+    city = float(np.average(eff, weights=n)) if n.sum() > 0 else float(eff.mean())
+    shrunk = (n * eff + RAIN_EFFECT_PRIOR_FRAMES * city) / (n + RAIN_EFFECT_PRIOR_FRAMES)
+    out = {int(c): round(float(v), 3) for c, v in zip(rank_df["cam_id"], shrunk)}
+    out[-1] = round(city, 3)  # fallback for cameras without a measurement
+    return out
+
+
+def rain_state_shock(effect: float, rain_mm: float) -> float:
+    """Extra current Traffic Score at `rain_mm` mm/h: the measured effect at ~1 mm/h, grown with log intensity.
+
+    Dips (rain thinning traffic) were only seen in light rain, so they are not extrapolated past it.
+    """
+    if rain_mm <= 0:
+        return 0.0
+    g = math.log1p(rain_mm) / math.log1p(RAIN_EFFECT_REF_MM)
+    if effect < 0:
+        g = min(g, 1.0)
+    return float(np.clip(effect * g, *RAIN_SHOCK_BOUNDS))
+
+
 def run_area_what_if(
     booster: lgb.Booster,
     schema: dict[str, Any],
@@ -518,15 +557,18 @@ def run_area_what_if(
     contrast_std: float = 48.0,
     brightness_mean: float = 115.0,
     is_weekend: bool = False,
+    rain_effects: dict[int, float] | None = None,
 ) -> pd.DataFrame:
     """t+30m forecast, dry vs rain, for many cameras in one model call.
 
     Each camera starts from its own usual traffic at that hour (same as `run_what_if_forecast` with
-    `congestion_t0 = typical_ci_at_hour`). Returns cam_id, typical_ci, dry, rain, delta.
+    `congestion_t0 = typical_ci_at_hour`). With `rain_effects` (see `rain_effect_by_cam`), the rain run also
+    starts from that traffic plus the camera's measured rain effect. Returns cam_id, typical_ci, dry, rain, delta.
     """
     cam_ids = [int(c) for c in cam_ids]
     if not cam_ids:
         return pd.DataFrame(columns=["cam_id", "typical_ci", "dry", "rain", "delta"])
+    effects = rain_effects or {}
     dry_bright = 115.0 if 6 <= hour <= 17 else 55.0
     typical: list[float] = []
     frames: list[pd.DataFrame] = []
@@ -534,9 +576,11 @@ def run_area_what_if(
         base = _build_what_if_row(schema, test_feats, cam_id=cid, hour=hour)
         ci0 = float(base.get("congestion_t0", 35.0) or 35.0)
         typical.append(ci0)
-        common = dict(base_row=base, schema=schema, hour=hour, congestion_t0=ci0, is_weekend=is_weekend)
-        frames.append(_row_to_model_df(_apply_time_and_scenario(**common, rain_mm=0.0, contrast_std=48.0, brightness_mean=dry_bright), schema))
-        frames.append(_row_to_model_df(_apply_time_and_scenario(**common, rain_mm=rain_mm, contrast_std=contrast_std, brightness_mean=brightness_mean), schema))
+        shock = rain_state_shock(effects.get(cid, effects.get(-1, 0.0)), rain_mm) if effects else 0.0
+        ci_wet = float(np.clip(ci0 + shock, 0.0, 100.0))
+        common = dict(base_row=base, schema=schema, hour=hour, is_weekend=is_weekend)
+        frames.append(_row_to_model_df(_apply_time_and_scenario(**common, congestion_t0=ci0, rain_mm=0.0, contrast_std=48.0, brightness_mean=dry_bright), schema))
+        frames.append(_row_to_model_df(_apply_time_and_scenario(**common, congestion_t0=ci_wet, rain_mm=rain_mm, contrast_std=contrast_std, brightness_mean=brightness_mean), schema))
     X = pd.concat(frames, ignore_index=True)
     # Concatenating one-row frames can drop the category dtype; restore it with the model's categories.
     cats_map = schema.get("categories", {})

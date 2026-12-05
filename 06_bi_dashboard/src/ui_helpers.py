@@ -23,6 +23,18 @@ PCU_P99_FLOOR = 20.0
 _V21_BANNER_HEIGHT = 24
 
 
+def roll_attrs(key: str | None, value: Any) -> str:
+    """`data-roll` attrs: the page script (`_ROLL_JS` in app.py) slides the text up / down when it changes.
+
+    `key` must be stable across reruns and unique on the page. Values holding markup are left alone (the roll
+    overlay is plain text and would not match the styled original).
+    """
+    v = str(value)
+    if not key or "<" in v:
+        return ""
+    return f" data-roll='{html.escape(key, quote=True)}' data-v='{html.escape(v, quote=True)}'"
+
+
 def load_display_frame_image(path: Path | str) -> Any:
     """Crop the baked-in text banner from annotated frames (V2.0 and V2.1) so they match the raw 11:9 frame."""
     p = Path(path)
@@ -203,13 +215,13 @@ def format_forward_30m_breakdown(
     )
 
 
-def _tile(label: str, value: str, sub: str, tip: str, color: str = "") -> str:
+def _tile(label: str, value: str, sub: str, tip: str, color: str = "", roll: str | None = None) -> str:
     style = f"color:{color};" if color else ""
     return (
         f"<div class='bkk-tile' data-tip='{html.escape(tip, quote=True)}'>"
         f"<div class='bkk-tile-lbl'>{html.escape(label)} <span class='bkk-i'>ⓘ</span></div>"
-        f"<div class='bkk-tile-val' style='{style}'>{value}</div>"
-        f"<div class='bkk-tile-sub'>{html.escape(sub)}</div></div>"
+        f"<div class='bkk-tile-val' style='{style}'{roll_attrs(roll, value)}>{value}</div>"
+        f"<div class='bkk-tile-sub'{roll_attrs(roll and roll + ':sub', sub)}>{html.escape(sub)}</div></div>"
     )
 
 
@@ -217,8 +229,12 @@ def render_frame_telemetry_header(
     row: Mapping[str, Any] | pd.Series | None,
     ts_label: str = "",
     badge_text: str = "",
+    roll: str | None = None,
 ) -> None:
-    """Four key frame metrics as tiles (hover for an explanation) + a one-line vehicle mix."""
+    """Four key frame metrics as tiles (hover for an explanation) + a one-line vehicle mix.
+
+    With `roll` (a key prefix unique on the page), the values slide up / down when they change.
+    """
     if row is None:
         return
     data: Mapping[str, Any] = row.to_dict() if isinstance(row, pd.Series) else row
@@ -231,8 +247,11 @@ def render_frame_telemetry_header(
     fg = _safe_float(data, "foreground_ratio")
     tot_veh = _safe_int(data, "total_vehicle_count")
 
+    def tile(i: int, *args: Any) -> str:
+        return _tile(*args, roll=roll and f"{roll}-{i}")
+
     tiles = [
-        _tile(
+        tile(0,
             tr("Traffic Score", "คะแนนรถติด"),
             f"{ci:.0f}" if ci is not None else "—",
             "0–100",
@@ -242,7 +261,7 @@ def render_frame_telemetry_header(
             ),
             _ci_accent_color(ci),
         ),
-        _tile(
+        tile(1,
             tr("Vehicle load", "ปริมาณรถ"),
             f"{pcu_norm * 100:.0f}%" if pcu_norm is not None else "—",
             tr(f"{tot_veh} vehicles", f"{tot_veh} คัน") if tot_veh is not None else "",
@@ -251,7 +270,7 @@ def render_frame_telemetry_header(
                 "จำนวนรถถ่วงตามขนาด (รถเมล์/รถบรรทุกนับมากกว่ามอไซค์) เทียบกับระดับที่หนาแน่นปกติสูงสุดของกล้องนี้",
             ),
         ),
-        _tile(
+        tile(2,
             tr("Road coverage", "รถเต็มถนน"),
             f"{occ * 100:.0f}%" if occ is not None else "—",
             tr("of road area", "ของพื้นที่ถนน"),
@@ -260,7 +279,7 @@ def render_frame_telemetry_header(
                 "สัดส่วนพื้นที่ถนนที่มีรถจอด/วิ่งอยู่ ยิ่งสูงยิ่งแน่น",
             ),
         ),
-        _tile(
+        tile(3,
             tr("Road activity", "ความเคลื่อนไหว"),
             f"{fg * 100:.0f}%" if fg is not None else "—",
             tr("vs empty road", "เทียบถนนว่าง"),
@@ -287,7 +306,8 @@ def render_frame_telemetry_header(
             "<div class='bkk-frame-head'>"
             f"<span>{html.escape(ts_label)}</span><span>{html.escape(badge_text)}</span></div>"
         )
-    veh_html = f"<div class='bkk-frame-veh'>{' &nbsp; '.join(veh_parts)}</div>" if veh_parts else ""
+    veh_txt = " \u00a0 ".join(veh_parts)
+    veh_html = f"<div class='bkk-frame-veh'{roll_attrs(roll and roll + '-veh', veh_txt)}>{html.escape(veh_txt)}</div>" if veh_parts else ""
     st.markdown(
         f"<div class='bkk-frame'>{head}<div class='bkk-tiles'>{''.join(tiles)}</div>{veh_html}</div>",
         unsafe_allow_html=True,

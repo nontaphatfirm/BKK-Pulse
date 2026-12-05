@@ -13,6 +13,7 @@ from sklearn.metrics import mean_absolute_error, r2_score
 import streamlit as st
 
 from data_loader import (
+    rain_effect_by_cam,
     resolve_frame_image_path,
     run_area_what_if,
 )
@@ -24,6 +25,7 @@ from ui_helpers import (
     lookup_frame_metrics,
     page_header,
     render_frame_telemetry_header,
+    roll_attrs as _roll,
 )
 
 MODEL_DISPLAY_NAMES_EN: dict[str, str] = {
@@ -138,16 +140,17 @@ def _tier_names() -> tuple[str, ...]:
     return (tr("Free flow", "โล่ง"), tr("Moderate", "ปานกลาง"), tr("Heavy", "หนาแน่น"), tr("Gridlock", "ติดหนัก"))
 
 
-def _cards(cards: list[tuple[str, str, str, str, str]], cls: str = "bkk-types-3") -> None:
-    """Equal-height cards in one CSS grid: (title, big value, line under value, footnote, colour)."""
+def _cards(cards: list[tuple[str, str, str, str, str]], cls: str = "bkk-types-3", roll: str | None = None) -> None:
+    """Equal-height cards in one CSS grid: (title, big value, line under value, footnote, colour).
+    With `roll`, the big value, line and footnote animate when they change."""
     body = "".join(
         f"<div class='bkk-type' style='--tone:{clr}'>"
         f"<div class='bkk-type-head'><span class='bkk-type-dot'></span>"
         f"<span class='bkk-type-name'>{html.escape(title)}</span></div>"
-        f"<div class='bkk-type-big'>{html.escape(big)}</div>"
-        f"<div class='bkk-type-lbl'>{html.escape(lbl)}</div>"
-        f"<div class='bkk-type-foot'>{html.escape(foot)}</div></div>"
-        for title, big, lbl, foot, clr in cards
+        f"<div class='bkk-type-big'{_roll(roll and f'{roll}-{i}', big)}>{html.escape(big)}</div>"
+        f"<div class='bkk-type-lbl'{_roll(roll and f'{roll}-{i}:lbl', lbl)}>{html.escape(lbl)}</div>"
+        f"<div class='bkk-type-foot'{_roll(roll and f'{roll}-{i}:foot', foot)}>{html.escape(foot)}</div></div>"
+        for i, (title, big, lbl, foot, clr) in enumerate(cards)
     )
     st.markdown(f"<div class='bkk-types {cls}'>{body}</div>", unsafe_allow_html=True)
 
@@ -184,8 +187,8 @@ def _place_heading(meta_df: pd.DataFrame, cam_id: int, label: str, extra: str = 
         parts.append(extra)
     st.markdown(
         f"<div class='bkk-place'><div class='bkk-place-kicker'>{html.escape(tr('Junction', 'แยก'))}</div>"
-        f"<div class='bkk-place-name'>{html.escape(label)}</div>"
-        f"<div class='bkk-place-sub'>{html.escape(' · '.join(parts))}</div></div>",
+        f"<div class='bkk-place-name'{_roll('place', label)}>{html.escape(label)}</div>"
+        f"<div class='bkk-place-sub'{_roll('place:sub', ' · '.join(parts))}>{html.escape(' · '.join(parts))}</div></div>",
         unsafe_allow_html=True,
     )
 
@@ -199,11 +202,12 @@ def _rain_label(mm: float) -> str:
 # =========================================================================
 @st.cache_data(show_spinner=False, max_entries=48)
 def _area_forecast(_booster: Any, _schema: dict[str, Any], _test_feats: pd.DataFrame, cam_ids: tuple[int, ...],
-                   hour: int, rain_mm: float, is_weekend: bool) -> pd.DataFrame:
+                   hour: int, rain_mm: float, is_weekend: bool, rain_effects: tuple[tuple[int, float], ...]) -> pd.DataFrame:
     """Dry vs rain forecast for every camera at this hour (each from its usual traffic); the page picks the area."""
     return run_area_what_if(
         _booster, _schema, _test_feats, list(cam_ids), hour, rain_mm,
         contrast_std=DEFAULT_CONTRAST, brightness_mean=105.0 if 6 <= hour <= 17 else 52.0, is_weekend=is_weekend,
+        rain_effects=dict(rain_effects),
     )
 
 
@@ -267,13 +271,14 @@ def _area_heading(sub: pd.DataFrame, n_total: int, whole_city: bool, extra: str)
     parts = ([", ".join(dist)] if dist and not whole_city else []) + [extra]
     st.markdown(
         f"<div class='bkk-place'><div class='bkk-place-kicker'>{html.escape(kicker)}</div>"
-        f"<div class='bkk-place-name'>{html.escape(title)}</div>"
-        f"<div class='bkk-place-sub'>{html.escape(' · '.join(parts))}</div></div>",
+        f"<div class='bkk-place-name'{_roll('wi-area', title)}>{html.escape(title)}</div>"
+        f"<div class='bkk-place-sub'{_roll('wi-area:sub', ' · '.join(parts))}>{html.escape(' · '.join(parts))}</div></div>",
         unsafe_allow_html=True,
     )
 
 
-def _render_whatif(meta_df: pd.DataFrame, t5: dict[str, Any], booster_bundle: tuple[Any, dict[str, Any]]) -> None:
+def _render_whatif(meta_df: pd.DataFrame, t4: dict[str, pd.DataFrame], t5: dict[str, Any],
+                   booster_bundle: tuple[Any, dict[str, Any]]) -> None:
     booster, schema = booster_bundle
     if booster is None or not schema:
         st.warning(tr("Model not found (`models/lgbm_congestion_forecaster.txt`).", "ไม่พบโมเดล (`models/lgbm_congestion_forecaster.txt`)"))
@@ -290,26 +295,25 @@ def _render_whatif(meta_df: pd.DataFrame, t5: dict[str, Any], booster_bundle: tu
     day_lbls = {"Weekday": tr("Weekday", "วันธรรมดา"), "Weekend": tr("Weekend", "วันหยุด")}
 
     # Sticky toolbar (`.st-key-wi-filters` in app.py): stays at the top while scrolling.
-    with st.container(key="wi-filters"):
-        c_day, c_hr, c_rain, c_mm = st.columns([1.5, 1.25, 2.3, 1.15], gap="medium", vertical_alignment="bottom")
-        with c_day:
-            daytype = pick(st.segmented_control, tr("Day", "วัน"), ["Weekday", "Weekend"],
-                           format_func=lambda d: day_lbls[d], key="t3_sim_daytype")
-        with c_hr:
-            hour = st.slider(tr("Time", "เวลา"), 6, 21, 17, format="%d:00", key="t3_sim_hr")
-        with c_rain:
-            preset = pick(st.segmented_control, tr("Rain (mm/h)", "ฝน (mm/ชม.)"), list(rain_lbls), index=1,
-                          format_func=lambda k: rain_lbls[k], key="t3_rain_preset")
-        with c_mm:
-            if preset == "custom":
-                rain_mm = float(st.slider(tr("Rainfall (mm/h)", "ปริมาณฝน (mm/ชม.)"), 0.5, 35.0, 10.0, 0.5, format="%.1f", key="t3_sim_rain"))
-            else:
-                rain_mm = RAIN_PRESETS[preset]
+    # One flex row: the button groups take their natural width, the time slider fills the rest, and the
+    # custom-rain slider only takes room when "Custom" is picked (no empty slot otherwise).
+    with st.container(key="wi-filters", horizontal=True, gap="medium", vertical_alignment="bottom"):
+        daytype = pick(st.segmented_control, tr("Day", "วัน"), ["Weekday", "Weekend"],
+                       format_func=lambda d: day_lbls[d], key="t3_sim_daytype", width="content")
+        hour = st.slider(tr("Time", "เวลา"), 6, 21, 17, format="%d:00", key="t3_sim_hr", width="stretch")
+        preset = pick(st.segmented_control, tr("Rain (mm/h)", "ฝน (mm/ชม.)"), list(rain_lbls), index=1,
+                      format_func=lambda k: rain_lbls[k], key="t3_rain_preset", width="content")
+        if preset == "custom":
+            rain_mm = float(st.slider(tr("Rainfall (mm/h)", "ปริมาณฝน (mm/ชม.)"), 0.5, 35.0, 10.0, 0.5,
+                                      format="%.1f", key="t3_sim_rain", width=200))
+        else:
+            rain_mm = RAIN_PRESETS[preset]
 
     is_weekend = daytype == "Weekend"
     all_ids = tuple(int(c) for c in cams_df["cam_id"])
     with st.spinner(tr("Forecasting every camera…", "กำลังพยากรณ์ทุกกล้อง…")):
-        fc = _area_forecast(booster, schema, test_feats, all_ids, int(hour), float(rain_mm), is_weekend)
+        rain_eff = tuple(sorted(rain_effect_by_cam(t4.get("rain_resilience_ranking", pd.DataFrame())).items()))
+        fc = _area_forecast(booster, schema, test_feats, all_ids, int(hour), float(rain_mm), is_weekend, rain_eff)
     fc = fc.merge(cams_df[["cam_id", "district"]], on="cam_id", how="left")
 
     c_map, c_res = st.columns([1.7, 1.0], gap="large")
@@ -353,15 +357,19 @@ def _render_whatif(meta_df: pd.DataFrame, t5: dict[str, Any], booster_bundle: tu
              tr(f"Most: {float(worst['delta']):+.1f} · {worst_name}", f"มากสุด {float(worst['delta']):+.1f} · {worst_name}"), RAIN_COLOR),
             (tr("Get worse a level", "แย่ลงหนึ่งระดับขึ้นไป"), f"{worse_lvl}", tr(f"of {len(sub)} cameras", f"จาก {len(sub)} กล้อง"),
              tr(f"Heavy or worse: {heavy_dry} → {heavy_wet}", f"หนาแน่นขึ้นไป: {heavy_dry} → {heavy_wet}"), "#D9786F"),
-        ], cls="bkk-types-2")
+        ], cls="bkk-types-2", roll="wi")
     _how(
         tr("How it's calculated", "คำนวณยังไง"),
         tr(
             "Each camera starts from its usual Traffic Score at that hour and day type. The AI forecasts the next 30 min "
             "(average of +10, +20 and +30 min) twice: once dry, once with the chosen rain falling on the cameras in your area. "
+            "In the rain run, each camera also starts slower by how much rain has slowed it in our footage "
+            "(rainy vs dry at the same time of day, ~1 mm/h), grown with rain intensity on a log scale. "
             "Cards show the average over those cameras; 'Rain adds' = with rain − dry, in points on the 0–100 score.",
             "แต่ละกล้องเริ่มจากคะแนนรถติดปกติของชั่วโมงและประเภทวันนั้น AI พยากรณ์ 30 นาทีข้างหน้า (เฉลี่ย +10, +20, +30 นาที) "
-            "สองครั้ง คือไม่มีฝน และมีฝนตามที่เลือกตกบนกล้องในพื้นที่ที่วง การ์ดแสดงค่าเฉลี่ยของกล้องเหล่านั้น "
+            "สองครั้ง คือไม่มีฝน และมีฝนตามที่เลือกตกบนกล้องในพื้นที่ที่วง "
+            "ตอนมีฝน แต่ละกล้องจะเริ่มจากรถติดกว่าเดิมตามที่วัดได้จริงจากภาพกล้องตอนฝนตก (เทียบกับไม่มีฝนในช่วงเวลาเดียวกัน ฝนราว 1 mm/ชม.) "
+            "และเพิ่มขึ้นตามความแรงของฝนแบบลอการิทึม การ์ดแสดงค่าเฉลี่ยของกล้องเหล่านั้น "
             "'ฝนทำให้เพิ่ม' = มีฝน − ไม่มีฝน หน่วยเป็นคะแนนรถติด 0–100",
         ),
     )
@@ -377,9 +385,9 @@ def _render_risk(meta_df: pd.DataFrame, vc_df: pd.DataFrame, ext_df: pd.DataFram
     top10 = pd.DataFrame()
     with c_rn, st.container(key="card-rain"):
         _section(
-            tr("Hit hardest by rain", "แยกที่ฝนตกแล้วแย่ที่สุด"),
-            tr("The 10 junctions where rain jams traffic most and it takes longest to clear.",
-               "10 แยกที่ฝนตกแล้วรถติดเพิ่มมากที่สุด และกว่าจะกลับมาปกติก็นาน"),
+            tr("Hit hardest by rain", "จุดที่ฝนตกแล้วแย่ที่สุด"),
+            tr("The 10 locations where rain jams traffic most and it takes longest to clear.",
+               "10 จุดที่ฝนตกแล้วรถติดเพิ่มมากที่สุด และกว่าจะกลับมาปกติก็นาน"),
         )
         if not rain_rank_df.empty:
             top10 = rain_rank_df.sort_values("resilience_rank").head(10).copy()
@@ -468,7 +476,7 @@ def _render_risk(meta_df: pd.DataFrame, vc_df: pd.DataFrame, ext_df: pd.DataFram
                 top10[cols].rename(columns={
                     "resilience_rank": tr("Rank", "อันดับ"),
                     "cam_id": tr("Cam", "กล้อง"),
-                    "location_en": tr("Junction", "แยก"),
+                    "location_en": tr("Location", "จุด"),
                     "district": tr("District", "เขต"),
                     "vulnerability_score": tr("Risk score", "คะแนนเสี่ยง"),
                     "delta_congestion_rain": tr("Extra jam in rain", "ติดเพิ่มตอนฝน"),
@@ -658,17 +666,18 @@ def _render_accuracy(meta_df, manifest_df, vc_df, analytics_df, t5) -> None:  # 
                     (tr("What really happened", "ค่าจริง"), f"{true_v:.0f}", _tier_name(true_v), actual_foot, "#F5F5F7"),
                     (tr("Difference", "ส่วนต่าง"), f"{diff_v:+d}", verdict,
                      tr("Forecast − actual, Traffic Score points", "พยากรณ์ − ค่าจริง (คะแนนรถติด)"), v_clr),
-                ])
+                ], roll="acc")
 
                 # 2) The two frames side by side: picture first, numbers underneath
                 frames = (
                     (tr("Now", "ตอนนี้"), sel_row["timestamp"], row_t0),
                     (tr("+30 min", "อีก 30 นาที"), sel_row["target_timestamp"], row_t30),
                 )
-                for col, (tag, ts, mrow) in zip(st.container(key="accframes").columns(2, gap="medium"), frames):
+                for fi, (col, (tag, ts, mrow)) in enumerate(zip(st.container(key="accframes").columns(2, gap="medium"), frames)):
                     with col:
                         st.markdown(
-                            f"<div class='bkk-frame-tag'><b>{html.escape(tag)}</b><span>{pd.Timestamp(ts):%a %d %b · %H:%M}</span></div>",
+                            f"<div class='bkk-frame-tag'><b>{html.escape(tag)}</b>"
+                            f"<span{_roll(f'acc-ts{fi}', f'{pd.Timestamp(ts):%a %d %b · %H:%M}')}>{pd.Timestamp(ts):%a %d %b · %H:%M}</span></div>",
                             unsafe_allow_html=True,
                         )
                         img_p, _ = resolve_frame_image_path(sel_cam, mrow.get("clean_filename"), mrow.get("clean_rel_path"))
@@ -676,7 +685,7 @@ def _render_accuracy(meta_df, manifest_df, vc_df, analytics_df, t5) -> None:  # 
                             st.image(load_display_frame_image(img_p), width="stretch")
                         else:
                             st.info(tr("No camera frame at this time.", "ไม่มีภาพจากกล้องในเวลานี้"))
-                        render_frame_telemetry_header(lookup_frame_metrics(sel_cam, ts, analytics_df, vc_df, manifest_df))
+                        render_frame_telemetry_header(lookup_frame_metrics(sel_cam, ts, analytics_df, vc_df, manifest_df), roll=f"acc-f{fi}")
 
     if not shap_df.empty:
         _section(tr("What the AI looks at", "AI ดูอะไรในการพยากรณ์"),
@@ -728,14 +737,14 @@ def render_rain_whatif(meta_df, manifest_df, vc_df, analytics_df, ext_df, t4, t5
         tr("Circle where it rains on the map, pick a time and how hard — see how much worse traffic gets 30 minutes ahead.",
            "วงพื้นที่ที่ฝนตกบนแผนที่ เลือกเวลาและความแรงของฝน แล้วดูว่าอีก 30 นาทีกล้องในพื้นที่นั้นจะติดเพิ่มเท่าไหร่"),
     )
-    _render_whatif(meta_df, t5, booster_bundle)
+    _render_whatif(meta_df, t4, t5, booster_bundle)
 
 
 def render_rain_air_risk(meta_df, manifest_df, vc_df, analytics_df, ext_df, t4, t5, booster_bundle) -> None:  # noqa: ANN001
     page_header(
         tr("Rain & air risk", "เสี่ยงฝนและฝุ่น"),
-        tr("Which junctions suffer most when it rains, and when big vehicles push up air pollution.",
-           "แยกไหนแย่ที่สุดเมื่อฝนตก และช่วงไหนรถใหญ่ทำให้มลพิษอากาศสูงขึ้น"),
+        tr("Which locations suffer most when it rains, and when big vehicles push up air pollution.",
+           "จุดไหนแย่ที่สุดเมื่อฝนตก และช่วงไหนรถใหญ่ทำให้มลพิษอากาศสูงขึ้น"),
     )
     _render_risk(meta_df, vc_df, ext_df, t4)
 

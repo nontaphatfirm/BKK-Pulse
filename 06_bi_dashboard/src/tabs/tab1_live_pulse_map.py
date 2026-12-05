@@ -33,6 +33,7 @@ from ui_helpers import (
     load_display_frame_image,
     page_header,
     render_frame_telemetry_header,
+    roll_attrs,
 )
 from weather_service import get_day_hourly_weather
 
@@ -195,8 +196,8 @@ def _fmt_day(d: Any) -> str:
     return ts.strftime("%a %d %b")
 
 
-def _section_title(title: str, sub: str) -> None:
-    st.markdown(f"<div class='bkk-sec'>{title}<small>· {sub}</small></div>", unsafe_allow_html=True)
+def _section_title(title: str, sub: str, roll: str | None = None) -> None:
+    st.markdown(f"<div class='bkk-sec'>{title}<small{roll_attrs(roll, f'· {sub}')}>· {sub}</small></div>", unsafe_allow_html=True)
 
 
 _TRAFFY_RADIUS_M = 1000.0
@@ -208,6 +209,32 @@ def _ring(lat: float, lon: float, radius_m: float, n: int = 72) -> tuple[list[fl
     dlat = radius_m / 110_570.0 * np.sin(t)
     dlon = radius_m / (111_320.0 * np.cos(np.radians(lat))) * np.cos(t)
     return (lat + dlat).tolist(), (lon + dlon).tolist()
+
+
+def _pin_shapes(
+    lats: pd.Series, lons: pd.Series, shape: str, size_px: float, zoom: float
+) -> tuple[list[float | None], list[float | None]]:
+    """Lat/lon outlines (None-separated) of a small square or triangle around each point, for a filled Scattermap.
+
+    Map markers can only be coloured as circles, so the Traffy pins are drawn as polygons sized to `size_px`
+    screen pixels at the map's starting zoom (they grow with the map when the user zooms in).
+    """
+    m_per_px = 78_271.517 / 2**zoom  # MapLibre 512-px tiles, at the equator
+    if shape == "triangle":
+        unit = [(0.0, 0.62), (0.56, -0.38), (-0.56, -0.38), (0.0, 0.62)]  # points up, centred on the pin
+    else:
+        unit = [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5), (-0.5, -0.5)]
+    out_lat: list[float | None] = []
+    out_lon: list[float | None] = []
+    for lat, lon in zip(lats.astype(float), lons.astype(float)):
+        cos = float(np.cos(np.radians(lat)))
+        side_m = size_px * m_per_px * cos  # ground metres per pixel shrink with cos(lat)
+        for dx, dy in unit:
+            out_lat.append(lat + dy * side_m / 110_570.0)
+            out_lon.append(lon + dx * side_m / (111_320.0 * cos))
+        out_lat.append(None)
+        out_lon.append(None)
+    return out_lat, out_lon
 
 
 def _dist_to_nearest_m(points: pd.DataFrame, cams: pd.DataFrame) -> np.ndarray:
@@ -232,7 +259,7 @@ def _traffy_on_day(complaints: pd.DataFrame, day: str) -> pd.DataFrame:
 
 def _render_traffy_section(cam_id: int, lat: float, lon: float, day: str) -> None:
     """Citizen reports within 1 km of the camera, filed on the selected day."""
-    _section_title("Traffy Fondue", tr(f"within 1 km · Cam {cam_id}", f"รัศมี 1 กม. · Cam {cam_id}"))
+    _section_title("Traffy Fondue", tr(f"within 1 km · Cam {cam_id}", f"รัศมี 1 กม. · Cam {cam_id}"), roll="lv-tf-sec")
     st.caption(tr(f"Reports filed on {_fmt_day(day)}", f"เรื่องที่แจ้งในวัน{_fmt_day(day)}"))
     complaints, source = load_traffy_complaints()
     day_df = _traffy_on_day(complaints, day)
@@ -259,9 +286,9 @@ def _render_traffy_section(cam_id: int, lat: float, lon: float, day: str) -> Non
             (tr("All reports", "เรื่องแจ้งทั้งหมด"), f"{tot}", tr("citizen reports", "เรื่องจากประชาชน"), ""),
             (tr("Rain & flooding", "ฝน / น้ำท่วม"), f"{fl}", sub(fl, "flood"), "#8EB8CC"),
             (tr("Road & traffic", "ถนน / จราจร"), f"{rd}", sub(rd, "traffic"), "#E3A06F"),
-        ], size="lg")
+        ], size="lg", roll="lv-tf")
     else:
-        _stat_tiles([(tr("All reports", "เรื่องแจ้งทั้งหมด"), "—", tr("no data for this day", "ไม่มีข้อมูลวันนี้"), "")], size="lg")
+        _stat_tiles([(tr("All reports", "เรื่องแจ้งทั้งหมด"), "—", tr("no data for this day", "ไม่มีข้อมูลวันนี้"), "")], size="lg", roll="lv-tf")
     with st.expander(tr(f"Report list · {len(near)}", f"รายการเรื่องแจ้ง · {len(near)}")):
         if near.empty:
             st.caption(
@@ -281,7 +308,7 @@ def _traffy_table(near: pd.DataFrame) -> None:
         desc = " ".join(str(r.description or "").split())
         items.append(
             f"<div class='bkk-rep'><div class='bkk-rep-top'>"
-            f"<span class='bkk-rep-dot' style='background:{clr}'></span>"
+            f"<span class='bkk-rep-dot {_TRAFFY_SHAPE.get(pt, '')}' style='background:{clr}'></span>"
             f"<b>{html.escape(_traffy_type_label(r.type_raw))}</b>"
             f"<span class='bkk-rep-meta'>{pd.Timestamp(r.timestamp):%H:%M} · {html.escape(_traffy_status_label(r.status))}"
             f" · {r.distance_m:,.0f} m</span></div>"
@@ -371,19 +398,22 @@ def _rain_overlay(points: tuple[tuple[float, float, float], ...], seed: int = 0)
 
 
 def _rain_legend(n_rain: int, n_wet: int) -> str:
+    max_txt = tr(f"{n_rain} raining · {n_wet} wet", f"ฝนตก {n_rain} · ถนนเปียก {n_wet}")
     stops = ", ".join(f"rgb{s[1]} {i / (len(_RAIN_STOPS) - 1) * 100:.0f}%" for i, s in enumerate(_RAIN_STOPS))
     return (
         "<div class='bkk-rainbar'><span class='bkk-rainbar-lbl'>"
         + html.escape(tr("Rain seen by cameras", "ฝนที่กล้องเห็น"))
         + f"</span><div class='bkk-rainbar-track'><div class='bkk-rainbar-grad' style='background:linear-gradient(90deg,{stops})'></div>"
         f"<div class='bkk-rainbar-ticks'><span>{html.escape(tr('light', 'เบา'))}</span><span>{html.escape(tr('heavy', 'หนัก'))}</span></div></div>"
-        f"<span class='bkk-rainbar-max'>{html.escape(tr(f'{n_rain} raining · {n_wet} wet', f'ฝนตก {n_rain} · ถนนเปียก {n_wet}'))}</span></div>"
+        f"<span class='bkk-rainbar-max'{roll_attrs('lv-rain', max_txt)}>{html.escape(max_txt)}</span></div>"
     )
 
 
 # ── Traffy layer: the day's citizen reports as small, quiet pins under the cameras ──
 # Rain / flood pins in cyan (reads against both the dark map and the blue rain surface), road pins in soft pink.
 _TRAFFY_PIN = {"flood": "#62D8E8", "traffic": "#E3A3C4", "other": "#A6A6AE"}
+# ...and in shape too: rain / flood as squares, road & traffic as triangles (CSS classes in app.py).
+_TRAFFY_SHAPE = {"flood": "sq", "traffic": "tri"}
 
 
 def _traffy_type_label(raw: Any) -> str:
@@ -453,13 +483,13 @@ def _traffy_dialog(ticket_id: str) -> None:
 def _map_layer_legend(show_traffy: bool, n_traffy: int) -> str:
     if not show_traffy:
         return ""
+    lbl = tr(f"Traffy reports · {n_traffy}", f"เรื่องแจ้ง Traffy · {n_traffy}")
     chips = "".join(
-        f"<span class='bkk-pinkey'><i style='background:{_TRAFFY_PIN[k]}'></i>{html.escape(lbl)}</span>"
+        f"<span class='bkk-pinkey'><i class='{_TRAFFY_SHAPE[k]}' style='background:{_TRAFFY_PIN[k]}'></i>{html.escape(lbl)}</span>"
         for k, lbl in (("flood", tr("Rain & flooding", "ฝน / น้ำท่วม")), ("traffic", tr("Road & traffic", "ถนน / จราจร")))
     )
     return (
-        f"<div class='bkk-rainbar'><span class='bkk-rainbar-lbl'>"
-        f"{html.escape(tr(f'Traffy reports · {n_traffy}', f'เรื่องแจ้ง Traffy · {n_traffy}'))}</span>{chips}</div>"
+        f"<div class='bkk-rainbar'><span class='bkk-rainbar-lbl'{roll_attrs('lv-tf-n', lbl)}>{html.escape(lbl)}</span>{chips}</div>"
     )
 
 
@@ -474,24 +504,27 @@ def _layer_switch(label: str, icon: str, key: str) -> bool:
 _TONE_COLOR = {"good": "#8FBC94", "warn": "#E6C77F", "heavy": "#E3A06F", "bad": "#D9786F", "rain": "#8EB8CC", "fault": "#B7A1D6"}
 
 
-def _kpi(col: Any, tone: str, icon: str, label: str, value: Any, sub: str) -> None:
+def _kpi(col: Any, tone: str, icon: str, label: str, value: Any, sub: str, roll: str | None = None) -> None:
+    """KPI card; with `roll` (a key unique on the page) the value and sub-line slide up / down when they change."""
     c = _TONE_COLOR[tone]
     col.markdown(
         f"<div class='bkk-kpi' style='--tone:{c}'>"
         f"<div class='bkk-kpi-top'><span class='bkk-kpi-ico'>{icon}</span><span>{html.escape(label)}</span></div>"
-        f"<div class='bkk-kpi-val'>{html.escape(str(value))}</div>"
-        f"<div class='bkk-kpi-sub'>{html.escape(sub)}</div></div>",
+        f"<div class='bkk-kpi-val'{roll_attrs(roll, value)}>{html.escape(str(value))}</div>"
+        f"<div class='bkk-kpi-sub'{roll_attrs(roll and roll + ':sub', sub)}>{html.escape(sub)}</div></div>",
         unsafe_allow_html=True,
     )
 
 
-def _stat_tiles(items: list[tuple], size: str = "") -> None:
+def _stat_tiles(items: list[tuple], size: str = "", roll: str | None = None) -> None:
     """Row of equal tiles: (label, value, sub, colour[, hover explanation]). `size="lg"` for the AI / Traffy cards.
 
-    The colour tints the value for normal tiles and the sub-line for large ones.
+    The colour tints the value for normal tiles and the sub-line for large ones. With `roll` (a key prefix unique
+    on the page), values and sub-lines slide up / down when they change.
     """
     cells = []
-    for item in items:
+    for i, item in enumerate(items):
+        key = roll and f"{roll}-{i}"
         lbl, val, sub, clr = item[:4]
         tip = item[4] if len(item) > 4 else ""
         val_style = f"color:{clr}" if clr and size != "lg" else ""
@@ -500,8 +533,8 @@ def _stat_tiles(items: list[tuple], size: str = "") -> None:
         mark = " <span class='bkk-i'>ⓘ</span>" if tip else ""
         cells.append(
             f"<div class='bkk-stat'{tip_attr}><div class='bkk-stat-lbl'>{html.escape(lbl)}{mark}</div>"
-            f"<div class='bkk-stat-val' style='{val_style}'>{val}</div>"
-            f"<div class='bkk-stat-sub' style='{sub_style}'>{html.escape(sub) or '&nbsp;'}</div></div>"
+            f"<div class='bkk-stat-val' style='{val_style}'{roll_attrs(key, val)}>{val}</div>"
+            f"<div class='bkk-stat-sub' style='{sub_style}'{roll_attrs(key and key + ':sub', sub) if sub else ''}>{html.escape(sub) or '&nbsp;'}</div></div>"
         )
     st.markdown(f"<div class='bkk-stats {('bkk-stats-' + size) if size else ''}'>{''.join(cells)}</div>", unsafe_allow_html=True)
 
@@ -622,16 +655,16 @@ def _render_observed_7day_explorer(
     k1, k2, k3, k4 = st.columns(4)
     if not valid_rows.empty:
         mean_ci = round(float(valid_rows["congestion_index"].mean()))
-        _kpi(k1, _tone_for(mean_ci), "◉", tr("Traffic Score now", "คะแนนรถติดตอนนี้"), f"{mean_ci} / 100", _tier(float(mean_ci)))
+        _kpi(k1, _tone_for(mean_ci), "◉", tr("Traffic Score now", "คะแนนรถติดตอนนี้"), f"{mean_ci} / 100", _tier(float(mean_ci)), roll="lv-k0")
     else:
-        _kpi(k1, "warn", "◉", tr("Traffic Score now", "คะแนนรถติดตอนนี้"), "—", tr("No camera data", "ไม่มีข้อมูลกล้อง"))
+        _kpi(k1, "warn", "◉", tr("Traffic Score now", "คะแนนรถติดตอนนี้"), "—", tr("No camera data", "ไม่มีข้อมูลกล้อง"), roll="lv-k0")
     n_grid = int((valid_rows["congestion_index"] >= 75).sum())
     _kpi(k2, "heavy", "▲", tr("Heavy traffic", "จุดรถติดหนัก"), tr(f"{len(heavy_rows)} spots", f"{len(heavy_rows)} จุด"),
-         tr(f"{n_grid} at gridlock", f"ติดวิกฤต {n_grid} จุด"))
+         tr(f"{n_grid} at gridlock", f"ติดวิกฤต {n_grid} จุด"), roll="lv-k1")
     _kpi(k3, "rain", "☂", tr("Raining", "ฝนตก"), tr(f"{len(rain_rows)} spots", f"{len(rain_rows)} จุด"),
-         tr(f"+{len(wet_only_rows)} wet road", f"ถนนเปียกอีก {len(wet_only_rows)}") if len(wet_only_rows) else tr("Seen on camera", "เห็นจากกล้อง"))
+         tr(f"+{len(wet_only_rows)} wet road", f"ถนนเปียกอีก {len(wet_only_rows)}") if len(wet_only_rows) else tr("Seen on camera", "เห็นจากกล้อง"), roll="lv-k2")
     top_issue = faulty_rows["issue_label"].value_counts().index[0] if len(faulty_rows) else tr("All working", "ใช้งานได้ทั้งหมด")
-    _kpi(k4, "fault", "✕", tr("Cameras offline", "กล้องใช้งานไม่ได้"), f"{len(faulty_rows)}", str(top_issue))
+    _kpi(k4, "fault", "✕", tr("Cameras offline", "กล้องใช้งานไม่ได้"), f"{len(faulty_rows)}", str(top_issue), roll="lv-k3")
 
     map_h = 780
     col_map, col_cam = st.columns([1.6, 1.0], gap="medium")
@@ -706,6 +739,14 @@ def _render_observed_7day_explorer(
             traffy_day = traffy_day[_dist_to_nearest_m(traffy_day, snap_df) <= _TRAFFY_RADIUS_M]
             # Rain / flood pins last so the few of them sit on top of the road-problem pins.
             traffy_day = traffy_day.sort_values("problem_type", key=lambda c: c.eq("flood"))
+        if corridor_key == "ALL" or snap_df.empty:
+            c_lat, c_lon, zoom_lvl = 13.7563, 100.532, 11.3
+        else:
+            c_lat = float(0.5 * (snap_df["lat"].min() + snap_df["lat"].max()))
+            c_lon = float(0.5 * (snap_df["lon"].min() + snap_df["lon"].max()))
+            span = max(float(snap_df["lat"].max() - snap_df["lat"].min()), float(snap_df["lon"].max() - snap_df["lon"].min()), 0.015)
+            zoom_lvl = float(max(12.0, min(13.5, 13.1 - 12.0 * span)))
+
         fig_obs = go.Figure()
         # Cameras stay the focus: over the coloured rain surface they are drawn almost opaque.
         DIM = 0.9 if rain_ov else 0.62
@@ -717,23 +758,34 @@ def _render_observed_7day_explorer(
         others_valid = valid_rows[valid_rows["cam_id"] != sel_cam]
         others_faulty = faulty_rows[faulty_rows["cam_id"] != sel_cam]
         if not traffy_day.empty:
-            # Under the cameras, small and muted; customdata is the ticket id (a str) so a click opens its details.
-            fig_obs.add_trace(
-                go.Scattermap(
-                    lat=traffy_day["lat"], lon=traffy_day["lon"], mode="markers",
-                    marker=dict(size=10, color="#111113", opacity=0.55),
-                    hoverinfo="skip", showlegend=False, legendgroup="traffy", **_fixed(0.55),
+            # Under the cameras, small and muted: rain / flood as squares, road & traffic as triangles, each with a
+            # dark outline so it reads on both basemaps. Map markers can't be coloured in those shapes, so they are
+            # drawn as filled polygons (rain / flood last, on top of the more numerous road pins).
+            first_shape = True
+            for pt, shape, size_px in (("traffic", "triangle", 12.0), ("flood", "square", 9.0)):
+                sub = traffy_day[traffy_day["problem_type"] == pt]
+                if sub.empty:
+                    continue
+                s_lat, s_lon = _pin_shapes(sub["lat"], sub["lon"], shape, size_px, zoom_lvl)
+                fig_obs.add_trace(
+                    go.Scattermap(
+                        lat=s_lat, lon=s_lon, mode="lines", fill="toself", fillcolor=_TRAFFY_PIN[pt],
+                        line=dict(width=1.5, color="#111113"), opacity=0.85, hoverinfo="skip",
+                        # The legend entry (one for the whole layer) sits on the first shape trace.
+                        name=tr(f"Traffy ({len(traffy_day)})", f"Traffy ({len(traffy_day)})"),
+                        showlegend=first_shape, legendgroup="traffy",
+                    )
                 )
-            )
+                first_shape = False
+            # Invisible points on the pin centres carry the hover text and the click (customdata = ticket id, a str).
             fig_obs.add_trace(
                 go.Scattermap(
                     lat=traffy_day["lat"], lon=traffy_day["lon"], mode="markers",
-                    marker=dict(size=7, color=[_TRAFFY_PIN.get(str(t), _TRAFFY_PIN["other"]) for t in traffy_day["problem_type"]], opacity=0.85),
+                    marker=dict(size=12, color=[_TRAFFY_PIN.get(str(t), _TRAFFY_PIN["other"]) for t in traffy_day["problem_type"]], opacity=0.01),
                     customdata=traffy_day["ticket_id"].astype(str).tolist(),
                     text=[_traffy_hover(r) for r in traffy_day.itertuples()], hoverinfo="text",
                     hoverlabel=dict(bgcolor="rgba(44,44,46,0.95)", bordercolor="rgba(255,255,255,0.15)", font=dict(color="#F5F5F7", size=12)),
-                    name=tr(f"Traffy ({len(traffy_day)})", f"Traffy ({len(traffy_day)})"),
-                    legendgroup="traffy", **_fixed(0.85),
+                    showlegend=False, legendgroup="traffy", **_fixed(0.01),
                 )
             )
         if show_traffy:
@@ -799,14 +851,6 @@ def _render_observed_7day_explorer(
                 )
             )
 
-        if corridor_key == "ALL" or snap_df.empty:
-            c_lat, c_lon, zoom_lvl = 13.7563, 100.532, 11.3
-        else:
-            c_lat = float(0.5 * (snap_df["lat"].min() + snap_df["lat"].max()))
-            c_lon = float(0.5 * (snap_df["lon"].min() + snap_df["lon"].max()))
-            span = max(float(snap_df["lat"].max() - snap_df["lat"].min()), float(snap_df["lon"].max() - snap_df["lon"].min()), 0.015)
-            zoom_lvl = float(max(12.0, min(13.5, 13.1 - 12.0 * span)))
-
         map_layers = []
         if rain_ov:
             # Raster under every trace, like a radar sweep behind the camera markers.
@@ -842,9 +886,10 @@ def _render_observed_7day_explorer(
     cam_title_name = cam_name_th.get(sel_cam, cam_name_en.get(sel_cam, "")) if th else cam_name_en.get(sel_cam, "")
     with panel:
         ts_txt = str(sel_row.get("timestamp", sel_slot))[11:16] if pd.notna(sel_row.get("timestamp")) else sel_slot_lbl
+        cam_sub = f"Cam {sel_cam} \u00a0·\u00a0 {sel_row['district']} \u00a0·\u00a0 {ts_txt}"
         st.markdown(
-            f"<div class='bkk-cam-title'>{html.escape(cam_title_name)}</div>"
-            f"<div class='bkk-cam-sub'>Cam {sel_cam} &nbsp;·&nbsp; {html.escape(str(sel_row['district']))} &nbsp;·&nbsp; {ts_txt}</div>",
+            f"<div class='bkk-cam-title'{roll_attrs('lv-cam', cam_title_name)}>{html.escape(cam_title_name)}</div>"
+            f"<div class='bkk-cam-sub'{roll_attrs('lv-cam:sub', cam_sub)}>{html.escape(cam_sub)}</div>",
             unsafe_allow_html=True,
         )
         if bool(sel_row["is_valid_obs"]):
@@ -860,7 +905,7 @@ def _render_observed_7day_explorer(
                 (tr("Traffic Score", "คะแนนรถติด"), f"{ci_now:.0f}", _tier(ci_now), ci_to_traffic_color(ci_now)),
                 (tr("Vehicles", "จำนวนรถ"), f"{veh}", mix, ""),
                 (tr("Weather", "สภาพอากาศ"), wx_icon, wx, ""),
-            ])
+            ], roll="lv-cam-t")
 
             with st.container(key="imgwrap"):
                 with st.container(key="imgtoggle", width="content"):
@@ -876,10 +921,10 @@ def _render_observed_7day_explorer(
                 if p0 is not None:
                     st.image(load_display_frame_image(p0), width="stretch")
             with st.expander(tr("Frame details", "รายละเอียดภาพ")):
-                render_frame_telemetry_header(sel_row, ts_label=str(sel_row.get("timestamp", sel_slot))[11:16])
+                render_frame_telemetry_header(sel_row, ts_label=str(sel_row.get("timestamp", sel_slot))[11:16], roll="lv-fr")
         else:
             img_mode = "raw"
-            _stat_tiles([(tr("Status", "สถานะ"), "⚠️", str(sel_row["issue_label"]), "")])
+            _stat_tiles([(tr("Status", "สถานะ"), "⚠️", str(sel_row["issue_label"]), "")], roll="lv-cam-t")
             st.warning(tr(f"Camera offline: {sel_row['issue_label']}", f"กล้องใช้งานไม่ได้: {sel_row['issue_label']}"))
             bg_p = resolve_median_bg_path(sel_cam, is_night=bool(sel_slot.hour >= 18))
             if bg_p is not None:
@@ -889,7 +934,7 @@ def _render_observed_7day_explorer(
     col_ai, col_tf = st.columns(2, gap="medium")
     with col_ai:
         with st.container(border=True, key="sec-ai"):
-            _section_title(tr("AI Forecast", "AI พยากรณ์"), tr(f"next 30 min · Cam {sel_cam}", f"30 นาทีข้างหน้า · Cam {sel_cam}"))
+            _section_title(tr("AI Forecast", "AI พยากรณ์"), tr(f"next 30 min · Cam {sel_cam}", f"30 นาทีข้างหน้า · Cam {sel_cam}"), roll="lv-ai-sec")
             t30_ts = sel_slot + pd.Timedelta(minutes=30)
             st.caption(
                 tr(
@@ -942,7 +987,7 @@ def _render_observed_7day_explorer(
                         (lbl_now, f"{now_i}", frame_sub, "", tip_now),
                         (tr("AI predicts", "AI ทาย"), f"{ai_i}", tr(f"{trend:+d} vs now", f"{trend:+d} จากตอนนี้"), trend_clr, tip_ai),
                         (tr("Actual", "เกิดจริง"), f"{act_i}", verdict, v_clr, tip_act),
-                    ], size="lg")
+                    ], size="lg", roll="lv-ai")
                     shown = True
                     man_cam = manifest_df[(manifest_df["cam_id"] == sel_cam) & (manifest_df["date"].astype(str) == sel_date)].sort_values("timestamp")
                     fut_man = man_cam[(man_cam["timestamp"] - t30_ref).abs() <= pd.Timedelta(minutes=6)]
@@ -960,12 +1005,12 @@ def _render_observed_7day_explorer(
                     (lbl_now, "—", frame_sub, "", tip_now),
                     (tr("AI predicts", "AI ทาย"), "—", why, "", tip_ai),
                     (tr("Actual", "เกิดจริง"), "—", why, "", tip_act),
-                ], size="lg")
+                ], size="lg", roll="lv-ai")
             with st.expander(tr(f"Camera 30 min later · {p30_ts}", f"ภาพกล้อง 30 นาทีถัดมา · {p30_ts}") if p30_ts else tr("Camera 30 min later", "ภาพกล้อง 30 นาทีถัดมา")):
                 if p30_img is not None:
                     st.image(load_display_frame_image(p30_img), width="stretch")
                     if p30_meta and "congestion_index" in p30_meta:
-                        render_frame_telemetry_header(p30_meta, ts_label=p30_ts)
+                        render_frame_telemetry_header(p30_meta, ts_label=p30_ts, roll="lv-fr30")
                     if bd_txt:
                         st.caption(bd_txt)
                 else:
@@ -1325,17 +1370,22 @@ def _render_route_map(
         with st.container(key="mapfs-trip"):
             st.plotly_chart(fig, width="stretch", config={"displayModeBar": False}, key="t1_adv_map")
     with col_list:
+        def rank_row(i: int, colour: str, name: str, sub: str, score: float) -> str:
+            # Each line rolls when the ranking changes (key = its position in the list).
+            k = f"tp-r{i}"
+            return (
+                f"<div class='bkk-rank'><span class='bkk-rank-n' style='background:{colour}'>{i}</span>"
+                f"<div class='bkk-rank-body'><div class='bkk-rank-name'{roll_attrs(k + ':name', name)}>{html.escape(name)}</div>"
+                f"<div class='bkk-rank-sub'{roll_attrs(k + ':sub', sub)}>{html.escape(sub)}</div></div>"
+                f"<span class='bkk-rank-score' style='color:{ci_to_traffic_color(score)}'{roll_attrs(k, f'{score:.0f}')}>{score:.0f}</span></div>"
+            )
+
         if is_all:
             rows = [
-                f"<div class='bkk-rank'><span class='bkk-rank-n' style='background:{r.colour}'>{i}</span>"
-                f"<div class='bkk-rank-body'><div class='bkk-rank-name'>{html.escape(road_name(r.corridor))}</div>"
-                f"<div class='bkk-rank-sub'>"
-                + html.escape(tr(
+                rank_row(i, r.colour, road_name(r.corridor), tr(
                     f"Worst: {r.worst_name} ({r.worst_score:.0f}) · avg of {r.n} cams",
                     f"ติดสุด: {r.worst_name} ({r.worst_score:.0f}) · เฉลี่ย {r.n} กล้อง",
-                ))
-                + "</div></div>"
-                f"<span class='bkk-rank-score' style='color:{ci_to_traffic_color(r.avg)}'>{r.avg:.0f}</span></div>"
+                ), r.avg)
                 for i, r in enumerate(road_rank.head(5).itertuples(), start=1)
             ]
             title = tr("Top 5 most jammed roads", "5 ถนนที่ติดที่สุด")
@@ -1344,19 +1394,14 @@ def _render_route_map(
             for i, rr in enumerate(cam_rank.itertuples(), start=1):
                 dry = float(peak_cams.loc[int(rr.cam_id), "pred_dry_ci"]) if int(rr.cam_id) in peak_cams.index else None
                 extra = tr(f"dry {dry:.0f}", f"ไม่มีฝน {dry:.0f}") if dry is not None else ""
-                rows.append(
-                    f"<div class='bkk-rank'><span class='bkk-rank-n' style='background:{ci_to_traffic_color(rr.score)}'>{i}</span>"
-                    f"<div class='bkk-rank-body'><div class='bkk-rank-name'>{html.escape(str(rr.name))}</div>"
-                    f"<div class='bkk-rank-sub'>Cam {int(rr.cam_id)} · {html.escape(extra)} · "
-                    + html.escape(tr(f"{int(flood_map.get(int(rr.cam_id), 0))} flood reports", f"แจ้งน้ำท่วม {int(flood_map.get(int(rr.cam_id), 0))}"))
-                    + "</div></div>"
-                    f"<span class='bkk-rank-score' style='color:{ci_to_traffic_color(rr.score)}'>{rr.score:.0f}</span></div>"
-                )
+                n_fl = int(flood_map.get(int(rr.cam_id), 0))
+                sub = f"Cam {int(rr.cam_id)} · {extra} · " + tr(f"{n_fl} flood reports", f"แจ้งน้ำท่วม {n_fl}")
+                rows.append(rank_row(i, ci_to_traffic_color(rr.score), str(rr.name), sub, float(rr.score)))
             title = tr("Top 5 bottlenecks", "5 จุดที่ติดที่สุด")
         st.markdown(
             "<div class='bkk-ranks'>"
             f"<div class='bkk-sec'>{html.escape(title)}</div>"
-            f"<div class='bkk-sec-sub'>{html.escape(when_lbl)}</div>"
+            f"<div class='bkk-sec-sub'{roll_attrs('tp-when', when_lbl)}>{html.escape(when_lbl)}</div>"
             + "".join(rows) + "</div>",
             unsafe_allow_html=True,
         )
