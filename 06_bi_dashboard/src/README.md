@@ -1,79 +1,80 @@
-# Task 06 Source Directory & UX/UI Handoff Guide (`06_bi_dashboard/src/`)
+# Task 06 Source Directory & Dashboard Guide (`06_bi_dashboard/src/`)
 
 See full technical specification in [`../GOAL.md`](../GOAL.md) and data schemas in [`../../DATA_CONTRACT.md`](../../DATA_CONTRACT.md).
 
 ---
 
-## 1. Quickstart for Teammates (Git + Local Launch)
+## 1. Quickstart (Local Launch)
 
-1. **Pull latest changes & create your own UI branch** *(never commit or push directly to `main`)*:
-   ```bash
-   git fetch origin
-   git checkout feat/05-ds-ml-forecasting   # or main after PR is merged
-   git pull
-   git checkout -b feat/06-bi-dashboard-ui
-   ```
-2. **Install dependencies & run Streamlit locally** (from repo root):
-   ```bash
-   pip install -r requirements.txt
-   streamlit run 06_bi_dashboard/src/app.py
-   ```
+```bash
+# 1. Sync main branch
+git checkout main
+git pull origin main
+
+# 2. Install dependencies & run Streamlit locally (from repo root)
+pip install -r requirements.txt
+streamlit run 06_bi_dashboard/src/app.py
+```
 
 ---
 
-## 2. Architecture & File Ownership Map
+## 2. Streamlit Community Cloud Deployment
+
+This repository is pre-configured for one-click deployment on **Streamlit Community Cloud**:
+
+- **Repository:** `nontaphatfirm/BKK-Pulse`
+- **Branch:** `main`
+- **Main file path:** `06_bi_dashboard/src/app.py`
+- **Dependency resolution:**
+  - [`06_bi_dashboard/src/requirements.txt`](requirements.txt) provides lightweight dashboard-only runtime dependencies (`streamlit`, `pandas`, `numpy`, `pyarrow`, `plotly`, `lightgbm`, `scikit-learn`, `Pillow`), avoiding heavy GPU/scraping packages (`torch`, `ultralytics`, `playwright`) in root [`requirements.txt`](../../requirements.txt).
+  - [`packages.txt`](../../packages.txt) installs `libgomp1` required by LightGBM on Debian containers.
+  - [`.streamlit/config.toml`](../../.streamlit/config.toml) applies the custom dark theme and typography (`Figtree` + `K2D`, `EB Garamond` + `Noto Serif Thai`).
+
+---
+
+## 3. Architecture & File Ownership Map
 
 ```text
 06_bi_dashboard/src/
-├── app.py                          # [UI SAFE] Entrypoint: top navigation (9 pages in 4 groups), EN/TH switch
-├── i18n.py                         # [UI SAFE] Bilingual EN/TH translator (`tr(en, th)`) + labels
-├── ui_helpers.py                   # [UI SAFE] Cards, telemetry headers, image cropper (`load_display_frame_image`), plots
+├── app.py                          # Entrypoint: 4-group / 9-page navigation, EN/TH switch & custom CSS/JS
+├── requirements.txt                # Minimal Streamlit Community Cloud runtime dependencies
+├── i18n.py                         # Bilingual EN/TH translator (`tr(en, th)`) + localized labels
+├── ui_helpers.py                   # Cards, telemetry headers, image cropper (`load_display_frame_image`), plots
+├── build_corridor_geometry.py      # Generates road-snapped `data/corridor_road_geometry.json`
 ├── tabs/
-│   ├── tab1_live_pulse_map.py      # [UI SAFE] 7-day map, 30-min AI next-30m avg forecast, Future Planner & inspector
-│   ├── tab2_corridor_and_tidal.py  # [UI SAFE] Corridor shockwaves, reversible-lane footbridges, K-Means archetypes
-│   ├── tab3_weather_and_ml.py      # [UI SAFE] Rain What-If simulator, Rain Resilience leaderboard, Backtest & TreeSHAP
-│   └── tab4_network_health.py      # [UI SAFE] CCTV network quality gate, blackout timeline & maintenance CSV export
-├── data_loader.py                  # [DATA/ML LOGIC — PRESERVE] Cached Parquet loaders + sample fallback + LGBM feature builders
-├── routing_engine.py               # [DATA/ML LOGIC — PRESERVE] Spatial radius / nearest-camera helpers
-└── weather_service.py              # [DATA/ML LOGIC — PRESERVE] Weather/optical summary & what-if perturbation helpers
+│   ├── tab1_live_pulse_map.py      # Live map (7-day + Next-30m AI forecast) & Future Trip Planner
+│   ├── tab2_corridor_and_tidal.py  # Rush hours (corridors), In & out of town (tidal/CSV), Road types (K-Means)
+│   ├── tab3_weather_and_ml.py      # Rain what-if simulator, Rain & air risk leaderboard, Model accuracy & TreeSHAP
+│   └── tab4_network_health.py      # Camera health quality gate, Aug 27 blackout timeline & maintenance CSV export
+├── data_loader.py                  # Cached Parquet loaders + sample fallback + LGBM feature builders
+├── routing_engine.py               # Spatial radius / nearest-camera & corridor routing helpers
+└── weather_service.py              # Weather/optical summary & monotonic What-If perturbation helpers
 ```
-
-> [!TIP]
-> **Where to focus UX/UI work:** Feel free to redesign layout, CSS/theming, spacing, typography, Plotly styling, card hierarchy, and copy inside **`app.py`**, **`ui_helpers.py`**, **`i18n.py`**, and **`tabs/tab1..tab4`**. Avoid altering ML feature/loader signatures in **`data_loader.py`**, **`routing_engine.py`**, or **`weather_service.py`** unless coordinated with the DS/ML owners.
 
 ---
 
-## 3. Data & Visual Assets Availability
+## 4. Data & Visual Assets Availability
 
-- **Included directly in Git (ready after `git pull`):**
-  - All Parquet outputs in `data/` and `Dataset_Clean_V1/`
+- **Included directly in Git (ready on `main` & Streamlit Cloud):**
+  - All Parquet outputs in `data/` and `Dataset_Clean_V1/` (including `data/traffy_complaints_dashboard_week.parquet` and `data/corridor_road_geometry.json`)
   - All serialized LightGBM models & schemas in `models/`
   - All 200 Median Background plates (`data/median_backgrounds/*.jpg`)
 - **Gitignored (local/Google Drive optional):**
   - Raw/cleaned frames (`Dataset_Clean_V1/cctv_images/`) and annotated YOLO frames (`runs/annotated_frames/`, `runs/annotated_frames_v2_1/`).
-  - The dashboard handles missing image folders gracefully with clean fallback states. To preview live CCTV snapshots inside Tab 1 / Tab 3, copy `Dataset_Clean_V1/cctv_images/` (or `runs/annotated_frames_v2_1/`) from the team Google Drive into those paths locally.
+  - The dashboard handles missing image folders gracefully with clean fallback states. To preview live CCTV snapshots inside the Live Map / Rain & Air Risk camera inspector, copy `Dataset_Clean_V1/cctv_images/` (or `runs/annotated_frames_v2_1/`) locally into those paths.
 
 ---
 
-## 4. Core Guardrails to Preserve During UI Redesign
+## 5. Core Guardrails & Verification Checklist
 
-1. **No Data Leakage on 7-Day AI Forecast (Tab 1):**
-   - Keep the 30-minute live LightGBM Ensemble (`data/ml_forecast_predictions.parquet`) gated to **Held-Out Test dates (`2026-08-30` and `2026-08-31`)**. Train days (`2026-08-25..29`) intentionally show observed ground truth + anti-leakage info (or LODO OOF Future Radar where applicable).
+1. **No Data Leakage on 7-Day AI Forecast:**
+   - The 30-minute live LightGBM Ensemble (`data/ml_forecast_predictions.parquet`) is strictly gated to **Held-Out Test dates (`2026-08-30` and `2026-08-31`)**. Train days (`2026-08-25..29`) show observed ground truth + anti-leakage notice (and LODO OOF Future Radar where applicable).
 2. **Accurate Forecast Semantics ("Next-30m Average"):**
-   - The AI forecaster & What-If simulator predict the **next-30-minute average Congestion Index** (`mean(t+10m, t+20m, t+30m)`), **not** a single isolated snapshot at exact `+30m`. Keep both EN and TH labels clear on this (`Next-30m Avg` / `ค่าเฉลี่ย 30 นาทีหน้า (t+10..t+30)`), along with the V2.1 banner crop (`load_display_frame_image` in `ui_helpers.py`) so stale banner text never contradicts live `V2.2` metrics.
-3. **Bilingual Default & Streamlit State Rule:**
-   - Default language is **English** (`index=0`) with the top-right `🇬🇧 EN / 🇹🇭 ไทย` switcher (`key="app_lang"`).
-   - Always pass user-facing strings through `tr(en, th)`.
-   - When using localized labels in Streamlit `selectbox`/`radio`, **pre-compute a plain label mapping dict at render time** instead of reading `st.session_state` inside a lazy `format_func` lambda (prevents stale labels and `AppTest` issues).
-
----
-
-## 5. Pre-Push Checklist for UX/UI PRs
-
-Run from the repository root before pushing your `feat/06-bi-dashboard-ui` branch:
-
-```bash
-python -m py_compile 06_bi_dashboard/src/app.py 06_bi_dashboard/src/ui_helpers.py 06_bi_dashboard/src/i18n.py 06_bi_dashboard/src/tabs/*.py
-python -m pytest -v tests/test_pipeline_integrity.py
-python -c "from streamlit.testing.v1 import AppTest; at = AppTest.from_file('06_bi_dashboard/src/app.py', default_timeout=60).run(); assert not at.exception; at.radio(key='app_lang').set_value('th').run(); assert not at.exception; print('Dashboard AppTest OK')"
-```
+   - Both the AI forecaster and What-If simulator predict the **next-30-minute average Congestion Index** (`mean(t+10m, t+20m, t+30m)`), keeping both EN and TH labels explicit (`Next-30m Avg` / `ค่าเฉลี่ย 30 นาทีหน้า`), along with the V2.1 banner crop (`load_display_frame_image` in `ui_helpers.py`).
+3. **Bilingual Switch & `AppTest` Verification:**
+   Run from the repository root after edits:
+   ```bash
+   python -m py_compile 06_bi_dashboard/src/app.py 06_bi_dashboard/src/ui_helpers.py 06_bi_dashboard/src/i18n.py 06_bi_dashboard/src/data_loader.py 06_bi_dashboard/src/routing_engine.py 06_bi_dashboard/src/weather_service.py 06_bi_dashboard/src/build_corridor_geometry.py 06_bi_dashboard/src/tabs/*.py
+   python -m pytest -v tests/test_pipeline_integrity.py
+   python -c "from streamlit.testing.v1 import AppTest; at = AppTest.from_file('06_bi_dashboard/src/app.py', default_timeout=60).run(); assert not at.exception; at.segmented_control(key='app_lang').set_value('th').run(); assert not at.exception; print('Dashboard AppTest OK')"
+   ```

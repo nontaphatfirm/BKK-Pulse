@@ -13,9 +13,9 @@
 > - `data/camera_rois.json` & `data/median_backgrounds/` *(`Ready` — `100` reviewed ROIs & `200` day/night background plates)*  
 > **Primary Output Artifacts (Consumed by Tasks 05 & 06):**  
 > 1. `data/analytics_traffic_metrics.parquet` *(frame-level normalized `congestion_index` 0-100, `low_visibility_flag`, `visual_rain_flag`, `wet_road_flag`, and `rain_severity_score`)*  
-> 2. `data/footbridge_tidal_flow.parquet` *(macro 80-camera & micro 6-footbridge-pair tidal imbalance metrics)*  
+> 2. `data/footbridge_tidal_flow.parquet` *(micro 6-footbridge-pair tidal imbalance metrics, plus `data/macro_directional_flow.parquet` for 41 directional cameras)*  
 > 3. `data/rain_resilience_ranking.parquet` *(pre/during/post-rain congestion deltas & recovery durations in minutes)*  
-> 4. `data/camera_clusters_pca.parquet` *(K-Means `k=4` behavioral archetypes, 2D PCA coordinates & cluster profiles)*
+> 4. `data/camera_clusters_pca.parquet` *(K-Means `k=4` behavioral archetypes, 3D PCA coordinates & cluster profiles)*
 
 ---
 
@@ -23,52 +23,44 @@
 
 This module translates raw Computer Vision detections, cleaned CCTV imagery, and urban context variables into **four Data Science & Traffic Engineering deliverables**:
 
-1. **Per-Camera P95 Normalized Congestion Index (0-100):** Eliminates camera mounting height and focal-length bias -- while adapting to nighttime headlight glare and heavy rain -- so all 100 intersections can be compared on a unified congestion scale.
-2. **Corridor Shockwave Propagation & Tidal Flow Analysis:** Visualizes congestion waves along Bangkok's major arterial corridors and evaluates directional asymmetry (`Inbound` vs. `Outbound`) to recommend **Reversible Lane (Contraflow)** operations.
-3. **Camera-Level Rain & Wet-Road Detection (CV Image Processing) & Recovery Analysis:** Derives weather and wet-pavement signals directly from CCTV imagery alongside coarse meteorological grids (`Open-Meteo`) so downstream analyses can separate active storms from post-rain wet/flooded road slowdowns, track localized rain events, and rank recovery times.
-4. **Unsupervised Urban Traffic Archetype Clustering (K-Means + PCA):** Groups the 100 cameras into **4 distinct behavioral archetypes** and correlates cluster membership with surrounding 500m land-use POIs.
+1. **Per-Camera Train-Fit P99 Normalized Congestion Index (0-100, V2.2):** Eliminates camera mounting height and focal-length bias -- while adapting to low-visibility glare/rain and perspective distortion -- so all 100 intersections can be compared on a unified, leak-free congestion scale.
+2. **Corridor Space-Time Heatmaps & Tidal Flow Analysis:** Visualizes congestion waves along Bangkok's major arterial corridors (`corridor_spacetime_heatmap.parquet`) and evaluates directional asymmetry (`Inbound` vs. `Outbound`) to recommend **Reversible Lane (Contraflow)** operations.
+3. **Human-Verified CCTV Rain & Wet-Road Ground Truth (`699/699` Camera-Days) & Recovery Analysis:** Expands human-audited rain/wet-road intervals (`range_labels.json`) alongside coarse meteorological grids (`Open-Meteo`) so downstream analyses can separate active storms from post-rain wet/flooded road slowdowns, track localized rain events, and rank censoring-aware Kaplan-Meier recovery times *(retained strictly in Module `04` per Option A)*.
+4. **Unsupervised Urban Traffic Archetype Clustering (K-Means + 3D PCA):** Groups the 100 cameras into **4 distinct behavioral archetypes** and correlates cluster membership with surrounding 500m land-use POIs.
 
 ---
 
 ## 2. Technical Specifications & Formulations
 
-### Module 2.1: Standardized PCU, Adaptive Low-Light/Glare Density & Per-Camera P95 Congestion Index
+### Module 2.1: Standardized PCU, Adaptive Low-Light/Glare Density & Per-Camera Train-Fit P99 Congestion Index (`V2.2`)
 
 1. **Passenger Car Unit (`pcu_score`):**
 
    ```text
-   PCU[i, t] = 1.0 * Car[i, t] + 0.33 * Motorcycle[i, t] + 2.5 * Bus[i, t] + 2.5 * Truck[i, t]
+   PCU[i, t] = 1.0 * Car[i, t] + 0.33 * Motorcycle[i, t] + 2.5 * Bus[i, t] + 1.5 * Truck[i, t]
    ```
 
-   *(Note: `data/vehicle_counts.parquet` preserves all 4 disaggregated class counts `car_count`, `motorcycle_count`, `bus_count`, `truck_count` and raw areas `bbox_total_area`, `road_roi_area`, `foreground_ratio`. You may adjust PCU weights—e.g. separating `truck` vs. `bus` equivalents—or clip `road_occupancy_ratio`, where `10 / 60,029` frames exceed `1.0` up to `1.2703`, directly inside Task 04 without re-running Task 03.)*
+   *(Matches uniform `PCU_WEIGHT_TRUCK = 1.5` in `data/vehicle_counts.parquet`.)*
 
 2. **Optical Low-Visibility & Glare Detection (`low_visibility_flag`):**  
-   As highlighted in [`Info/2110403_2026s1_Project_CEDT.pdf`](../Info/2110403_2026s1_Project_CEDT.pdf) (Slide 5), nighttime headlight bloom (`glare_ratio > 0.05`), low light (`hour >= 18` or `brightness_mean < 60.0`), and heavy rain blur (`contrast_std < 30.0`) reduce YOLO bounding-box recall while pixel foreground differences (`foreground_ratio`) still capture vehicle queues and headlight beams:
+   Strictly optical (no `hour >= 18` step jump) — triggered by low brightness (`brightness_mean < 60.0`), nighttime headlight bloom (`glare_ratio > 0.05`), or rain haze (`contrast_std < 30.0`):
 
    ```python
    low_visibility_flag = (
-       (df["hour"] >= 18)
-       | (df["brightness_mean"] < 60.0)
+       (df["brightness_mean"] < 60.0)
        | (df["glare_ratio"] > 0.05)
        | (df["contrast_std"] < 30.0)
    )
    ```
 
-3. **Adaptive Composite Spatial Density (`composite_density`):**  
-   Blend YOLO `road_occupancy_ratio` (`rho_bbox`) with Median Background `foreground_ratio` (`rho_fg`) using visibility-aware weights:
+3. **Perspective Debiasing, Vehicle-Gated FG Rescue & Adaptive Composite Density (`composite_density`):**  
+   Normalize `rho_bbox`, `pcu_score`, and `rho_fg` per camera using **train-only (`<= 2026-08-29`) capacity-floored `P99`** (`OCC >= 0.38`, `PCU >= 20.0`, `FG >= 0.32`), clamp near-camera bbox perspective (`bbox_eff = min(bbox_norm, pcu_norm + 0.22)` -> `s_yolo = 0.65*pcu_norm + 0.35*bbox_eff`), and apply causal vehicle-gated nonlinear `fg_norm` rescue (`0.94/0.06` clear vs. `0.84/0.16` low-vis, forcing `veh == 0` strictly to `0.00`).
+
+4. **Per-Camera Train-Fit P99 Normalization (`congestion_index` in 0-100 & `congestion_index_smooth`):**  
+   Normalize each camera's `composite_density` against its own train-fit (`<= 2026-08-29`) `P99` floored at `0.88`, plus a causal 30-minute rolling mean `congestion_index_smooth`:
 
    ```text
-   if low_visibility_flag[i, t] == False:   # Clear Daytime
-       composite_density[i, t] = 0.7 * rho_bbox[i, t] + 0.3 * rho_fg[i, t]
-   else:                                    # Night / Glare / Heavy Rain
-       composite_density[i, t] = 0.4 * rho_bbox[i, t] + 0.6 * rho_fg[i, t]
-   ```
-
-4. **Per-Camera P95 Normalization (`congestion_index` in 0-100):**  
-   Normalize each camera's `composite_density` against its own 95th percentile (`P95`) across the 7-day observation window:
-
-   ```text
-   congestion_index[i, t] = clip((composite_density[i, t] / P95(composite_density[i])) * 100.0, 0.0, 100.0)
+   congestion_index[i, t] = clip((composite_density[i, t] / max(P99_train(composite_density[i]), 0.88)) * 100.0, 0.0, 100.0)
    ```
 
 Export `pcu_score`, `composite_density`, `congestion_index`, `low_visibility_flag`, `visual_rain_flag`, `wet_road_flag`, and `rain_severity_score` to `data/analytics_traffic_metrics.parquet`.
@@ -80,8 +72,8 @@ Export `pcu_score`, `composite_density`, `congestion_index`, `low_visibility_fla
 1. **Corridor Space-Time Heatmaps:**
    - Order cameras geographically along major corridors defined in `cctv_info_cleaned.parquet` (e.g., `Ratchadaphisek` ordered South-to-North: Rama 9 `1815` -> Thiam Ruam Mit `112` -> Huai Khwang `215` -> Sutthisan `118/119` -> Lat Phrao `123/125` -> Criminal Court `224/225`).
    - Construct space-time matrices (`X`: 10-min intervals `06:00-21:00`; `Y`: ordered corridor cameras; `Value`: `congestion_index`) to reveal backward-propagating traffic shockwaves.
-2. **Macro Directional Flow (42 Directional Cameras in `V2.1`):**
-   - Compare aggregate hourly profiles of all **24 `Inbound`** vs. **18 `Outbound`** directional cameras across weekdays vs. weekends *(excluding the `58` multi-directional/`"None"` cameras; always filter `direction.isin(["Inbound", "Outbound"])` dynamically rather than hardcoding counts)*.
+2. **Macro Directional Flow (41 Directional Cameras in `V2.1`):**
+   - Compare aggregate hourly profiles of all **23 `Inbound`** vs. **18 `Outbound`** directional cameras across weekdays vs. weekends *(excluding the `59` multi-directional/`"None"` cameras; always filter `direction.isin(["Inbound", "Outbound"])` dynamically rather than hardcoding counts)*.
 3. **Micro Spotlight on the 6 True Bidirectional Footbridge Pairs (`footbridge_bidirectional`):**
    - Analyze the 6 opposite-facing footbridge camera pairs:
      1. `FB_01_LatPhrao_BigC` (`137` Inbound vs. `136` Outbound -- Big C Extra Lat Phrao)
@@ -117,11 +109,11 @@ Regardless of the specific algorithm chosen, the CCTV image-processing rain pipe
 3. **`rain_severity_score` (`float64`, `0-100`):** Continuous camera-level weather severity score (`0` = dry/clear, `100` = severe tropical downpour / wet-road hazard) usable for severity-weighted statistical analysis, LightGBM forecasting (Task 05), and BI visualization (Task 06).
 
 **Target Analyses Enabled by These Outputs:**
-- **Spatio-Temporal Rain Propagation & API Cross-Check:** Map which of the 100 camera locations experienced visual rain/wet roads at each 10-minute step, compare against coarse Open-Meteo `rain_mm` grids, and cross-reference with 6-month structural flood hotspots from `data/traffy_camera_counts.parquet` *(since Table 4's trailing 7-day `traffy_flood_count` is sparse: `mean=0.1767`, `max=3`)*.
+- **Spatio-Temporal Rain Propagation & API Cross-Check:** Map which of the 100 camera locations experienced human-verified visual rain/wet roads (`699/699` camera-days in `rain_label_tool/range_labels.json`; `extract_rain_features.py` is retained separately for CV benchmarking) at each 10-minute step, compare against coarse Open-Meteo `rain_mm` grids, and cross-reference with 6-month structural flood hotspots from `data/traffy_camera_counts.parquet` *(since Table 4's trailing 7-day `traffy_flood_count` is sparse: `mean=0.4874`, `max=4`)*.
 - **Pre / During / Post-Rain Congestion & Recovery Quantification (`data/rain_resilience_ranking.parquet`):**
-  1. **Dry Baseline (`mu_dry`):** Mean `congestion_index` at the same time-of-day on dry frames.
-  2. **Rain & Wet-Road Surge (`delta_congestion_rain`):** Peak and mean `congestion_index` increase during active rain (`visual_rain_flag`) and wet-road tail windows (`wet_road_flag`) relative to `mu_dry`.
-  3. **Recovery Duration (`tau_recovery_min` in minutes):** Elapsed time (in 10-minute frame increments) after rainfall stops until `congestion_index` returns within `+/- 10%` of `mu_dry`, revealing whether wet/flooded road conditions keep intersections congested long after rain ceases.
+  1. **Weekend-Controlled Dry Baseline (`mu_dry`):** Hierarchical `(cam_id, hour, is_weekend)` mean of `congestion_index_smooth` on dry frames.
+  2. **Rain & Wet-Road Surge (`delta_congestion_rain`):** Mean and P95 `congestion_index_smooth` increase during active rain (`visual_rain_flag`) and wet-road windows (`wet_road_flag`) relative to `mu_dry`, with 30-min block `ttest_1samp` + BH-FDR `q`-values.
+  3. **Kaplan-Meier Recovery Duration (`tau_recovery_min` in minutes):** Censoring-aware survival median elapsed time after rainfall stops until `congestion_index_smooth` returns within `1.10x` of `mu_dry` for 2 consecutive frames.
   4. **Leaderboard Export:** Rank and export the **Top 10 Rain-Vulnerable Intersections** (joining 6-month `traffy_flood_count` from `data/traffy_camera_counts.parquet`) to `data/rain_resilience_ranking.parquet`.
 
 #### Illustrative Example Approaches *(Optional Reference -- Implementer May Use Alternative Methods)*
@@ -148,7 +140,7 @@ Regardless of the specific algorithm chosen, the CCTV image-processing rain pipe
    - `heavy_vehicle_share`: Mean fraction of buses and trucks (`(bus_count + truck_count) / total_vehicle_count`)
 2. **Clustering & Dimensionality Reduction:**
    - Standardize features via `StandardScaler`.
-   - Fit **K-Means (`n_clusters=4`, `random_state=42`)**, evaluate **Silhouette Score**, and project onto **2D Principal Components (`pca_1`, `pca_2`)**.
+   - Fit **K-Means (`n_clusters=4`, `random_state=42`, `n_init=30`)** with Hungarian centroid matching, evaluate **Silhouette Score**, and project onto **3D Principal Components (`pca_1`, `pca_2`, `pca_3`)**.
    - Assign interpretable urban archetype labels (e.g., *Commuter Arterial*, *Commercial/Retail Gridlock*, *High-Motorcycle Connector*, *Heavy-Transit Corridor*) and cross-tabulate against 500m OSM POI counts (`nearby_school_count`, `nearby_mall_count`, `nearby_transit_count`).
 
 ---
@@ -156,7 +148,7 @@ Regardless of the specific algorithm chosen, the CCTV image-processing rain pipe
 ## 3. Definition of Done Checklist
 
 - [x] Complete Batch 4 camera verification (17 cameras) and resolve `CHG-B4-02` (`cam_id=500`, `cam_id=1188`) in [`CAMERA_AUDIT_CHECKLIST.md`](../00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md).
-- [x] Implement Module 2.1 (`pcu_score`, adaptive `composite_density`, `P95` `congestion_index`, `low_visibility_flag`) and Module 2.3 CCTV rain & wet-road detection (`visual_rain_flag`, `wet_road_flag`, `rain_severity_score`), exporting `data/analytics_traffic_metrics.parquet`.
+- [x] Implement Module 2.1 (`pcu_score`, adaptive `composite_density`, train-fit `P99` `congestion_index` `V2.2`, optical-only `low_visibility_flag`) and Module 2.3 human-verified CCTV rain & wet-road ground truth (`visual_rain_flag`, `wet_road_flag`, `rain_severity_score`), exporting `data/analytics_traffic_metrics.parquet`.
 - [x] Implement Module 2.2 (Corridor Space-Time matrices + macro/6-footbridge tidal flow analysis) and export `data/footbridge_tidal_flow.parquet`.
 - [x] Quantify rain/wet-road congestion surge (`delta_congestion_rain`) and recovery time (`tau_recovery_min`), exporting `data/rain_resilience_ranking.parquet`.
 - [x] Fit K-Means (`k=4`) + PCA behavioral archetypes and export `data/camera_clusters_pca.parquet`.

@@ -20,7 +20,7 @@ Rather than treating vehicle detection as a naive bounding-box counting exercise
 1. **Automated Image Quality Gate & Network Health Auditing ([`00_data_cleaning_and_qa/`](00_data_cleaning_and_qa/GOAL.md)):** A 5-stage deterministic image quality filter that isolates blank sensor drops (`white_error`), RTSP pipeline crashes (`no_signal_error`), YUV/P-frame codec corruptions (`corrupt_color`), and frozen camera buffers (`frozen`), combined with Peer QA visual sweeps (`manual_excluded`) and spatial metadata / bilingual location reconciliation (`61,319` raw -> `60,029` valid images in `V2.1`).
 2. **Multi-Source Urban Context Acquisition ([`01_scraping_apis/`](01_scraping_apis/GOAL.md) & [`02_scraping_traffy_playwright/`](02_scraping_traffy_playwright/GOAL.md)):** Programmatic ingestion of hourly meteorological records (Open-Meteo Archive), city-wide urban air quality context (`PM2.5`, `NO2`, `CO`), surrounding 500m land-use Points of Interest (OpenStreetMap Overpass API), and citizen-reported monsoon flood/traffic hotspots (BMA Traffy Fondue via Playwright browser automation + GeoJSON API).
 3. **Computer Vision & Spatio-Temporal Feature Engineering ([`03_cv_yolo_pipeline/`](03_cv_yolo_pipeline/GOAL.md)):** High-throughput batched multi-expert vehicle detection across `60,029` valid frames (6-weight day/night ensemble: `UVH-26`, `VisDrone-11x/26l`, `BDD100K-26m`, `YOLO26x`, `YOLO11x`, unified into `4` canonical classes with `3W -> car`), augmented by day/night Median Background subtraction (`foreground_ratio`), static/OSD/glare suppression (`filtered_static_boxes`), and 100-camera reviewed Road ROI masking (`data/camera_rois.json`, `>= 15%` frame floor) producing `data/vehicle_counts.parquet`.
-4. **Traffic Engineering Analytics, Human-Verified Rain Ground Truth, ML Forecasting & BI Command Center ([`04_ds_traffic_analytics/`](04_ds_traffic_analytics/GOAL.md), [`05_ds_ml_forecasting/`](05_ds_ml_forecasting/GOAL.md), [`06_bi_dashboard/`](06_bi_dashboard/GOAL.md)):** Standardized Passenger Car Unit (`PCU`), low-light/glare-adaptive composite density, **100% human-verified CCTV rain & wet-road ground truth** (`visual_rain_flag`, `wet_road_flag`, `rain_severity_score` kept strictly in Module `04` analytics per Option A), train-fit `P99` Congestion Index modeling, corridor shockwave propagation, congestion-gated reversible-lane tidal flow analysis, weekend-controlled & censoring-aware rainfall recovery quantification, `RobustScaler` K-Means behavioral clustering, leak-free 30-minute ahead LightGBM/Ensemble forecasting (`138` real-time features) + Future Trip Planner with interactive **What-If simulation** and SHAP explainability, and a 4-tab Streamlit decision-support command center.
+4. **Traffic Engineering Analytics, Human-Verified Rain Ground Truth, ML Forecasting & BI Command Center ([`04_ds_traffic_analytics/`](04_ds_traffic_analytics/GOAL.md), [`05_ds_ml_forecasting/`](05_ds_ml_forecasting/GOAL.md), [`06_bi_dashboard/`](06_bi_dashboard/GOAL.md)):** Standardized Passenger Car Unit (`PCU`), low-light/glare-adaptive composite density, **100% human-verified CCTV rain & wet-road ground truth** (`visual_rain_flag`, `wet_road_flag`, `rain_severity_score` kept strictly in Module `04` analytics per Option A), train-fit `P99` Congestion Index modeling, corridor space-time congestion analysis, congestion-gated reversible-lane tidal flow analysis, weekend-controlled & censoring-aware rainfall recovery quantification, `StandardScaler` K-Means behavioral clustering, leak-free 30-minute ahead LightGBM/Ensemble forecasting (`57` CV-pruned real-time features from `138` candidates) + Future Trip Planner with interactive **What-If simulation** and SHAP explainability, and a 4-tab Streamlit decision-support command center.
 
 ---
 
@@ -56,7 +56,7 @@ flowchart LR
 | **ปลื้ม** | [@siravidthongsook](https://github.com/siravidthongsook) | `01_scraping_apis`, `02_scraping_traffy_playwright` *(Weather, POIs, Air Quality & Traffy Fondue)* | [Batch 1 -- Ratchadaphisek (17)](00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) |
 | **กร** | [@kkooAAA](https://github.com/kkooAAA) | `01_scraping_apis`, `02_scraping_traffy_playwright` *(Weather, POIs, Air Quality & Traffy Fondue)* | [Batch 2 -- Phahon/Lat Phrao/East (16)](00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) |
 | **เฟิร์ม** | [@nontaphatfirm](https://github.com/nontaphatfirm) | `03_cv_yolo_pipeline`, `05_ds_ml_forecasting` *(YOLO + Median BG + ROI, LightGBM Forecasting)* | [Batch 3 -- Sathon/Pathum Wan (17)](00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) |
-| **สอง** | [@theme222](https://github.com/theme222) | `04_ds_traffic_analytics`, `05_ds_ml_forecasting` *(PCU/P95, Tidal, CV Rain/Wet-Road, K-Means, LightGBM)* | [Batch 4 -- Phetchaburi/Thon Buri (17)](00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) |
+| **สอง** | [@theme222](https://github.com/theme222) | `04_ds_traffic_analytics`, `05_ds_ml_forecasting` *(PCU/P99 V2.2, Tidal, Human Rain GT, K-Means, LightGBM)* | [Batch 4 -- Phetchaburi/Thon Buri (17)](00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) |
 | **โม่** | [@moaqilo](https://github.com/moaqilo) | `06_bi_dashboard` *(4-Tab Streamlit BI Command Center & Storytelling)* | [Batch 6 -- Historic Old Town (16)](00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) |
 | **นิว** | [@Pranithi-New](https://github.com/Pranithi-New) | Cross-Module Support *(เติมเต็มส่วนอื่นๆ และสามารถ join เข้าช่วยได้ทุกโมดูล)* | [Batch 5 -- Dusit/Rama 5/Samsen (17)](00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) |
 
@@ -70,9 +70,9 @@ This repository is organized into **seven self-contained task directories (`00_`
 | **`01_scraping_apis/`** | **ปลื้ม**, **กร** *(+ นิว support)* | **3 Simple APIs:** Open-Meteo Weather, OSM Overpass POIs (500m), Open-Meteo Air Quality | [`GOAL.md`](01_scraping_apis/GOAL.md) | [`fetch_weather_air_poi.py`](01_scraping_apis/src/fetch_weather_air_poi.py) | `Complete (16,800 rows)` |
 | **`02_scraping_traffy_playwright/`** | **ปลื้ม**, **กร** *(+ นิว support)* | **Interactive Playwright:** BMA Traffy Fondue flood/traffic monsoon hotspots & spatial matching | [`GOAL.md`](02_scraping_traffy_playwright/GOAL.md) | [`fetch_traffy_geojson.py`](02_scraping_traffy_playwright/src/fetch_traffy_geojson.py) | `Complete (70,886 matched)` |
 | **`03_cv_yolo_pipeline/`** | **เฟิร์ม** *(+ นิว support)* | Batched multi-expert YOLO (`day/night`), Median BG, Static/ROI Filter (`60,029` frames) | [`GOAL.md`](03_cv_yolo_pipeline/GOAL.md) | [`run_batch_cv_pipeline.py`](03_cv_yolo_pipeline/src/run_batch_cv_pipeline.py) | `Complete (60,029 rows)` |
-| **`04_ds_traffic_analytics/`** | **สอง** *(+ นิว support)* | PCU (`truck=1.5`), Perspective-Debiased `P99` Congestion Index (`V2.2`), Corridor Shockwave, Congested Tidal Flow, Human Rain GT & KM Recovery, `StandardScaler` K-Means | [`GOAL.md`](04_ds_traffic_analytics/GOAL.md) | [`run_traffic_analytics.py`](04_ds_traffic_analytics/src/run_traffic_analytics.py) | `Complete (60,029 rows, CI V2.2)` |
-| **`05_ds_ml_forecasting/`** | **สอง**, **เฟิร์ม** *(+ นิว support)* | Option A Real-Time `t + 30m` LightGBM/Ensemble (`138` features), Future Planner (`29` features) + P80 Risk & TreeSHAP | [`GOAL.md`](05_ds_ml_forecasting/GOAL.md) | [`train_lgbm_forecaster.py`](05_ds_ml_forecasting/src/train_lgbm_forecaster.py) | `Complete (R²=0.6709 / MAE=8.59)` |
-| **`06_bi_dashboard/`** | **โม่** *(+ นิว support)* | 4-Tab Bilingual Streamlit Command Center (Map + Future Radar + Early Warning, Tidal, Weather/What-If, CCTV Health) | [`GOAL.md`](06_bi_dashboard/GOAL.md) | [`app.py`](06_bi_dashboard/src/app.py) | `Core Logic Verified (UX/UI Ready)` |
+| **`04_ds_traffic_analytics/`** | **สอง** *(+ นิว support)* | PCU (`truck=1.5`), Perspective-Debiased `P99` Congestion Index (`V2.2`), Corridor Space-Time, Congested Tidal Flow, Human Rain GT & KM Recovery, `StandardScaler` K-Means | [`GOAL.md`](04_ds_traffic_analytics/GOAL.md) | [`run_traffic_analytics.py`](04_ds_traffic_analytics/src/run_traffic_analytics.py) | `Complete (60,029 rows, CI V2.2)` |
+| **`05_ds_ml_forecasting/`** | **สอง**, **เฟิร์ม** *(+ นิว support)* | Option A Real-Time `t + 30m` LightGBM/Ensemble (`57` CV-pruned features), Future Planner (`29` features) + P80 Risk & TreeSHAP | [`GOAL.md`](05_ds_ml_forecasting/GOAL.md) | [`train_lgbm_forecaster.py`](05_ds_ml_forecasting/src/train_lgbm_forecaster.py) | `Complete (R²=0.6709 / MAE=8.59)` |
+| **`06_bi_dashboard/`** | **โม่** *(+ นิว support)* | 4-Group / 9-Page Bilingual Streamlit Command Center (Traffic Map & Trip Planner, Corridors/Tidal/Archetypes, Weather What-If & ML, CCTV Health) | [`GOAL.md`](06_bi_dashboard/GOAL.md) | [`app.py`](06_bi_dashboard/src/app.py) | `Complete (4-Group / 9-Page Bilingual App)` |
 
 ---
 
@@ -84,6 +84,8 @@ This repository is organized into **seven self-contained task directories (`00_`
 - [`data/README.md`](data/README.md) -- Intermediate and production Parquet artifact catalog.
 - [`Dataset_Clean_V1/README.md`](Dataset_Clean_V1/README.md) -- Automated Phase 0 quality gate audit summary.
 - [`Info/EDA.md`](Info/EDA.md) -- Exploratory Data Analysis findings on metadata anomalies, camera failures, and optical challenges.
+- [`docs/README.md`](docs/README.md) -- Standalone interactive HTML handbooks & presentation storyboard ([`BKK_Pulse_Project_Presentation.html`](docs/BKK_Pulse_Project_Presentation.html), [`BKK_Pulse_Team_Guide.html`](docs/BKK_Pulse_Team_Guide.html)).
+- [`tests/test_pipeline_integrity.py`](tests/test_pipeline_integrity.py) -- End-to-end automated integrity & regression test suite (`pytest`) across Modules `00`–`06`.
 
 ---
 
@@ -96,8 +98,11 @@ Data_Science_Project/
 ├── DATA_CONTRACT.md                       # Shared Parquet table schemas & integration rules
 ├── CONTRIBUTING.md                        # Team Git workflow, branching & coding conventions
 ├── run_pipeline.py                        # End-to-end pipeline orchestrator & DATA_CONTRACT validator
-├── requirements.txt                       # Python dependencies across all 6 tracks
-├── .gitignore                             # Git exclusion rules for large datasets & weights
+├── requirements.txt                       # Full Python dependencies across all 6 tracks
+├── packages.txt                           # Debian runtime dependency (`libgomp1`) for Streamlit Cloud
+├── .gitattributes                         # Line-ending rules (LF for serialized LightGBM `.txt` models)
+├── .gitignore                             # Git exclusion rules for large raw datasets & YOLO weights
+├── .streamlit/                            # Custom dark theme & bilingual typography (`config.toml`)
 │
 ├── 00_data_cleaning_and_qa/               # [Phase 0 - All Members] Image Quality Gate & Metadata QA
 │   ├── GOAL.md                            # 5-stage cleaning pipeline & review protocol
@@ -131,18 +136,29 @@ Data_Science_Project/
 │       ├── README.md                      # Production usage & completeness verification summary
 │       ├── robust_detector.py             # 6-weight day/night ensemble + optical/ROI/BG gates + predict_batch
 │       ├── run_batch_cv_pipeline.py       # Production Stage 03 CLI runner & DATA_CONTRACT Parquet exporter
+│       ├── run_v2_1_overnight_upgrade.py  # V2.1 60k high-pass FG + night/Cam1815 detection upgrade runner
 │       ├── generate_initial_rois.py       # Automated SAM 2.1 + traffic-cue Road ROI generator
 │       ├── edit_camera_rois.py            # Interactive GUI ROI editor (`data/camera_rois.json`)
 │       ├── evaluate_edge_cases.py         # 100-camera stratified edge-case benchmark (203 frames)
+│       ├── prepare_gt_audit.py            # 40-frame stratified manual GT audit template & scorer
 │       └── predict_yolo26x.py             # Single-image CLI/GUI detector (ensemble/SAHI/NMS)
 ├── 04_ds_traffic_analytics/               # [Task 04 - สอง] Spatio-Temporal Analytics, CV Rain & Clustering
+│   ├── GOAL.md                            # Task 04 analytics spec & completed DoD checklist
+│   ├── rain_label_tool/                   # 699/699 camera-day human rain & wet-road labeling tool + GT JSON
+│   └── src/                               # PCU/P99 CI, corridor/tidal flow, KM recovery & K-Means scripts
 ├── 05_ds_ml_forecasting/                  # [Task 05 - สอง, เฟิร์ม] Short-Term Traffic Forecasting (ML)
+│   ├── GOAL.md                            # Task 05 ML spec, Option A rules & completed DoD checklist
+│   └── src/                               # Lag builder, LightGBM/Ensemble, Future Planner & TreeSHAP
 ├── 06_bi_dashboard/                       # [Task 06 - โม่] Interactive Streamlit BI Dashboard
+│   ├── GOAL.md                            # Task 06 dashboard spec & completed DoD checklist
+│   └── src/                               # 4-group / 9-page bilingual Streamlit app + cloud `requirements.txt`
 │   # Note: นิว (@Pranithi-New) supports & joins across modules as needed
 │
-├── data/                                  # Canonical Parquet tables shared across modules
+├── data/                                  # Canonical Parquet tables, ROIs, corridor geometry & 200 median BGs
+├── docs/                                  # Standalone HTML project handbook & presentation storyboard
 ├── Info/                                  # Course specification PDF, EDA report & design notes
-├── models/                                # (Gitignored) Cached YOLO weights & trained LightGBM model
+├── tests/                                 # Automated pipeline & schema integrity test suite (`pytest`)
+├── models/                                # Tracked LightGBM production models & schemas (5 files); `.pt` weights gitignored
 ├── Dataset/                               # (Gitignored) Raw BMA CCTV dataset (61,319 images)
 └── Dataset_Clean_V1/                      # Cleaned dataset & manifest tables generated by Task 00 (Google Drive QA Ready)
     ├── README.md                          # V2.1 cleaning summary, Batch 1-6 QA checklist & workflow rules
@@ -179,6 +195,11 @@ python run_pipeline.py --all
 # 6. Run single-image interactive / CLI YOLO vehicle detector (Task 03)
 python 03_cv_yolo_pipeline/src/predict_yolo26x.py --list-models
 
-# 7. Launch the 4-Tab Streamlit BI Dashboard (Task 06)
+# 7. Launch the 4-Group / 9-Page Streamlit BI Dashboard (Task 06)
 streamlit run 06_bi_dashboard/src/app.py
+
+# 8. Run integrity tests across Modules 00-06
+python -m pytest -v tests/test_pipeline_integrity.py
 ```
+
+> **Streamlit Community Cloud:** Deploy directly from branch `main` with main file path `06_bi_dashboard/src/app.py` (uses [`06_bi_dashboard/src/requirements.txt`](06_bi_dashboard/src/requirements.txt), [`packages.txt`](packages.txt), and [`.streamlit/config.toml`](.streamlit/config.toml)).

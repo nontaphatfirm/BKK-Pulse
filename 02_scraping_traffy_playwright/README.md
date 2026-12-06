@@ -115,11 +115,11 @@ slots) x 17 columns. The Traffy contract columns are
 
 Each value is computed per `(cam_id, timestamp)`, never broadcast, and never
 counts a complaint after the row's own hour, so the column is safe as a feature
-for that hour. `sum(traffy_complaint_count)` over the table is 464,409.
+for that hour. Under all-within-1km radius matching, `sum(traffy_complaint_count)` over the table is 1,375,204 (`traffy_flood_count` mean = `0.4874`, max = `4`, `6,197 / 16,800` non-zero rows).
 
 The first row of the week counts complaints from 2026-08-18 onward, which is
 inside the crawl window, so no row is zero padded. The largest value in the
-table is 193, and 541 of the 16,800 rows are zero.
+table is 257, and 0 of the 16,800 rows are zero (`100` nonzero cameras).
 
 `data/traffy_camera_counts.parquet` keeps the six-month lifetime totals and the
 `_7d` slice. A consumer that wants a structural flood indicator without a time
@@ -133,15 +133,8 @@ limit must read that file; Table 4 no longer carries a lifetime figure.
 3. Drop rows with no timestamp or no coordinates, counted under `dropped`.
 4. Drop anything outside `[start, end]`.
 5. Classify to `flood` / `traffic` / `other`.
-6. Attach the nearest camera by Haversine distance over all 100 cameras.
-7. Keep rows with `distance_m <= 1000`.
-
-Assignment is **nearest camera only**. A complaint belongs to exactly one
-camera, so counts add up to the row count. The cost is that two cameras under
-100 m apart (21 such pairs) split shared traffic arbitrarily. Counts per camera
-in a pair are not comparable to each other; their sum is. In Data `V2.1`,
-cameras `411` and `412` share identical coordinates, so tie-breaking assigns all
-shared complaints to `411` (`412` receives `0`).
+6. For `traffy_complaints_near_cctv.parquet` (`70,886` rows), attach the single `nearest_cam_id` by Haversine distance (`distance_m <= 1000`, `99` unique camera IDs since `411`/`412` share exact coordinates).
+7. For `traffy_camera_counts.parquet` and Table 4 (`external_weather_poi.parquet`), use **all-within-1km radius matching** (`counts_for()` and `trailing_counts()`): every complaint within Haversine `<= 1,000 m` of each camera is counted without exclusive tie-breaking so co-located pairs (`21` pairs under `100 m`, including `411`/`412` = `1,842` total / `69` flood / `268` traffic each) share consistent neighborhood exposure (`100 / 100` cameras populated).
 
 ## Classification
 
@@ -154,7 +147,7 @@ shared complaints to `411` (`412` receives `0`).
 | `traffic` | `ผิดกฎจราจร`, `ถนน`, `อุบัติเหตุ`, and the longer road and traffic labels the map lists, such as `ภัยทางถนน` and `ระเบียบจราจร - จอดรถ` |
 | `other` | every other tag, plus the explicit `default` |
 
-The map holds all 98 tags observed in the cache. A tag missing from it falls to
+The map holds all 100 explicit tags observed in the cache (`4` flood, `9` traffic, `87` other). A tag missing from it falls to
 the default and is listed with its count under `unmatched_type_tags`, so a new
 label surfaces instead of silently changing a bucket. The current split over the
 matched 70,886 rows on Data `V2.1` is `other` 49,271, `traffic` 19,280, `flood`
@@ -311,22 +304,21 @@ Built from the V2.1 locked camera table plus the 2026-09-25 backfill.
 | Cache pages | 190 |
 | Complaints citywide in window | 356,513 |
 | Matched within 1,000 m | 70,886 |
-| Cameras with any complaint | 99 |
-| Cameras with a flood complaint | 93 |
+| Cameras with any complaint | 100 |
+| Cameras with a flood complaint | 100 |
 | `_7d` slice (2026-08-25 .. 08-31) | 2,514 |
 | Days covered | 184 / 184 |
 | Cache segments | 8, all chains intact |
 | Empty hours | 9 of 4,416 |
 | Largest timestamp gap | 3.05 h |
 | Table 4 rows | 16,800 x 17 |
-| Table 4 complaint sum | 464,409 |
-| Largest trailing 7-day count | 193 |
-| Cameras with a nonzero trailing count | 98 |
+| Table 4 complaint sum | 1,375,204 |
+| Largest trailing 7-day count | 257 |
+| Cameras with a nonzero trailing count | 100 |
 
 ## Known limitations
 
-- **Nearest-only assignment.** Paired cameras under 100 m split shared complaints
-  arbitrarily. Switching to a radius-based count is an open decision.
+- **Radius-based overlap on camera counts.** `traffy_complaints_near_cctv.parquet` keeps a single `nearest_cam_id` per ticket (`70,886` rows), whereas `traffy_camera_counts.parquet` and Table 4 count all complaints within `<= 1,000 m` of each camera (`100 / 100` cameras) so paired footbridge cameras do not starve each other.
 - **Trailing counts are an as-of snapshot.** A complaint logged after its hour
   appears only in later rows. Late status changes and back-filled tickets do not
   propagate, the same as the rest of the crawl.

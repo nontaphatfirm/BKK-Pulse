@@ -78,10 +78,10 @@ No single pretrained YOLO checkpoint excels across both crisp foreground heavy v
 
 ### 2.2 Canonical 4-Class Schema & Cross-Model Guards
 Raw predictions from COCO, VisDrone, UVH-26, and BDD100K are mapped into **4 canonical classes (`CANONICAL_ID_TO_NAME`)** matching [`DATA_CONTRACT.md`](../DATA_CONTRACT.md):
-- **`0: car`** — merges `car`, `sedan`, `hatchback`, `suv`, `muv`, `van`, `taxi`, `tempo`, `auto-rickshaw`, `tricycle`, `awning-tricycle`, `three-wheeler`. Boxes originating from `tricycle`/`awning-tricycle`/`three-wheeler` carry `from_three_wheeler=True` / `has_3w_vote=True` so lower-frame perspective area floors (`42 px²` vs `125 px²`) still retain compact tuk-tuks/three-wheelers while counting them as `car`.
-- **`1: motorcycle`** — merges `motorcycle`, `motorbike`, `motor`, `two-wheeler`. *(Note: `bicycle` is excluded to track motorized traffic.)*
-- **`2: bus`** — merges `bus`, `mini-bus`.
-- **`3: truck`** — merges `truck`, `pickup`, `lcv`, `mini-truck`, `van-truck`.
+- **`0: car`** — merges `car`, `hatchback`, `sedan`, `suv`, `muv`, `van`, `tricycle`, `awning-tricycle`, `three-wheeler`. Boxes originating from `tricycle`/`awning-tricycle`/`three-wheeler` carry `from_three_wheeler=True` / `has_3w_vote=True` so lower-frame perspective area floors (`42 px²` vs `125 px²`) still retain compact tuk-tuks/three-wheelers while counting them as `car`.
+- **`1: motorcycle`** — merges `motorcycle`, `motor`, `motorbike`, `two-wheeler`. *(Note: `bicycle` is excluded to track motorized traffic.)*
+- **`2: bus`** — merges `bus`, `mini-bus`, `tempo-traveller`.
+- **`3: truck`** — merges `truck`, `lcv`.
 
 Model-domain quirks handled explicitly at extraction & corroboration time:
 - **UVH-26 sub-crop guard:** Drops `uvh26` `bus`/`truck` predictions from cropped sub-views (`crop_tag not in {"full", "full_osd"}`), avoiding frequent stair/crosswalk/signboard false heavy detections.
@@ -98,12 +98,12 @@ Model-domain quirks handled explicitly at extraction & corroboration time:
 ### Stage 2: Optical Profiling & Conditional Enhancement (`build_optical_views`)
 Computes `brightness_mean`, `contrast_std`, `glare_ratio = mean(gray > 245)`, and `laplacian_var = var(Laplacian(gray))`:
 - **Regime Triggers:**
-  - `is_night_or_glare = (hour >= 18) or (brightness_mean < 90.0) or (glare_ratio > 0.045)`
+  - `is_night_or_glare = (hour >= 18) or (brightness_mean < 90.0) or (glare_ratio > 0.045 and brightness_mean < 115.0)`
   - `is_low_contrast_or_rain = contrast_std < 34.0`
 - **Synthesized Views:**
   - `"orig"`: Unmodified original BGR frame (always run).
   - `"enh"` *(night/glare or rain/low-contrast)*: Compresses specular highlights above `L > 210` (`0.30x` slope at night) or `215` (`0.35x` in daytime rain), applies LAB CLAHE (`clipLimit=2.3` night / `2.2` day, `8x8` tiles) + gamma LUT (`0.68` if dark `< 90`, `0.76` if bright glare, `0.78–0.90` in daytime rain), plus mild unsharp masking (`1.18, -0.18`) only on blurred night scenes (`laplacian_var < 350`).
-  - `"deglare"` *(night/glare only)*: Stronger highlight compression above `L > 160` (`0.28x` slope), gentler CLAHE (`clipLimit=2.0`), gamma `0.88`, and zero unsharp sharpening so headlight halos compress without creating false texture edges.
+  - `"deglare"` *(night/glare only)*: Logarithmic highlight compression above `L > 130.0` (`130 + 48 * log1p((L-130)/25) / log1p(5)`), CLAHE (`clipLimit=2.6`), gamma `0.75`, and zero unsharp sharpening so headlight halos compress without creating false texture edges.
 
 ### Stage 3: Precision OSD Inpainting & Full-Height Multi-Scale Crops
 - **`build_osd_mask`:** Detects thin high-contrast/green glyph strokes (`_high_contrast_text_strokes` relative to `9x9` median blur) restricted to top `12%` and bottom `16%` bands (`8 <= green` or `>= 10` static-BG stroke match). `_filter_osd_text_rows` retains only horizontally collinear text rows (`>= 5` character components within `+-6 px` vertical center and spanning `>= 45 px`) to avoid erasing vehicles.
@@ -120,7 +120,7 @@ Computes `brightness_mean`, `contrast_std`, `glare_ratio = mean(gray > 245)`, an
 
 ### Stage 5: Class Corroboration & Rider-on-Road Promotion
 - `_corroborate_classes`: Resolves `is_weak_truck` and applies `0.85x` penalty to uncorroborated `uvh26` heavy predictions (`conf < 0.45`).
-- `_promote_riders_to_motorcycles`: Filters valid external riders (`person`, `pedestrian`, `rider` from `COCO | VisDrone`, or `rider` from `bdd100k`), rejects riders inside 4-wheelers (`IoMin > 0.40`), and when a rider overlaps a two-wheeler (`IoU >= 0.12` night / `0.15` day or center distance `< 16 px` night / `14 px` day) synthesizes a combined `rider+motorcycle` vote boosted by `+0.12` (capped at `0.92`) — never promoting standalone pedestrians.
+- `_promote_riders_to_motorcycles`: Filters valid external riders (`person`, `pedestrian`, `people`, `rider` from `COCO | VisDrone`, or `rider` from `bdd100k`), rejects riders inside 4-wheelers (`IoMin > 0.40`), and when a rider overlaps a two-wheeler (`IoU >= 0.12` night / `0.15` day or center distance `< 16 px` night / `14 px` day) synthesizes a combined `rider+motorcycle` vote boosted by `+0.12` (capped at `0.92`). Standalone pedestrians are not promoted on normal cameras, except under `is_small_distant_roi` (`cam_id=1815` with `2x` `roi_zoom` and night `visdrone26l`), where verified on-road riders inside a `5x5`-eroded ROI (`fg15 >= 0.28`) are promoted to `motorcycle` (`conf = min(0.88, r.conf + 0.06)`).
 
 ### Stage 6: Perspective Geometry, OSD Box Veto, Crosswalk & Background Gates
 - **Perspective Geometry (`_filter_by_geometry`):** Aspect ratio `w/h in [0.22, 4.2]`, height `>= 7 px` on frame top/bottom edges; `2W`: `w >= 4.0`, `h >= 6.0`, `area in [28, 0.048*frame_area]`; `car`: `area >= 24`, `area <= 0.24*frame_area` (`<= 0.075*frame_area` if `yc < 0.45*H`); `bus/truck`: `area <= 0.85*frame_area`.
@@ -136,7 +136,7 @@ Computes `brightness_mean`, `contrast_std`, `glare_ratio = mean(gray > 245)`, an
 
 ### Stage 8: Active Road ROI Ground-Contact Filter & Metrics
 - **`RoadRoiProvider.box_in_roi`:** Retains a vehicle if its ground-contact anchor `(0.5*(x1+x2), 0.85*y2 + 0.15*y1)` falls inside `roi_mask` **or** `>= 35%` of its bounding-box pixels overlap `roi_mask` — ensuring tall foreground buses/trucks extending upward past the horizon ROI boundary remain counted.
-- **Canonical Metrics:** Computes pixel-exact union `bbox_total_area` intersected with `roi_mask` (no overlap double-counting and strictly inside ROI), `road_roi_area = max(sum(roi_mask > 0), 0.15 * W * H)`, `road_occupancy_ratio = round(min(1.0, bbox_total_area / road_roi_area), 4)`, `foreground_ratio = round(((|gray - gray_bg_active| > 25) & (roi_mask > 0) & ~osd).sum() / road_roi_area, 4)`, and `pcu_score = 1.0*car + 0.33*motorcycle + 2.5*bus + 1.5*truck`.
+- **Canonical Metrics:** Computes pixel-exact union `bbox_total_area` intersected with `roi_mask` (no overlap double-counting and strictly inside ROI), `road_roi_area = max(sum(roi_mask > 0), 0.15 * W * H)`, `road_occupancy_ratio = round(min(1.0, bbox_total_area / road_roi_area), 4)`, `V2.1` `foreground_ratio` (`compute_robust_foreground_ratio`: 21×21 Gaussian high-pass residual `hp_bg_min > 17.0` with night `hp_adj > 8.0`, glare masking `gray < 210 & gray_day < 225`, 9×9 block density `> 0.28`, and night red-taillight rescue divided by `max(obs_mask.sum(), 0.25 * n_reg)`), and `pcu_score = 1.0*car + 0.33*motorcycle + 2.5*bus + 1.5*truck`.
 
 ---
 
@@ -195,6 +195,6 @@ Evaluated automated multi-model agreement & suppression diagnostics across `203`
 
 ## 6. Known Data Characteristics & Downstream Notes (Tasks `04`, `05`, `06`)
 
-1. **Nighttime `foreground_ratio` Elevation (`0.332` night vs. `0.277` day):** Intense headlight beams and wet-road reflections alter pixels above the `25`-level grayscale diff vs. `bg_night`, raising `foreground_ratio` even when vehicle counts drop (`8.67` vs. `11.02`). Task 04 should account for `hour >= 18` / `glare_ratio` when combining `foreground_ratio` into `composite_density`.
-2. **`road_occupancy_ratio > 1.0` Outliers (up to `1.2703`):** Tall foreground buses and trucks whose wheels fall inside `roi_mask` extend vertically above the drawn ground ROI polygon (`bbox_total_area > road_roi_area`). Task 04's per-camera `P95` normalization handles these spikes naturally without clipping upstream physics.
+1. **Nighttime `foreground_ratio` Stabilization (`0.1159` night vs. `0.1362` day in `V2.1`):** After upgrading to the 21×21 Gaussian high-pass + glare-mask + red-taillight `compute_robust_foreground_ratio()`, nighttime `foreground_ratio` no longer spikes artificially above daytime (`corr(FG, road_occupancy)` improved from `0.3429 -> 0.6970` day and `0.2660 -> 0.5574` night, and the `17:00->18:00` jump dropped from `44/100` cameras to `0/100`).
+2. **Bounded `road_occupancy_ratio` (`[0.0, 1.0]`) & `15%` ROI Floor:** `road_occupancy_ratio` is strictly bounded in `[0.0, 1.0]` (`0` rows exceed `1.0`). On `cam_id=1815` (raw polygon area `10,439 px` = `10.30%`), the `15%` safety floor sets `road_roi_area = 15,206.4 px` and activates `is_small_distant_roi` (`2x` `roi_zoom` + night `visdrone26l`). Task 04 uses train-fit `P99` normalization (`<= 2026-08-29`) with perspective debiasing.
 3. **Time-Series Lag Construction (Task 05):** Because `Dataset_Clean_V1` excludes isolated corrupted frames (notably `cam_id=500` with `522` valid frames), `build_lag_dataset.py` should align lags via wall-clock `merge_asof` on `timestamp +/- 30 min` rather than raw row-index `.shift(-3)`.

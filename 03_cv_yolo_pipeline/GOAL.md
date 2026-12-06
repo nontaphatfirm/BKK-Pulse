@@ -95,8 +95,8 @@ For each camera `i` with frame dimensions `(W[i], H[i])` *(note: `352 x 288` for
 4. For each frame `t`, compute the union pixel area of dynamic bounding boxes (`bbox_total_area`), **Road Occupancy Ratio**, and **Passenger Car Unit score**:
 
    ```text
-   road_occupancy_ratio[i, t] = bbox_total_area[i, t] / road_roi_area[i]
-   pcu_score[i, t]            = 1.0 * car_count + 0.33 * motorcycle_count + 2.5 * bus_count + 2.5 * truck_count
+   road_occupancy_ratio[i, t] = min(1.0, bbox_total_area[i, t] / road_roi_area[i])
+   pcu_score[i, t]            = 1.0 * car_count + 0.33 * motorcycle_count + 2.5 * bus_count + 1.5 * truck_count
    ```
 
 > [!NOTE]
@@ -117,11 +117,11 @@ Granularity: `60,029` rows (matching all `is_valid == True` rows in `image_quali
 | `bus_count` | `int64` | Dynamic bus count |
 | `truck_count` | `int64` | Dynamic commercial truck count |
 | `total_vehicle_count` | `int64` | Sum of dynamic vehicles (`car + motorcycle + bus + truck`) |
-| `pcu_score` | `float64` | `1.0*car + 0.33*motorcycle + 2.5*bus + 2.5*truck` |
-| `bbox_total_area` | `float64` | Union pixel area of dynamic vehicle boxes in current frame |
+| `pcu_score` | `float64` | `1.0*car + 0.33*motorcycle + 2.5*bus + 1.5*truck` |
+| `bbox_total_area` | `float64` | Union pixel area of dynamic vehicle boxes intersected with `roi_mask` |
 | `road_roi_area` | `float64` | Camera road surface area in pixels (`>= 15%` of `W * H`) |
-| `road_occupancy_ratio` | `float64` | `bbox_total_area / road_roi_area` |
-| `foreground_ratio` | `float64` | Active foreground pixel ratio relative to Median Background |
+| `road_occupancy_ratio` | `float64` | `min(1.0, bbox_total_area / road_roi_area)` |
+| `foreground_ratio` | `float64` | Active foreground pixel ratio relative to Median Background (`V2.1` high-pass + taillight) |
 | `filtered_static_boxes` | `int64` | Count of static roadside boxes removed in current frame |
 
 ---
@@ -131,4 +131,4 @@ Granularity: `60,029` rows (matching all `is_valid == True` rows in `image_quali
 - [x] Complete Batch 3 camera verification (17 cameras) in [`CAMERA_AUDIT_CHECKLIST.md`](../00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md).
 - [x] **Priority 1:** Generate 5-camera pilot dataset `data/vehicle_counts_sample.parquet` (`2,929` rows across pilot cameras `26, 136, 137, 150, 546`) and pass `DATA_CONTRACT.md` validation.
 - [x] Generate clean-road day + night background plates (`200` `.jpg`s: `<cam_id>_bg.jpg` & `<cam_id>_bg_night.jpg`) in `data/median_backgrounds/` and curate 100-camera Road ROIs in `data/camera_rois.json`.
-- [x] Execute batched multi-expert CV inference across all `60,029` valid frames (`631,524` dynamic vehicles detected, `1,993,934` static traps suppressed) to produce `data/vehicle_counts.parquet` (`python run_pipeline.py --check-contract` `[PASS]`).
+- [x] Execute batched multi-expert CV inference (`V2.1` 6-weight day/night ensemble + SAM 2.1/reviewed ROIs) across all `60,029` valid frames (`633,196` dynamic vehicles detected, `1,972,219` static traps suppressed) to produce `data/vehicle_counts.parquet` (`python run_pipeline.py --check-contract` `[PASS]`).

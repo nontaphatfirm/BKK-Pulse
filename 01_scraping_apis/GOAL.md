@@ -24,12 +24,12 @@ This module fulfills the **Required Web Scraping Task (>= 3 Simple APIs)** for *
 - **Endpoint:** `https://archive-api.open-meteo.com/v1/archive`
 - **Query Parameters:**
   - `start_date=2026-08-25`, `end_date=2026-08-31`
-  - `hourly=precipitation,rain,temperature_2m,relative_humidity_2m,wind_speed_10m`
+  - `hourly=precipitation,temperature_2m,relative_humidity_2m,wind_speed_10m` (`precipitation` mapped to `rain_mm`)
   - `timezone=Asia/Bangkok`
 - **Spatial Grid Resolution Note (~9-11 km, Verified):**
   - Open-Meteo reanalysis models operate at a ~9-11 km (`0.1 deg`) spatial grid resolution. Across our 100 cameras (`lat: 13.698-13.824`, `lon: 100.395-100.630`), rounding to `(round(lat, 1), round(lon, 1))` maps onto **5 distinct grid cells**, whereas `(round(lat, 2), round(lon, 2))` maps onto **55 coordinate pairs**.
   - *Measured in `data/weather_air_poi.parquet`:* the 55 requested coordinates return only **10 distinct weather series** and **8 distinct air-quality series** across the 100 cameras.
-  - Deduplicate coordinate queries by `(round(lat, 2), round(lon, 2))` (or pass comma-separated coordinates in batched requests) with a `0.3s` polite delay to avoid HTTP rate limits, then map results back to all 100 `cam_id`s.
+  - Deduplicate coordinate queries by `(round(lat, 2), round(lon, 2))` and pass all 55 coordinate pairs in a **single batched multi-coordinate GET request** per Open-Meteo API (applying causal per-camera `ffill()` with fallback if any nulls occur), then map results back to all 100 `cam_id`s.
   - Because `0.1 deg` (~11 km) meteorological grids cannot resolve hyper-local tropical convective rain cells or lingered wet-pavement effects on their own, downstream analyses in Task 04 fuse API `rain_mm` with camera-level CCTV image processing (`visual_rain_flag`, `wet_road_flag`, `rain_severity_score`, plus optical stats in `image_quality_manifest.parquet`) for intersection-level rain detection.
 
 ---
@@ -45,8 +45,8 @@ This module fulfills the **Required Web Scraping Task (>= 3 Simple APIs)** for *
 > [!IMPORTANT]
 > **Anti-429 Rule (Single Bounding-Box Query):** Never issue 100 separate `around:500` Overpass queries per camera -- the public Overpass server will throttle and block your IP with `HTTP 429 Too Many Requests`. Execute **one single Overpass QL query** covering the entire Bangkok bounding box (`BBox = (13.65, 100.35, 13.90, 100.65)` for South, West, North, East -- verified to cover 100/100 cameras).
 
-- Query transit as `node` elements, and schools / malls / markets / hospitals as `nwr` (node, way, relation) with `out center;` -- most campuses, malls and hospitals are mapped as building outlines, so a node-only query misses them.
-- `nwr` can return the same place twice (e.g. a `shop=supermarket` node plus its tagged building outline). `build_poi_counts()` drops a POI that shares the category and a non-empty `name` with a POI of a *different* OSM type within `150 m` (outline kept over node; `11` of `5,447` cached elements). Unnamed or same-type neighbours are kept, because they are usually distinct places (e.g. a supermarket node inside a mall outline).
+- Query transit as `node` elements, and schools / malls / markets / hospitals as `nwr` (node, way, relation) with `out center tags;` -- most campuses, malls and hospitals are mapped as building outlines, so a node-only query misses them.
+- `nwr` (and overlapping transit nodes) can return the same place multiple times. `_drop_cross_type_duplicates()` sorts candidates (`relation > way > node`) and drops any subsequent POI sharing the same `category` and non-empty normalized `name` within `150 m` (both cross-type and same-type), removing **`57` of `5,447`** cached elements (`5,390` POIs retained). Unnamed POIs are kept.
 - Cache the raw JSON response locally (`data/raw_osm/bkk_pois.json`), then compute vectorized **Haversine distances** in Python between all 100 cameras and extracted POI coordinates (`distance <= 500 m`).
 - Do **not** rely on OSM `lanes` tags as a road capacity denominator (>50% of Bangkok road segments lack accurate per-direction lane tags; Task 03 computes pixel-level `road_roi_area` instead).
 

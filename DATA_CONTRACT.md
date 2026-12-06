@@ -149,7 +149,7 @@
 
 - **Traffy time semantics (Zero Future Leakage):** The three Traffy columns in Table 4 are trailing 7-day as-of totals (`timestamp > row.timestamp - 7 days` and `<= row.timestamp`), so no row can see complaints filed after its hour. Six-month lifetime totals remain in `data/traffy_camera_counts.parquet` (`100` rows, within `<= 1,000 m`) for structural flood exposure priors.
 - **All-within-1km spatial matching:** Both Table 4 and `data/traffy_camera_counts.parquet` match every complaint within Haversine `<= 1,000 m` of each camera (`100 / 100` cameras populated, and co-located pairs such as `411`/`412` share consistent neighborhood exposure instead of arbitrary tie-breaking starvation).
-- **Flood sparsity note:** During the target week (`2026-08-25`..`08-31`), `traffy_flood_count` is sparse across camera-hours (`mean = 0.1767`, `max = 3`, `2,470 / 16,800` non-zero rows). Downstream tasks (`04`, `05`) seeking structural flood vulnerability should join `data/traffy_camera_counts.parquet` on `cam_id`.
+- **Flood sparsity note:** During the target week (`2026-08-25`..`08-31`), `traffy_flood_count` under all-within-1km matching is still relatively sparse across camera-hours (`mean = 0.4874`, `max = 4`, `6,197 / 16,800` non-zero rows). Downstream tasks (`04`, `05`) seeking structural flood vulnerability should join `data/traffy_camera_counts.parquet` on `cam_id`.
 - **Weather / air-quality spatial resolution:** Open-Meteo is queried across `55` rounded coordinate cells (`round(lat, 2), round(lon, 2)`), returning coarse reanalysis series (`10` distinct weather series and `8` distinct air-quality series across the 100 cameras). These columns provide city/regional temporal context rather than intersection-level spatial variation.
 
 ---
@@ -163,7 +163,7 @@ All derived Parquet tables below must preserve `cam_id` (`int64`) and timezone-n
 | `data/analytics_traffic_metrics.parquet` | **สอง** | `(cam_id, timestamp)` | `pcu_score`, `composite_density`, `congestion_index` (`0-100`), `congestion_index_smooth`, `low_visibility_flag` (`bool`), `visual_rain_flag` (`bool`), `wet_road_flag` (`bool`), `rain_severity_score` (`float64`, `0-100`) |
 | `data/footbridge_tidal_flow.parquet` | **สอง** | `(pair_id, timestamp)` | `pair_id`, `timestamp`, `congestion_inbound`, `congestion_outbound`, `tidal_imbalance`, `pcu_imbalance`, `is_congested_reversible_candidate`, `recommended_direction` |
 | `data/rain_resilience_ranking.parquet` | **สอง** | `cam_id` | `cam_id`, `mu_dry`, `delta_congestion_rain`, `delta_pcu_rain`, `tau_recovery_min`, `delta_ci_p_value`, `delta_ci_q_value`, `censored_event_count`, `traffy_flood_count`, `resilience_rank` |
-| `data/camera_clusters_pca.parquet` | **สอง** | `cam_id` | `cam_id`, `cluster_id` (`0-3`), `archetype_label`, `pca_1`, `pca_2`, 6 behavioral features |
+| `data/camera_clusters_pca.parquet` | **สอง** | `cam_id` | `cam_id`, `cluster_id` (`0-3`), `archetype_label`, `pca_1`, `pca_2`, `pca_3`, 6 behavioral features |
 | `data/ml_forecast_predictions.parquet` | **สอง, เฟิร์ม** | `(cam_id, timestamp)` | `cam_id`, `timestamp`, `congestion_t0`, `y_true`, `y_pred_lgbm`, `y_pred_ensemble`, `y_pred_naive`, `delta_30m_pred`, `traffic_alert_level` |
 | `data/ml_shap_importance.parquet` | **สอง, เฟิร์ม** | `feature` | `feature`, `mean_abs_shap`, `pct_importance` |
 | `data/ml_future_planner_oof.parquet` | **สอง, เฟิร์ม** | `(cam_id, timestamp)` | `cam_id`, `timestamp`, `oof_pred_ci`, `oof_pred_p80`, `oof_pred_dry_ci`, `oof_pred_dry_p80` |

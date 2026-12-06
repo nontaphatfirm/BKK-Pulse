@@ -38,17 +38,17 @@ python run_pipeline.py --check-contract --strict
 └── src/
     ├── README.md                          # This guide & verified production summary
     ├── run_traffic_analytics.py           # Production Stage 04 orchestrator (wired to run_pipeline.py --stage 04)
-    ├── compute_congestion_index.py        # Module 2.1: PCU, low-visibility flag, adaptive density & P95 index
+    ├── compute_congestion_index.py        # Module 2.1: PCU, optical low-vis, debiasing & train-fit P99 index (V2.2)
     ├── analyze_rain_recovery.py           # Module 2.3: Human-verified rain/wet flags, 0-100 severity & resilience rank
     ├── analyze_corridor_and_tidal.py      # Module 2.2: 7 linear corridors, space-time heatmaps & tidal flow
-    ├── cluster_road_archetypes.py         # Module 2.4: K-Means (k=4), 2D PCA & 500m OSM POI profiling
+    ├── cluster_road_archetypes.py         # Module 2.4: K-Means (k=4), 3D PCA & 500m OSM POI profiling
     └── extract_rain_features.py           # Optional standalone Road-ROI OpenCV extractor (benchmarking utility only)
 ```
 
 ### Production Pipeline Scripts
 - [`run_traffic_analytics.py`](run_traffic_analytics.py): Unified CLI entrypoint invoked by `run_pipeline.py --stage 04`. Supports `--sample` (5 pilot cameras: `26, 136, 137, 150, 546`) and `--only <2.1|2.2|2.3|2.4>`.
 - [`compute_congestion_index.py`](compute_congestion_index.py) *(Module 2.1)*: Computes standardized `pcu_score` (`1.0*car + 0.33*moto + 2.5*bus + 1.5*truck` calibrated for urban LCVs/pickups), optical-only `low_visibility_flag`, leak-free train-only (`<= 2026-08-29`) capacity-floored `P99` normalized `bbox`/`fg`/`pcu` components with perspective debiasing (`bbox_eff = min(bbox_norm, pcu_norm + 0.22)`, `s_yolo = 0.65*pcu_norm + 0.35*bbox_eff`) and causal within-`(cam_id, date)` previous-frame vehicle-gated nonlinear `fg_norm` dropout rescue (`V2.2`, empty `veh == 0` strictly `0.00`), per-camera `P99`-normalized `congestion_index` (`0–100`), and causal 30-minute rolling mean `congestion_index_smooth`.
-- [`analyze_rain_recovery.py`](analyze_rain_recovery.py) *(Module 2.3)*: Expands 100% human-verified `[start_ts, end_ts]` intervals from [`../rain_label_tool/range_labels.json`](../rain_label_tool/range_labels.json) onto all valid frames (`dry < wet < rain` precedence), computes a continuous `0–100` `rain_severity_score` (dry optical baselines fit on `date <= 2026-08-29`), updates `data/analytics_traffic_metrics.parquet`, and computes weekend-controlled (`(cam_id, hour, is_weekend)`) rain/wet deltas (`delta_congestion_rain`, `delta_pcu_rain`), Kaplan-Meier censoring-aware recovery durations (`tau_recovery_min`, `censored_event_count`), 30-min decimated Mann-Whitney/t-test p-values & BH-FDR q-values (`delta_ci_p_value`, `delta_ci_q_value`), plus vulnerability rankings joined with within-1km 6-month Traffy flood counts (`data/traffy_camera_counts.parquet`).
+- [`analyze_rain_recovery.py`](analyze_rain_recovery.py) *(Module 2.3)*: Expands 100% human-verified `[start_ts, end_ts]` intervals from [`../rain_label_tool/range_labels.json`](../rain_label_tool/range_labels.json) onto all valid frames (`dry < wet < rain` precedence), computes a continuous `0–100` `rain_severity_score` (dry optical baselines fit on `date <= 2026-08-29`), updates `data/analytics_traffic_metrics.parquet`, and computes weekend-controlled (`(cam_id, hour, is_weekend)`) rain/wet deltas (`delta_congestion_rain`, `delta_pcu_rain`), Kaplan-Meier censoring-aware recovery durations (`tau_recovery_min`, `censored_event_count`), 30-min block one-sample t-test p-values (`scipy.stats.ttest_1samp`) & BH-FDR q-values (`delta_ci_p_value`, `delta_ci_q_value`), plus vulnerability rankings joined with within-1km 6-month Traffy flood counts (`data/traffy_camera_counts.parquet`).
 - [`analyze_corridor_and_tidal.py`](analyze_corridor_and_tidal.py) *(Module 2.2)*: Curates **7 verified linear road corridors** (`58` included + `42` excluded = `100` cameras), orders cameras geographically **Inner (`1`) -> Outer (`N`)** using site-grouped multi-start Nearest-Neighbor + 2-opt open path anchored at Siam/Pathum Wan CBD (`13.7466, 100.5347`), builds 10-minute (`06:00–21:00`) space-time matrices, aggregates macro directional flow (`23` `Inbound` vs. `18` `Outbound` per `CHG-B4-14`), and computes 10-minute **Tidal Imbalance** (`tidal_imbalance`, `pcu_imbalance`) & congestion-gated reversible-lane recommendations (`is_congested_reversible_candidate`, firing only when `max_cong >= 40`) across all **6 bidirectional footbridge pairs** (`FB_01`–`FB_06`).
 - [`cluster_road_archetypes.py`](cluster_road_archetypes.py) *(Module 2.4)*: Builds the `100 x 6` volume-weighted camera behavioral feature matrix, standardizes with `StandardScaler`, fits `KMeans(n_clusters=4, random_state=42, n_init=30)`, applies Hungarian linear-sum assignment to lock canonical cluster IDs `0..3` to physical archetypes, projects onto 3D `PCA` (`pca_1`, `pca_2`, `pca_3`), and joins 500m OSM POI counts.
 
@@ -111,37 +111,37 @@ All outputs strictly preserve `cam_id` as `int64` and timestamps as timezone-nai
   - **Active Rain (`rain`):** `6,492` frames (`10.81%`) -> `rain_severity_score` in `[60.87, 90.59]` (mean `76.38`)
 - **Continuous `rain_severity_score` (`0–100`):** Stratifies dry (`0`), wet-only (`25–55`), and active rain (`60–100`), modulated by local spatial storm extent (`<= 2.5 km`, `min_neighbors = 3`), train-fit per-`(cam_id, is_night)` optical anomaly (`date <= 2026-08-29`), and Open-Meteo hourly `rain_mm`. (Used strictly in Module `04` analytics per Option A; excluded from Module `05`/`06` forecasting models.)
 - **Weekend-Controlled Surge & Kaplan-Meier Recovery (`rain_resilience_ranking.parquet`):**
-  - Controls baseline `mu_dry` and `mu_dry_pcu` hierarchically on `(cam_id, hour, is_weekend)` before comparing rainy vs. dry states, tracks censoring-aware `tau_recovery_min` (Kaplan-Meier median capped at `90.0` min in `vulnerability_score`), and reports `30`-minute decimated hypothesis tests with Benjamini-Hochberg FDR (`delta_ci_p_value`, `delta_ci_q_value`: `44 / 100` cameras significant at `q < 0.05`, `tau_recovery_min` corr with 6-mo `traffy_flood_count` = **`+0.389`**).
+  - Controls baseline `mu_dry` and `mu_dry_pcu` hierarchically on `(cam_id, hour, is_weekend)` before comparing rainy vs. dry states, tracks censoring-aware `tau_recovery_min` (Kaplan-Meier median capped at `90.0` min in `vulnerability_score`), and reports `30`-minute block one-sample t-tests with Benjamini-Hochberg FDR (`delta_ci_p_value`, `delta_ci_q_value`: `38 / 100` cameras significant at `q < 0.05`, `tau_recovery_min` corr with 6-mo `traffy_flood_count` = **`+0.4079`**).
   - **Top 5 Rain-Vulnerable Intersections:**
-    1. **Cam `939`** (`Mahadthai Intersection`): `vuln=74.02`, `delta=+8.22` (`+1.07` PCU), `tau=100.0m`, `traffy_flood=408`
-    2. **Cam `135`** (`Toyota Sure, Ratchadaphisek`): `vuln=67.33`, `delta=+11.57` (`+1.54` PCU), `tau=72.5m`, `traffy_flood=69`
-    3. **Cam `219`** (`Soi Ratchadaphisek 14`): `vuln=60.86`, `delta=+17.21` (`+4.21` PCU), `tau=20.0m`, `traffy_flood=85`
-    4. **Cam `913`** (`S.A.B. Intersection`): `vuln=60.52`, `delta=+9.02` (`-0.21` PCU), `tau=70.0m`, `traffy_flood=70`
-    5. **Cam `169`** (`Wat Sao Hin / Wong Sawang 3`): `vuln=57.88`, `delta=+19.45` (`+3.99` PCU), `tau=10.0m`, `traffy_flood=31`
+    1. **Cam `939`** (`Mahadthai Intersection`): `vuln=80.74`, `delta=+12.82` (`+1.07` PCU), `tau=105.0m`, `traffy_flood=408`
+    2. **Cam `599`** (`Surasak Intersection`): `vuln=74.81`, `delta=+22.41` (`-0.38` PCU), `tau=50.0m`, `traffy_flood=43`
+    3. **Cam `1815`** (`Rama 9 Intersection`): `vuln=70.33`, `delta=+10.12` (`-1.26` PCU), `tau=107.5m`, `traffy_flood=128`
+    4. **Cam `135`** (`Toyota Sure, Ratchadaphisek`): `vuln=69.23`, `delta=+19.60` (`+1.54` PCU), `tau=45.0m`, `traffy_flood=69`
+    5. **Cam `250`** (`Footbridge near Soi Phetchaburi 38`): `vuln=68.90`, `delta=+15.00` (`+2.90` PCU), `tau=65.0m`, `traffy_flood=90`
 
 ### Module 2.2: Corridors & Bidirectional Tidal Flow (`analyze_corridor_and_tidal.py`)
 - **7 Curated Linear Corridors (`58` active cams; `42` off-corridor/non-linear cameras excluded):**
   - `Ratchadaphisek` (`18` cams), `Rama 5 Road` (`10` cams), `Phahon Yothin` (`9` cams incl. `277` Victory Monument), `Samsen Road` (`7` cams), `Chakkraphatdiphong Road` (`5` cams), `Naradhiwas Ratchanakharin Road` (`5` cams), `Phetchaburi Road` (`4` cams).
   - Excluded zones/outliers (`42` cams): `Thon Buri` (`14`), `Old Town - Dusit - Rama 5` non-linear outliers (`10`), `Phetchaburi` disconnected (`6`), `Naradhiwas` off-corridor (`5`), `Phahon Yothin` off-corridor (`4`), `East Bangkok` (`3`).
-- **6 Bidirectional Footbridge Pairs (`3,600` paired 10-min frames; `672` congested reversible-lane candidate slots where `|imb| > 0.40 & max >= 40`):**
-  - `FB_01_LatPhrao_BigC` (`137`/`136`): `604` frames, `mean_imb=+0.124`, `|imb|>0.40`: `46.7%` (`congested>=40`: `19.0%`)
-  - `FB_02_Phyathai2` (`178`/`179`): `602` frames, `mean_imb=+0.006`, `|imb|>0.40`: `52.7%` (`congested>=40`: `12.1%`)
-  - `FB_03_Ratchada30` (`126`/`127`): `603` frames, `mean_imb=-0.072`, `|imb|>0.40`: `41.0%` (`congested>=40`: `12.9%`)
-  - `FB_04_CriminalCourt` (`224`/`225`): `598` frames, `mean_imb=-0.106`, `|imb|>0.40`: `31.9%` (`congested>=40`: `20.6%`)
-  - `FB_05_ChatuchakPark` (`176`/`177`): `604` frames, `mean_imb=-0.293`, `|imb|>0.40`: `44.9%` (`congested>=40`: **`26.7%`**)
-  - `FB_06_WatSuwan` (`1132`/`1078`): `589` frames, `mean_imb=-0.150`, `|imb|>0.40`: `35.8%` (`congested>=40`: `20.7%`)
+- **6 Bidirectional Footbridge Pairs (`3,600` paired 10-min frames; `590` congested reversible-lane candidate slots where `|imb| > 0.40 & max >= 40`):**
+  - `FB_01_LatPhrao_BigC` (`137`/`136`): `604` frames, `mean_imb=+0.115`, `|imb|>0.40`: `43.2%` (`congested>=40`: `18.4%`, `111` slots)
+  - `FB_02_Phyathai2` (`178`/`179`): `602` frames, `mean_imb=+0.075`, `|imb|>0.40`: `48.8%` (`congested>=40`: `7.6%`, `46` slots)
+  - `FB_03_Ratchada30` (`126`/`127`): `603` frames, `mean_imb=+0.007`, `|imb|>0.40`: `35.7%` (`congested>=40`: `10.0%`, `60` slots)
+  - `FB_04_CriminalCourt` (`224`/`225`): `598` frames, `mean_imb=-0.108`, `|imb|>0.40`: `30.1%` (`congested>=40`: `20.4%`, `122` slots)
+  - `FB_05_ChatuchakPark` (`176`/`177`): `604` frames, `mean_imb=-0.252`, `|imb|>0.40`: `40.4%` (`congested>=40`: **`21.2%`**, `128` slots)
+  - `FB_06_WatSuwan` (`1132`/`1078`): `589` frames, `mean_imb=-0.134`, `|imb|>0.40`: `34.1%` (`congested>=40`: `20.9%`, `123` slots)
 
 ### Module 2.4: K-Means + PCA Behavioral Archetypes (`cluster_road_archetypes.py`)
 - **Model:** Volume-weighted `100 x 6` behavioral matrix -> `StandardScaler` -> `KMeans(n_clusters=4, random_state=42, n_init=30)` + Hungarian centroid alignment (`_assign_canonical_clusters`) + 3D `PCA`.
-- **Diagnostics:** Overall **Silhouette Score = `0.2395`**; **PCA 2D/3D Variance Explained = `58.4%` / `76.9%`** (`PC1=36.6%`, `PC2=21.8%`, `PC3=18.5%`).
+- **Diagnostics:** Overall **Silhouette Score = `0.2445`**; **PCA 2D/3D Variance Explained = `59.3%` / `77.9%`** (`PC1=37.8%`, `PC2=21.5%`, `PC3=18.6%`).
 - **4 Canonical Urban Archetypes:**
 
 | `cluster_id` | `n` | `archetype_label` | Morn / Mid / Eve | Wknd/Wkdy | Moto % | Heavy % | Avg POIs (500m) |
 | :---: | :---: | :--- | :---: | :---: | :---: | :---: | :---: |
-| `0` | `21` | **Central Motorcycle Intersections** | `36.2 / 31.1 / 32.7` | `0.820` | **`37.8%`** | `6.1%` | **`23.5`** |
-| `1` | `34` | **All-Day Heavy Traffic** | **`56.6 / 53.6 / 58.8`** | `0.801` | `23.5%` | `7.7%` | `17.0` |
-| `2` | `33` | **Weekday Evening Outbound** | `34.9 / 28.2 / 41.5` | **`0.672`** | `18.8%` | `5.7%` | `13.5` |
-| `3` | `12` | **Outer Freight & Weekend Roads** | `31.3 / 32.3 / 31.8` | **`0.977`** | `13.0%` | **`12.7%`** | `17.0` |
+| `0` | `20` | **Central Motorcycle Intersections** | `33.5 / 29.4 / 31.1` | `0.827` | **`38.3%`** | `6.4%` | **`24.1`** |
+| `1` | `39` | **All-Day Heavy Traffic** | **`57.7 / 53.4 / 57.7`** | `0.808` | `23.6%` | `7.4%` | `16.6` |
+| `2` | `30` | **Weekday Evening Outbound** | `34.0 / 28.1 / 42.5` | **`0.658`** | `18.5%` | `5.7%` | `14.0` |
+| `3` | `11` | **Outer Freight & Weekend Roads** | `34.1 / 34.0 / 33.9` | **`0.971`** | `11.6%` | **`13.0%`** | `15.5` |
 
 ---
 

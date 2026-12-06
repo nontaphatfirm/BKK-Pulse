@@ -22,7 +22,7 @@ This folder (`Dataset_Clean_V1`) is shared as a **READ-ONLY** mirror on Google D
 > [!IMPORTANT]
 > **Critical Technical Edge Cases Already Known in V1.0:**
 > 1. **Camera `395` (`แยกเสาชิงช้า`) Resolution:** 99 cameras are `352 x 288` px, but valid frames of Camera `395` are **`348 x 261` px** (while its white error frames were `400 x 266`). Always read `img_width`, `img_height` per camera instead of hardcoding `352 x 288`.
-> 2. **Morning Outage on `2026-08-27` (`06:00-08:50`):** All 100 cameras suffered a central acquisition outage (only ~`7,438` raw / `7,229` valid frames that day; Cam `432` & `1804` showed Rainbow test bars, Cam `150` froze overnight, others emitted white timeout frames).
+> 2. **Morning Outage on `2026-08-27` (`06:00-08:50`):** All 100 cameras suffered a central acquisition outage (`7,438` raw / `7,206` valid frames that day in `V2.1`; Cam `432` & `1804` showed Rainbow test bars, Cam `150` froze overnight, others emitted white timeout frames).
 > 3. **OSD Dates (`1970-01-01`):** Do **not** trust text printed inside the image corner; true timestamps are already extracted from raw filenames and stored in `timestamp` / `clean_filename`.
 
 ---
@@ -49,30 +49,30 @@ Additional image-level processing:
 
 #### Daily Breakdown (`V2.0` / `V2.1` Valid vs. Filtered incl. 181 Manual Exclusions -- images unchanged)
 
-| Date | Raw Frames | Valid Frames | White Error | No Signal | Corrupt Color | Frozen |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `2026-08-25` (Tue) | `8,937` | `8,788` | `15` | `0` | `1` | `94` |
-| `2026-08-26` (Wed) | `8,953` | `8,696` | `111` | `0` | `2` | `120` |
-| `2026-08-27` (Thu) | `7,438` | `7,206` | `71` | `33` | `6` | `99` |
-| `2026-08-28` (Fri) | `9,015` | `8,786` | `108` | `0` | `2` | `99` |
-| `2026-08-29` (Sat) | `8,964` | `8,814` | `64` | `0` | `2` | `67` |
-| `2026-08-30` (Sun) | `9,002` | `8,869` | `73` | `0` | `1` | `44` |
-| `2026-08-31` (Mon) | `9,010` | `8,870` | `62` | `0` | `5` | `30` |
+| Date | Raw Frames | Valid Frames | White Error | No Signal | Corrupt Color | Frozen | Manual |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `2026-08-25` (Tue) | `8,937` | `8,788` | `15` | `0` | `1` | `94` | `39` |
+| `2026-08-26` (Wed) | `8,953` | `8,696` | `111` | `0` | `2` | `120` | `24` |
+| `2026-08-27` (Thu) | `7,438` | `7,206` | `71` | `33` | `6` | `99` | `23` |
+| `2026-08-28` (Fri) | `9,015` | `8,786` | `108` | `0` | `2` | `99` | `20` |
+| `2026-08-29` (Sat) | `8,964` | `8,814` | `64` | `0` | `2` | `67` | `17` |
+| `2026-08-30` (Sun) | `9,002` | `8,869` | `73` | `0` | `1` | `44` | `15` |
+| `2026-08-31` (Mon) | `9,010` | `8,870` | `62` | `0` | `5` | `30` | `43` |
 
 #### Top 10 Cameras with Highest Filtered Frames (`V2.0` / `V2.1`)
 
-| `cam_id` | Location (`location_th`) | Subnet | Valid / Raw (`valid_rate_pct`) | White | No Signal | Corrupt Color | Frozen |
-| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `150` | สะพานลอยใกล้โรงเรียนสามเสนวิทยาลัย ถนนพระรามที่ 6 | `10.102.x.x` | `503 / 631` (`79.71%`) | `4` | `0` | `0` | `124` |
-| `206` | สะพานลอยตรงข้ามซอยนราธิวาสราชนครินทร์ 20 ถนนนราธิวาสราชนครินทร์ | `10.128.x.x` | `501 / 610` (`82.13%`) | `4` | `0` | `4` | `95` |
-| `938` | แยกรามคำแหง-พระราม 9 | `10.156.x.x` | `507 / 612` (`82.84%`) | `7` | `0` | `0` | `98` |
-| `939` | แยกมหาดไทย | `10.156.x.x` | `508 / 613` (`82.87%`) | `10` | `0` | `0` | `95` |
-| `500` | แยกประตูน้ำ | `10.137.x.x` | `522 / 613` (`85.15%`) | `7` | `0` | `6` | `0` |
-| `395` | แยกเสาชิงช้า | `10.101.x.x` | `536 / 614` (`87.3%`) | `6` | `0` | `0` | `72` |
-| `630` | แยกเกษะโกมล (ด้านถนนพระราม 5) | `10.102.x.x` | `580 / 612` (`94.77%`) | `7` | `0` | `0` | `0` |
-| `169` | สะพานลอยหน้าวัดเสาหิน ใกล้ซอยวงศ์สว่าง 3 ถนนวงศ์สว่าง | `10.125.x.x` | `578 / 609` (`94.91%`) | `4` | `0` | `7` | `0` |
-| `1804` | ปากซอยอ่อนนุช 33 ถนนอ่อนนุช | `10.134.x.x` | `604 / 629` (`96.03%`) | `5` | `16` | `0` | `4` |
-| `432` | ทางแยกสามย่าน | `10.107.x.x` | `604 / 627` (`96.33%`) | `6` | `17` | `0` | `0` |
+| `cam_id` | Location (`location_th`) | Subnet | Valid / Raw (`valid_rate_pct`) | White | No Signal | Corrupt Color | Frozen | Manual |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `150` | สะพานลอยใกล้โรงเรียนสามเสนวิทยาลัย ถนนพระรามที่ 6 | `10.102.x.x` | `503 / 631` (`79.71%`) | `4` | `0` | `0` | `124` | `0` |
+| `206` | สะพานลอยตรงข้ามซอยนราธิวาสราชนครินทร์ 20 ถนนนราธิวาสราชนครินทร์ | `10.128.x.x` | `501 / 610` (`82.13%`) | `4` | `0` | `4` | `95` | `6` |
+| `938` | แยกรามคำแหง-พระราม 9 | `10.156.x.x` | `507 / 612` (`82.84%`) | `7` | `0` | `0` | `98` | `0` |
+| `939` | แยกมหาดไทย | `10.156.x.x` | `508 / 613` (`82.87%`) | `10` | `0` | `0` | `95` | `0` |
+| `500` | แยกประตูน้ำ | `10.137.x.x` | `522 / 613` (`85.15%`) | `7` | `0` | `6` | `0` | `78` |
+| `395` | แยกเสาชิงช้า | `10.101.x.x` | `536 / 614` (`87.3%`) | `6` | `0` | `0` | `72` | `0` |
+| `630` | แยกเกษะโกมล (ด้านถนนพระราม 5) | `10.102.x.x` | `580 / 612` (`94.77%`) | `7` | `0` | `0` | `0` | `25` |
+| `169` | สะพานลอยหน้าวัดเสาหิน ใกล้ซอยวงศ์สว่าง 3 ถนนวงศ์สว่าง | `10.125.x.x` | `578 / 609` (`94.91%`) | `4` | `0` | `7` | `0` | `20` |
+| `1804` | ปากซอยอ่อนนุช 33 ถนนอ่อนนุช | `10.134.x.x` | `604 / 629` (`96.03%`) | `5` | `16` | `0` | `4` | `0` |
+| `432` | ทางแยกสามย่าน | `10.107.x.x` | `604 / 627` (`96.33%`) | `6` | `17` | `0` | `0` | `0` |
 
 ### 1.2 Metadata Cleaning & Enrichment (`cctv_info.csv` -> `cctv_info_cleaned`)
 
@@ -114,7 +114,7 @@ For each `cam_id` in your assigned Batch:
 5. **All Peer-Audit Decisions Resolved (`V2.0` -> `V2.1` Final Lock):**
    - *(Resolved in `V1.1`)* Inspected `cam_id=370` & `371` (`contrast_std < 20`) and `546/1368` (`glare_ratio > 0.15`): verified optically healthy/weather-useful and retained. Excluded `25` unusable `quality_warning` frames (`169`: 19, `206`: 5, `630`: 1).
    - *(Resolved in `V2.0`)* Completed `cam_id=225` visual sweep (`607` valid frames verified clean, `100/100` `[x]`); resolved `CHG-B4-02` by retaining both cameras in the `100`-camera contract (`1188` kept `607/607` incl. night glare; `500` surgically cleaned `-78` severe corrupt/green frames -> `522` clean frames, `0` remaining warnings). Remove `28` Drive duplicate copies (`136/176`) during Google Drive sync.
-   - *(Resolved in `V2.1`)* Consolidated `PR #12` / `CHG-B6-02` refining `30` camera metadata entries (`26` whole-junction/two-way `location_detail` rewrites, `13` `direction -> "None"` shifting split to `24 / 18 / 58`, `2` approach-road names `119/630`, `4` Old Town coords `411–414`; `60,029` valid images unchanged).
+   - *(Resolved in `V2.1`)* Consolidated `PR #12` / `CHG-B6-02` & `CHG-B4-14` refining `30` camera metadata entries (`26` whole-junction/two-way `location_detail` rewrites, `14` `direction -> "None"` yielding the final locked **`23 Inbound / 18 Outbound / 59 "None"`** split, `2` approach-road names `119/630`, `4` Old Town coords `411–414`; `60,029` valid images unchanged).
 
 ---
 
@@ -126,7 +126,7 @@ Every data-cleaning edit after `V1.0` **must be documented** so teammates know w
 - **`V1.0` (Initial Baseline):** Initial automated 5-Gate image cleaning + curated metadata repair (`61,319 -> 60,210` valid images).
 - **`V1.1` (Peer QA Merged):** Consolidated Batch 1–6 fixes (`56` camera updates, `8` coord overrides, `103` `manual_excluded` frames -> `60,107` valid images; `99/100` visual sweeps done).
 - **`V2.0` (Image Audit Lock):** Locked `100/100` QA-verified image set (`60,029` valid images, `0` warnings) after verifying `cam_id=225` and resolving `CHG-B4-02` (`1188` retained `607/607`; `500` surgically cleaned `-78` frames).
-- **`V2.1` (Current — Metadata Refinement & Rebuild):** Refined `30` camera metadata entries (`PR #12` / `CHG-B6-02`: `26` whole-junction/two-way `location_detail` rewrites, `13` `direction -> "None"`, `2` approach-road fixes `119/630`, `4` coords `411–414`; `60,029` valid images unchanged).
+- **`V2.1` (Current — Metadata Refinement & Rebuild):** Refined `30` camera metadata entries (`PR #12` / `CHG-B6-02` + `CHG-B4-14`: `26` whole-junction/two-way `location_detail` rewrites, final locked direction split `23 / 18 / 59`, `2` approach-road fixes `119/630`, `4` coords `411–414`; `60,029` valid images unchanged).
 
 ### 3.2 Mandatory Rules for Anyone Cleaning or Modifying Data
 
@@ -154,6 +154,6 @@ Every data-cleaning edit after `V1.0` **must be documented** so teammates know w
 | **`V1.0`** | `2026-11-11` | Baseline | 5-Stage Image Quality Gate (`61,319 -> 60,210` valid, `1,109` filtered), ASCII rename, filename timestamp extraction, metadata placeholder/row-shift/truncation repair, 7 corridors, 6 bidirectional footbridge pairs | Initial Pipeline (`clean_dataset_v1.py`) |
 | **`V1.1`** | `2026-11-17` | Superseded | Merged Batches 1–6 (`#2, #4, #6, #7, #8, #9`): `56` camera metadata updates, `8` `(lat, lon)` fixes, `103` `manual_excluded` frames (`60,210 -> 60,107` valid), direction split `32 / 23 / 45` (`370/371` & `546/1368` verified healthy) | All 6 Members |
 | **`V2.0`** | `2026-11-17` | Superseded | `cam_id=225` `607`-frame visual sweep complete (`100/100` `[x]`); resolved `CHG-B4-02` (`1188` kept `607/607`; `500` `-78` severe corruptions -> `522` clean); **`60,029`** valid images (`0` warnings) | Maintainer & All 6 Members |
-| **`V2.1`** | `2026-11-19` | **Locked (Current)** | Refined `30` camera metadata entries (`PR #12` / `CHG-B6-02`: `26` details, `13` `direction -> "None"` -> `24 / 18 / 58`, `2` road names `119/630`, `4` coords `411–414`); rebuilt `--skip-copy`, `0` image changes (`60,029` valid) | โม่ (`@moaqilo`) & Maintainer |
+| **`V2.1`** | `2026-11-19` | **Locked (Current)** | Refined `30` camera metadata entries (`PR #12` / `CHG-B6-02` + `CHG-B4-14`: `26` details, final direction split `23 / 18 / 59`, `2` road names `119/630`, `4` coords `411–414`); rebuilt `--skip-copy`, `0` image changes (`60,029` valid) | โม่ (`@moaqilo`) & Maintainer |
 
 > For full technical rules, Before -> After numbers, and the template to record your cleaning changes, open **[`CLEANING_CHANGELOG.md`](CLEANING_CHANGELOG.md)**.

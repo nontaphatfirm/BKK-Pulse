@@ -26,8 +26,8 @@ Executed via [`src/clean_dataset_v1.py`](src/clean_dataset_v1.py) and logged in 
 | **Gate 1** | `white_error` | `file_size < 2,000 bytes` OR `brightness_mean >= 254.5` (blank white HTTP placeholder images during stream timeouts) | **504** |
 | **Gate 2** | `no_signal_error` | `file_size == 8,782 bytes` guarded by `127.0 <= brightness_mean <= 129.0 and contrast_std >= 100.0`, OR (`8,700 <= file_size <= 8,900` with `127.5 <= brightness_mean <= 128.5` and `contrast_std >= 111.0`), capturing `gst-launch-0.10` rainbow test bars on Cameras `432` (17 frames) and `1804` (16 frames) | **33** |
 | **Gate 3** | `corrupt_color` | **Gray P-Frame:** `127.0 <= brightness_mean <= 132.0` and `contrast_std < 16.0` (11 frames); **Green Screen (YUV Drop):** `g_mean - r_mean > 40.0` and `g_mean - b_mean > 40.0` (8 frames). *(All 32 original `quality_warning` frames excluded cleanly by `V2.0`; `0` warnings remain)* | **19** |
+| **Peer QA** | `manual_excluded` | Explicit filename exclusions in `MANUAL_EXCLUDED_IMAGES` (`V1.1` + `V2.0` surgical `cam_id=500` sweep across Batches 2–6; evaluated *before* Gate 4 inside `is_primary_error` so excluded frames cannot serve as frozen references) | **181** |
 | **Gate 4** | `frozen` | Pixel-wise Mean Absolute Difference `mad_from_prev == 0.0` against the preceding valid frame of the same camera (e.g., Cam `150`: 124 frozen frames; Cam `938`: 98; Cam `939`: 95; Cam `206`: 95; Cam `395`: 72) | **553** |
-| **Peer QA** | `manual_excluded` | Explicit filename exclusions in `MANUAL_EXCLUDED_IMAGES` (`V1.1` + `V2.0` surgical `cam_id=500` sweep across Batches 2–6) | **181** |
 | **Gate 5** | `valid` | Strict timestamp extraction from filename (`_YYYYMMDD_HHMMSS.jpg`), bypassing on-screen display (OSD) text due to `1970-01-01` CMOS battery resets | **60,029** *(Valid)* |
 
 ---
@@ -36,7 +36,7 @@ Executed via [`src/clean_dataset_v1.py`](src/clean_dataset_v1.py) and logged in 
 
 The raw `Dataset/cctv_info.csv` contained severe row-shift errors and truncated text. Version 1 cleansing in [`Dataset_Clean_V1/cctv_info_cleaned.parquet`](../Dataset_Clean_V1/cctv_info_cleaned.parquet) performs:
 
-1. **English Location Realignment:** Reconciles shifted `location_en` entries against actual `(lat, lon)` coordinates and Thai camera labels (e.g., Cam `529` at Phutthamonthon Sai 2 was previously mislabeled as Henri Dunant; Cam `619` at Henri Dunant was mislabeled as Ratchathewi).
+1. **English Location Realignment:** Reconciles shifted `location_en` entries against actual `(lat, lon)` coordinates and Thai camera labels (e.g., Cam `529` at Phutthamonthon Sai 2 was previously mislabeled as Henri Dunant; Cam `619` at Henri Dunant was mislabeled as Pathum Wan Intersection; Cam `1188` at Phutthamonthon Sai 2 was mislabeled as Ratchathewi Intersection).
 2. **Corridor Assignment (`corridor`):** Categorizes all 100 cameras into **7 major urban corridors** (verified in `cctv_info_cleaned.parquet`):
    - `Old Town - Dusit - Rama 5` (32 cameras)
    - `Ratchadaphisek` (18 cameras)
