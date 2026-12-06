@@ -47,18 +47,18 @@ flowchart TD
         TBL_MAN["2. image_quality_manifest.parquet<br/>61,319 Rows + Quality Status + Optical Stats"]
     end
 
-    subgraph ParallelTracks["Phase 1: Parallel Execution Across 6 Team Members (+ นิว Flex Support)"]
-        T01["01_scraping_apis (ปลื้ม, กร)<br/>Weather + 500m OSM POIs + PM2.5/NO2"]
-        T02["02_scraping_traffy_playwright (ปลื้ม, กร)<br/>Playwright + PostgREST Traffy Hotspots"]
-        T03["03_cv_yolo_pipeline (เฟิร์ม)<br/>Multi-Expert Batch YOLO + Day/Night BG + Static Filter + Reviewed ROIs"]
+    subgraph ParallelTracks["Phase 1: Parallel Execution Across 6 Team Members (+ Pranithi Tungmunkij Flex Support)"]
+        T01["01_scraping_apis (Siravid Thongsook, Alangkorn Thongkhong)<br/>Weather + 500m OSM POIs + PM2.5/NO2"]
+        T02["02_scraping_traffy_playwright (Siravid Thongsook, Alangkorn Thongkhong)<br/>Playwright + PostgREST Traffy Hotspots"]
+        T03["03_cv_yolo_pipeline (Nontapat Auetrongjit)<br/>Multi-Expert Batch YOLO + Day/Night BG + Static Filter + Reviewed ROIs"]
 
         TBL_EXT["4. data/external_weather_poi.parquet<br/>Hourly Weather, Air Quality, POIs & Traffy Hotspots"]
         TBL_SAMPLE["3a. data/vehicle_counts_sample.parquet<br/>5-Camera Pilot Dataset for Immediate DS/BI Dev"]
         TBL_VEH["3b. data/vehicle_counts.parquet<br/>Full 60,029-Frame Vehicle Counts & Occupancy"]
 
-        T04["04_ds_traffic_analytics (สอง)<br/>PCU, P99 CI V2.2, Space-Time, Tidal, Human Rain GT & K-Means"]
-        T05["05_ds_ml_forecasting (สอง, เฟิร์ม)<br/>LightGBM (t+30m) Forecaster + What-If Model + SHAP"]
-        T06["06_bi_dashboard (โม่)<br/>Streamlit 4-Tab Command Center"]
+        T04["04_ds_traffic_analytics (Sira Tongsima)<br/>PCU, P99 CI V2.2, Space-Time, Tidal, Human Rain GT & K-Means"]
+        T05["05_ds_ml_forecasting (Sira Tongsima, Nontapat Auetrongjit)<br/>LightGBM (t+30m) Forecaster + What-If Model + SHAP"]
+        T06["06_bi_dashboard (Chawin Sinman)<br/>Streamlit 4-Tab Command Center"]
     end
 
     RAW_IMG --> CLEAN_SCRIPT
@@ -105,15 +105,15 @@ To prevent downstream Data Science (`04`, `05`) and BI Dashboard (`06`) members 
 
 ### Phase 0: Baseline Cleaning Verification & 5-Camera Pilot Generation *(Completed)*
 1. **Baseline Cleaning V1 (Completed):** [`00_data_cleaning_and_qa/src/clean_dataset_v1.py`](00_data_cleaning_and_qa/src/clean_dataset_v1.py) processed all 61,319 images into [`Dataset_Clean_V1/`](Dataset_Clean_V1/README.md).
-2. **Distributed Image & Metadata QA (`V2.1` Final Lock — Completed):** All 6 members (**ปลื้ม**, **กร**, **เฟิร์ม**, **สอง**, **นิว**, **โม่**) audited their assigned batches (`100/100` `[x]`), resolved `CHG-B4-02` (`181` `manual_excluded` frames -> `60,029` valid frames, `0` warnings), and refined camera metadata entries in `PR #12` / `V2.1` (`23 Inbound / 18 Outbound / 59 "None"`, `4` Old Town coords `411–414`).
+2. **Distributed Image & Metadata QA (`V2.1` Final Lock — Completed):** All 6 members (**Siravid Thongsook**, **Alangkorn Thongkhong**, **Nontapat Auetrongjit**, **Sira Tongsima**, **Pranithi Tungmunkij**, **Chawin Sinman**) audited their assigned batches (`100/100` `[x]`), resolved `CHG-B4-02` (`181` `manual_excluded` frames -> `60,029` valid frames, `0` warnings), and refined camera metadata entries in `PR #12` / `V2.1` (`23 Inbound / 18 Outbound / 59 "None"`, `4` Old Town coords `411–414`).
 3. **5-Camera Pilot Dataset (`data/vehicle_counts_sample.parquet` — Completed):** `2,929` rows across the 5 pilot cameras (`26`, `136`, `137`, `150`, `546`) exported and verified against [`DATA_CONTRACT.md`](DATA_CONTRACT.md).
 
 ### Phase 1: Parallel Track Development *(All Tasks 00–06 Completed)*
-- **ปลื้ม (`@siravidthongsook`) & กร (`@kkooAAA`) (`01_scraping_apis` & `02_scraping_traffy_playwright` — Completed):** Built and merged `data/weather_air_poi.parquet` (`16,800 x 14`), `data/traffy_camera_counts.parquet` (`100 x 7`, all-within-1km), `data/external_weather_poi.parquet` (`16,800 x 17`, trailing 7-day as-of within-1km Traffy counts), and `data/traffy_provenance.json` (`190` pages, `complete: true`), plus gitignored `data/traffy_complaints_near_cctv.parquet` (`70,886` within-1km matches across `100` cameras).
-- **เฟิร์ม (`@nontaphatfirm`) (`03_cv_yolo_pipeline` — Completed):** Executed batched multi-expert day/night YOLO ensemble inference across all `60,029` valid `V2.1` frames, producing uniform-PCU (`truck=1.5`), ROI-bounded (`max=1.0`) `data/vehicle_counts.parquet` (`60,029 x 13`), `data/vehicle_counts_sample.parquet`, `data/camera_rois.json` (`100/100` reviewed), `200` day/night plates in `data/median_backgrounds/`, and `workspace/gt_audit_template.csv` (`40` stratified frames for manual GT precision/recall check).
-- **สอง (`@theme222`) & เฟิร์ม (`@nontaphatfirm`) (`04_ds_traffic_analytics` & `05_ds_ml_forecasting` — Completed):** Delivered Task 04 analytics (train-fit P99 Congestion Index, human-verified rain ground truth + weekend-controlled KM recovery + BH-FDR, congested-gated tidal flow, `StandardScaler` + Hungarian K-Means clusters) and Task 05 Option A real-time LightGBM/Ensemble `t+30m` forecasting (`R²=0.6709, MAE=8.59, RMSE=11.28`), monotonic Future Planner (`LODO R²=0.6292, MAE=9.21, P80 coverage=0.7979`), and exact TreeSHAP (`57` CV-pruned features from `138` candidates).
-- **โม่ (`@moaqilo`) (`06_bi_dashboard` — Completed):** Delivered the 4-Group / 9-Page Bilingual (`EN / ไทย`) Streamlit Command Center (`Live map`, `Trip planner`, `Rush hours`, `In & out of town`, `Road types`, `Rain what-if`, `Rain & air risk`, `Model accuracy`, `Camera health`) wired to Option A LightGBM models, Future Planner OOF Radar, road-snapped corridor geometry, custom dark theme (`.streamlit/config.toml`), and Streamlit Community Cloud deployment config.
-- **นิว (`@Pranithi-New`) (Cross-Module Support):** Flexibly joined priority modules (`04`–`06`) for implementation, integration, and QA.
+- **Siravid Thongsook (`@siravidthongsook`) & Alangkorn Thongkhong (`@kkooAAA`) (`01_scraping_apis` & `02_scraping_traffy_playwright` — Completed):** Built and merged `data/weather_air_poi.parquet` (`16,800 x 14`), `data/traffy_camera_counts.parquet` (`100 x 7`, all-within-1km), `data/external_weather_poi.parquet` (`16,800 x 17`, trailing 7-day as-of within-1km Traffy counts), and `data/traffy_provenance.json` (`190` pages, `complete: true`), plus gitignored `data/traffy_complaints_near_cctv.parquet` (`70,886` within-1km matches across `100` cameras).
+- **Nontapat Auetrongjit (`@nontaphatfirm`) (`03_cv_yolo_pipeline` — Completed):** Executed batched multi-expert day/night YOLO ensemble inference across all `60,029` valid `V2.1` frames, producing uniform-PCU (`truck=1.5`), ROI-bounded (`max=1.0`) `data/vehicle_counts.parquet` (`60,029 x 13`), `data/vehicle_counts_sample.parquet`, `data/camera_rois.json` (`100/100` reviewed), `200` day/night plates in `data/median_backgrounds/`, and `workspace/gt_audit_template.csv` (`40` stratified frames for manual GT precision/recall check).
+- **Sira Tongsima (`@theme222`) & Nontapat Auetrongjit (`@nontaphatfirm`) (`04_ds_traffic_analytics` & `05_ds_ml_forecasting` — Completed):** Delivered Task 04 analytics (train-fit P99 Congestion Index, human-verified rain ground truth + weekend-controlled KM recovery + BH-FDR, congested-gated tidal flow, `StandardScaler` + Hungarian K-Means clusters) and Task 05 Option A real-time LightGBM/Ensemble `t+30m` forecasting (`R²=0.6709, MAE=8.59, RMSE=11.28`), monotonic Future Planner (`LODO R²=0.6292, MAE=9.21, P80 coverage=0.7979`), and exact TreeSHAP (`57` CV-pruned features from `138` candidates).
+- **Chawin Sinman (`@moaqilo`) (`06_bi_dashboard` — Completed):** Delivered the 4-Group / 9-Page Bilingual (`EN / ไทย`) Streamlit Command Center (`Live map`, `Trip planner`, `Rush hours`, `In & out of town`, `Road types`, `Rain what-if`, `Rain & air risk`, `Model accuracy`, `Camera health`) wired to Option A LightGBM models, Future Planner OOF Radar, road-snapped corridor geometry, custom dark theme (`.streamlit/config.toml`), and Streamlit Community Cloud deployment config.
+- **Pranithi Tungmunkij (`@Pranithi-New`) (Cross-Module Support):** Flexibly joined priority modules (`04`–`06`) for implementation, integration, and QA.
 
 ### Phase 2: System Integration & Final Presentation (By Sun 6 Dec 2026)
 - Run `python run_pipeline.py --check-contract --strict` to verify all Parquet schemas against [`DATA_CONTRACT.md`](DATA_CONTRACT.md).

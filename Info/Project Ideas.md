@@ -179,19 +179,19 @@ flowchart TD
 ## 5. แนวทางการแบ่งงานของทีม (Zero-Bottleneck Parallel Workflow)
 
 ### ระยะที่ 0: ร่วมมือกันปูฐาน
-1. ช่วยกันตรวจสอบและยืนยัน Metadata 100 กล้องใน [`00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md`](../00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) (Batch 1-6: ปลื้ม, กร, เฟิร์ม, สอง, นิว, โม่ คนละ 16-17 กล้อง)
+1. ช่วยกันตรวจสอบและยืนยัน Metadata 100 กล้องใน [`00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md`](../00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) (Batch 1-6: Siravid Thongsook, Alangkorn Thongkhong, Nontapat Auetrongjit, Sira Tongsima, Pranithi Tungmunkij, Chawin Sinman คนละ 16-17 กล้อง)
 2. รันสคริปต์คัดกรองภาพเสีย [`clean_dataset_v1.py`](../00_data_cleaning_and_qa/src/clean_dataset_v1.py) เสร็จแล้ว -> ได้ `Dataset_Clean_V1/` (60,210 ภาพดี)
-3. **เฟิร์ม** ([`@nontaphatfirm`](https://github.com/nontaphatfirm)) รัน **5-Camera Pilot (`data/vehicle_counts_sample.parquet`)** เป็นอันดับแรกเพื่อให้ทีม DS และ Dashboard เขียนโค้ดต่อได้ทันที
+3. **Nontapat Auetrongjit** ([`@nontaphatfirm`](https://github.com/nontaphatfirm)) รัน **5-Camera Pilot (`data/vehicle_counts_sample.parquet`)** เป็นอันดับแรกเพื่อให้ทีม DS และ Dashboard เขียนโค้ดต่อได้ทันที
 
 ### ระยะที่ 1: แบ่งสายงานตามผู้รับผิดชอบหลัก (ทำขนานพร้อมกันได้ทันที)
 
 | สมาชิก | บทบาท / โฟลเดอร์ | ขอบเขตงานหลัก | แผนสำรอง (ไม่ให้ทีมสะดุด) |
 | :--- | :--- | :--- | :--- |
-| **ปลื้ม** ([`@siravidthongsook`](https://github.com/siravidthongsook)) & **กร** ([`@kkooAAA`](https://github.com/kkooAAA)) | **Web Scraping -- APIs & Playwright** (`01_scraping_apis/`, `02_scraping_traffy_playwright/`) | ดึง Open-Meteo Weather & Air Quality, OSM 500m POIs (Single-BBox) และเขียน Playwright ดึง Traffy Fondue + จับคู่ Haversine 500m-1km รวมตาราง Table 4 | API ฟรีไม่ต้องใช้ Key แยกโค้ดอิสระ 3 แหล่ง และมี Public GeoJSON / CSV dump สำรองกรณี DOM หน้าเว็บเปลี่ยน |
-| **เฟิร์ม** ([`@nontaphatfirm`](https://github.com/nontaphatfirm)) | **Computer Vision & ML Co-Lead** (`03_cv_yolo_pipeline/`, `05_ds_ml_forecasting/`) | ส่ง Pilot 5 กล้องก่อน แล้วรัน YOLO Batch + Median BG + Stationary Filter + Auto ROI และร่วมพัฒนาโมเดล LightGBM `t + 30m` | ส่งผลตรวจจับ YOLO พื้นฐานก่อนแล้วค่อยเพิ่ม Filter ป้ายข้างทาง |
-| **สอง** ([`@theme222`](https://github.com/theme222)) | **Data Science -- Analytics & ML Forecasting** (`04_ds_traffic_analytics/`, `05_ds_ml_forecasting/`) | คำนวณ PCU, P95 Index, Corridor Shockwave, 6 คู่สะพานลอย, **CV ตรวจฝน/ถนนเปียกจากภาพ + เวลาฟื้นตัว**, K-Means k=4 และทำ Gap-safe Lags, LightGBM `t + 30m`, SHAP & What-If | พัฒนาบน `vehicle_counts_sample.parquet` และ `cctv_images/` ได้เลยตั้งแต่ Day 1 |
-| **โม่** ([`@moaqilo`](https://github.com/moaqilo)) | **BI Dashboard & Storytelling** (`06_bi_dashboard/`) | สร้าง Streamlit 4 Tabs (เริ่ม Tab 4 & Base Map Tab 1 ได้ทันทีจาก `Dataset_Clean_V1/`) | แต่ละ Tab อิสระต่อกัน และ `data_loader.py` สลับใช้ Pilot sample อัตโนมัติได้ |
-| **นิว** ([`@Pranithi-New`](https://github.com/Pranithi-New)) | **Cross-Module / Flex Support** (ทุกโมดูลที่ต้องการกำลังเสริม) | เติมเต็มส่วนอื่นๆ และสามารถเข้าไป Join ช่วยได้ตามต้องการ เช่น Data QA (`00`), Scraping (`01`-`02`), CV (`03`), Analytics/ML (`04`-`05`), หรือ Dashboard (`06`) | เข้าไปรับช่วงงานย่อยหรือ Pair-Programming จุดคอขวดได้ทันทีโดยไม่บล็อกสายงานหลัก |
+| **Siravid Thongsook** ([`@siravidthongsook`](https://github.com/siravidthongsook)) & **Alangkorn Thongkhong** ([`@kkooAAA`](https://github.com/kkooAAA)) | **Web Scraping -- APIs & Playwright** (`01_scraping_apis/`, `02_scraping_traffy_playwright/`) | ดึง Open-Meteo Weather & Air Quality, OSM 500m POIs (Single-BBox) และเขียน Playwright ดึง Traffy Fondue + จับคู่ Haversine 500m-1km รวมตาราง Table 4 | API ฟรีไม่ต้องใช้ Key แยกโค้ดอิสระ 3 แหล่ง และมี Public GeoJSON / CSV dump สำรองกรณี DOM หน้าเว็บเปลี่ยน |
+| **Nontapat Auetrongjit** ([`@nontaphatfirm`](https://github.com/nontaphatfirm)) | **Computer Vision & ML Co-Lead** (`03_cv_yolo_pipeline/`, `05_ds_ml_forecasting/`) | ส่ง Pilot 5 กล้องก่อน แล้วรัน YOLO Batch + Median BG + Stationary Filter + Auto ROI และร่วมพัฒนาโมเดล LightGBM `t + 30m` | ส่งผลตรวจจับ YOLO พื้นฐานก่อนแล้วค่อยเพิ่ม Filter ป้ายข้างทาง |
+| **Sira Tongsima** ([`@theme222`](https://github.com/theme222)) | **Data Science -- Analytics & ML Forecasting** (`04_ds_traffic_analytics/`, `05_ds_ml_forecasting/`) | คำนวณ PCU, P95 Index, Corridor Shockwave, 6 คู่สะพานลอย, **CV ตรวจฝน/ถนนเปียกจากภาพ + เวลาฟื้นตัว**, K-Means k=4 และทำ Gap-safe Lags, LightGBM `t + 30m`, SHAP & What-If | พัฒนาบน `vehicle_counts_sample.parquet` และ `cctv_images/` ได้เลยตั้งแต่ Day 1 |
+| **Chawin Sinman** ([`@moaqilo`](https://github.com/moaqilo)) | **BI Dashboard & Storytelling** (`06_bi_dashboard/`) | สร้าง Streamlit 4 Tabs (เริ่ม Tab 4 & Base Map Tab 1 ได้ทันทีจาก `Dataset_Clean_V1/`) | แต่ละ Tab อิสระต่อกัน และ `data_loader.py` สลับใช้ Pilot sample อัตโนมัติได้ |
+| **Pranithi Tungmunkij** ([`@Pranithi-New`](https://github.com/Pranithi-New)) | **Cross-Module / Flex Support** (ทุกโมดูลที่ต้องการกำลังเสริม) | เติมเต็มส่วนอื่นๆ และสามารถเข้าไป Join ช่วยได้ตามต้องการ เช่น Data QA (`00`), Scraping (`01`-`02`), CV (`03`), Analytics/ML (`04`-`05`), หรือ Dashboard (`06`) | เข้าไปรับช่วงงานย่อยหรือ Pair-Programming จุดคอขวดได้ทันทีโดยไม่บล็อกสายงานหลัก |
 
 ---
 

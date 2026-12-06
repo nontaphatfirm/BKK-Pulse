@@ -1,6 +1,6 @@
 # Task 02: Interactive Web Scraping of BMA Traffy Fondue (`GOAL.md`)
 
-> **Assigned Owners:** ปลื้ม ([@siravidthongsook](https://github.com/siravidthongsook)) & กร ([@kkooAAA](https://github.com/kkooAAA)) *(Optional Flex Support: นิว [@Pranithi-New](https://github.com/Pranithi-New))*  
+> **Assigned Owners:** Siravid Thongsook ([@siravidthongsook](https://github.com/siravidthongsook)) & Alangkorn Thongkhong ([@kkooAAA](https://github.com/kkooAAA)) *(Optional Flex Support: Pranithi Tungmunkij [@Pranithi-New](https://github.com/Pranithi-New))*  
 > **Role:** Interactive Web Scraping & Spatial Incident Matching  
 > **Source Directory:** [`src/`](src/README.md)  
 > **Implemented Pipeline & `V2.1` Runbook:** [`README.md`](README.md)  
@@ -66,7 +66,7 @@ To guarantee both **full credit on the Playwright interactive scraping rubric** 
 | `lon` | `float64` | Incident longitude (WGS84) |
 
 ### Deliverable 2: `data/external_weather_poi.parquet` (Merged Canonical Table 4)
-Merge hourly aggregated counts (`traffy_complaint_count`, `traffy_flood_count`, `traffy_traffic_count`) into Task 01's `data/weather_air_poi.parquet` (**ปลื้ม** & **กร**) so that all 17 columns specified in [`DATA_CONTRACT.md`](../DATA_CONTRACT.md) are present and zero-filled (`0`) where no complaints occurred.
+Merge hourly aggregated counts (`traffy_complaint_count`, `traffy_flood_count`, `traffy_traffic_count`) into Task 01's `data/weather_air_poi.parquet` (**Siravid Thongsook** & **Alangkorn Thongkhong**) so that all 17 columns specified in [`DATA_CONTRACT.md`](../DATA_CONTRACT.md) are present and zero-filled (`0`) where no complaints occurred.
 
 ---
 

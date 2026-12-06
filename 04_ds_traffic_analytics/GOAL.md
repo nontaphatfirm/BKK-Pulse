@@ -1,6 +1,6 @@
 # Task 04: Spatio-Temporal Traffic Analytics, Weather Resilience & Road Clustering (`GOAL.md`)
 
-> **Assigned Owner:** สอง ([@theme222](https://github.com/theme222)) *(Optional Flex Support: นิว [@Pranithi-New](https://github.com/Pranithi-New))*  
+> **Assigned Owner:** Sira Tongsima ([@theme222](https://github.com/theme222)) *(Optional Flex Support: Pranithi Tungmunkij [@Pranithi-New](https://github.com/Pranithi-New))*  
 > **Role:** Data Science -- Traffic Engineering Analytics & Unsupervised Learning  
 > **Source Directory:** [`src/`](src/README.md)  
 > **Input Tables & Images:**  
@@ -117,7 +117,7 @@ Regardless of the specific algorithm chosen, the CCTV image-processing rain pipe
   4. **Leaderboard Export:** Rank and export the **Top 10 Rain-Vulnerable Intersections** (joining 6-month `traffy_flood_count` from `data/traffy_camera_counts.parquet`) to `data/rain_resilience_ranking.parquet`.
 
 #### Illustrative Example Approaches *(Optional Reference -- Implementer May Use Alternative Methods)*
-**สอง** (`04`, optionally supported by **นิว**) is free to choose any image-processing or ML method that satisfies the goal above. Examples include:
+**Sira Tongsima** (`04`, optionally supported by **Pranithi Tungmunkij**) is free to choose any image-processing or ML method that satisfies the goal above. Examples include:
 - **Example A -- Multi-Cue OpenCV Feature Pipeline (Fast, CPU-only on `Dataset_Clean_V1/cctv_images/`):**
   - *Road vs. Sky ROI Masking:* Reuse Task 03's reviewed Road ROI polygons (`data/camera_rois.json`) or measure reflection cues in the lower ~`50-65%` road zone so bright upper-sky clouds do not create false positives.
   - *Same-Hour Camera Baseline:* Normalize cues against each camera's own dry median at a matching time window (daytime vs. dusk/night).

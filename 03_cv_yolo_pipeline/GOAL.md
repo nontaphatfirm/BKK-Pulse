@@ -1,6 +1,6 @@
 # Task 03: Computer Vision & Spatio-Temporal Feature Engineering Pipeline (`GOAL.md`)
 
-> **Assigned Owner:** เฟิร์ม ([@nontaphatfirm](https://github.com/nontaphatfirm)) *(Optional Flex Support: นิว [@Pranithi-New](https://github.com/Pranithi-New))*  
+> **Assigned Owner:** Nontapat Auetrongjit ([@nontaphatfirm](https://github.com/nontaphatfirm)) *(Optional Flex Support: Pranithi Tungmunkij [@Pranithi-New](https://github.com/Pranithi-New))*  
 > **Role:** Computer Vision & Data Engineering Pipeline  
 > **Source Directory:** [`src/`](src/README.md)  
 > **Detailed Architecture & Methodology:** [`PIPELINE_ARCHITECTURE.md`](PIPELINE_ARCHITECTURE.md)  
@@ -37,7 +37,7 @@ Before running inference on all 60,029 images, execute the full pipeline on **5 
 - `150`: Samsenwittayalai School on Rama 6 Road (contains post-outage recovery segments).
 - `546`: Panichayakarn Intersection (Dusit).
 
-Export `data/vehicle_counts_sample.parquet` conforming strictly to [`DATA_CONTRACT.md`](../DATA_CONTRACT.md) and hand it off to **สอง** (`04`, `05`), **โม่** (`06`), and **นิว**.
+Export `data/vehicle_counts_sample.parquet` conforming strictly to [`DATA_CONTRACT.md`](../DATA_CONTRACT.md) and hand it off to **Sira Tongsima** (`04`, `05`), **Chawin Sinman** (`06`), and **Pranithi Tungmunkij**.
 
 ---
 
@@ -55,7 +55,7 @@ For each of the 100 cameras (`i`):
 
 > [!TIP]
 > **Optional Cross-Module Hook with Task 04 (CV Rain & Wet-Road Features):**  
-> Because this step already reads all `60,029` valid images with OpenCV alongside each camera's clean Median Background plate and active road ROI mask, **เฟิร์ม** (`03`) and **สอง** (`04`) may optionally share OpenCV image-processing weather cues (e.g., lower-ROI wet-road reflection, sharpness, or saturation metrics) during this pass, or let Task 04 compute them independently on `Dataset_Clean_V1/cctv_images/`.
+> Because this step already reads all `60,029` valid images with OpenCV alongside each camera's clean Median Background plate and active road ROI mask, **Nontapat Auetrongjit** (`03`) and **Sira Tongsima** (`04`) may optionally share OpenCV image-processing weather cues (e.g., lower-ROI wet-road reflection, sharpness, or saturation metrics) during this pass, or let Task 04 compute them independently on `Dataset_Clean_V1/cctv_images/`.
 
 ---
 

@@ -59,7 +59,7 @@ The raw `Dataset/cctv_info.csv` contained severe row-shift errors and truncated 
 
 To audit metadata and image accuracy (completed for `V2.0` -> `V2.1` Final Lock):
 
-1. Open [`CAMERA_AUDIT_CHECKLIST.md`](CAMERA_AUDIT_CHECKLIST.md), where the 100 cameras are divided into **6 batches (16-17 cameras per member)**: Batch 1 (**ปลื้ม**), Batch 2 (**กร**), Batch 3 (**เฟิร์ม**), Batch 4 (**สอง**), Batch 5 (**นิว**), Batch 6 (**โม่**).
+1. Open [`CAMERA_AUDIT_CHECKLIST.md`](CAMERA_AUDIT_CHECKLIST.md), where the 100 cameras are divided into **6 batches (16-17 cameras per member)**: Batch 1 (**Siravid Thongsook**), Batch 2 (**Alangkorn Thongkhong**), Batch 3 (**Nontapat Auetrongjit**), Batch 4 (**Sira Tongsima**), Batch 5 (**Pranithi Tungmunkij**), Batch 6 (**Chawin Sinman**).
 2. Create a personal QA branch from `main` (`git checkout -b chore/00-qa-<your-name>`).
 3. Cross-check **every camera** in your batch via Google Drive (`Dataset_Clean_V1/cctv_images/<cam_id>/`) and Google Maps `(lat, lon)`:
    - **Image-Level Visual Sweep (All Images):** Quickly scan through **all frames** in `cctv_images/<cam_id>/` (e.g., using thumbnail/grid view) to catch any severely broken, heavily distorted/corrupted, pitch-black outage, 100%-blocked, or frozen frames that were not filtered out automatically. *(Do **not** flag rainy, wet-road, or headlight-glare frames—Task `04_ds_traffic_analytics` needs them.)*

@@ -1,6 +1,6 @@
 # Task 05: Short-Term Spatio-Temporal Traffic Forecasting (`GOAL.md`)
 
-> **Assigned Owners:** สอง ([@theme222](https://github.com/theme222)) & เฟิร์ม ([@nontaphatfirm](https://github.com/nontaphatfirm)) *(Optional Flex Support: นิว [@Pranithi-New](https://github.com/Pranithi-New))*  
+> **Assigned Owners:** Sira Tongsima ([@theme222](https://github.com/theme222)) & Nontapat Auetrongjit ([@nontaphatfirm](https://github.com/nontaphatfirm)) *(Optional Flex Support: Pranithi Tungmunkij [@Pranithi-New](https://github.com/Pranithi-New))*  
 > **Role:** Data Science -- Supervised Machine Learning & Model Explainability  
 > **Source Directory:** [`src/`](src/README.md)  
 > **Input Tables:**  
@@ -95,7 +95,7 @@ Never use random row shuffling (`shuffle=True`) on time-series data. Partition c
 
 ## 4. Definition of Done Checklist
 
-- [x] Complete assigned camera verifications in [`CAMERA_AUDIT_CHECKLIST.md`](../00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) (Batch 3: **เฟิร์ม**, Batch 4: **สอง**, Batch 5: **นิว**).
+- [x] Complete assigned camera verifications in [`CAMERA_AUDIT_CHECKLIST.md`](../00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) (Batch 3: **Nontapat Auetrongjit**, Batch 4: **Sira Tongsima**, Batch 5: **Pranithi Tungmunkij**).
 - [x] Implement gap-safe lag feature engineering (`wall-clock merge_asof`, causal **Forward 30-Min Window Congestion State** `mean(t+10m, t+20m, t+30m)` target, within-day time rolling windows, `-24h`/`-23h30m` same-time-yesterday & 30m-window lags with `d+1` masking inside LODO CV, leave-self-out spatial graph features, and causal real-time regime adaptation `city_ewm_60m`, `cam_ewm60_anomaly`, `city_anomaly_ewm60m`, `cam_day_so_far_anomaly`, `projected_state_t30_ewm`) under **Option A** (all `13` retrospective human-labeled weather features and `6` coarse regional variables removed: `157 -> 138` real-time candidates), and verify zero cross-day or cross-outage leakage on `55,274` complete 3-frame window rows (`--sample` 5-camera pilot verified).
 - [x] Run 5-Fold LODO CV gain pruning (`138 -> 57` retained features preserving `12` What-If controls) and train & tune **LightGBM Direct (`huber`, `alpha=10.0`)**, **LightGBM Residual** (vs `projected_state_t30_ewm`), **CatBoost**, and **XGBoost** (monotonic `+1` rain constraints on LightGBM `rain_mm*` and `api_rain_x_flood_prior`) via 5-Fold LODO CV (`2026-08-25..29`) with leak-free out-of-day historical profiles and SLSQP OOF CV ensemble weights, calibrate OOF Gridlock thresholds (`>=62.5` Ensemble / `>=63.0` LGBM), benchmark against Naive Persistence on held-out Test (`2026-08-30..31`: `ensemble_weighted` `R²=0.6709`, `MAE=8.59`, `RMSE=11.28`), and save `models/lgbm_congestion_forecaster.txt`, `models/lgbm_feature_schema.json`, plus exogenous **Future Planner** (`models/lgbm_future_planner.txt`, `_p80.txt`, `_schema.json`).
 - [x] Export `data/ml_forecast_predictions.parquet`, `data/ml_model_metrics.json`, `data/ml_future_planner_oof.parquet`, `data/ml_future_planner_metrics.json`, and `data/ml_shap_importance.parquet` (exact TreeSHAP across the `57` CV-pruned real-time features).

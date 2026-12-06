@@ -7,17 +7,17 @@
 
 | Batch | Owner (GitHub) | Cameras | Visual Sweep `[x]` | Metadata Edited | Manual Frame Exclusions | Status / Notes |
 | :---: | :--- | :---: | :---: | :---: | :---: | :--- |
-| **1** | **ปลื้ม** (`@siravidthongsook`) | `17` | `17 / 17` | `5` cams (`119, 120, 127, 224, 225`) | `0` | Complete (`225` visual sweep verified clean `607/607`) |
-| **2** | **กร** (`@kkooAAA`) | `16` | `16 / 16` | `5` cams (`938, 939, 1112, 1804, 1815`) | `18` (`1815`) | `28` identical Drive duplicate files in `136`/`176` noted for Drive `V2.0` sync |
-| **3** | **เฟิร์ม** (`@nontaphatfirm`) | `17` | `17 / 17` | `11` cams (`11, 75, 82, 88, 194, 206, 277, 432, 599, 603, 604`) | `6` (`206`) | Also cross-checked Batch 1 `211` |
-| **4** | **สอง** (`@theme222`) | `17` | `17 / 17` | `12` cams (`26, 32, 36, 158, 251, 256, 500, 529, 572, 595, 1188, 1195`) | `100` (`32, 158, 500, 529, 595, 1076`) | Resolved `CHG-B4-02` (`V2.0`): kept `500` (`-78` corrupt -> `522` clean) & `1188` (`607/607`) |
-| **5** | **นิว** (`@Pranithi-New`) | `17` | `17 / 17` | `15` cams (`18, 70, 150, 230, 233, 301, 332, 363, 370, 371, 546, 915, 1063, 1361, 1368`) | `25` (`169`: 20, `332`: 5) | `370/371` low contrast & `546/1368` glare verified healthy |
-| **6** | **โม่** (`@moaqilo`) | `16` | `16 / 16` | `8` cams (`68, 414, 556, 576, 630, 1039, 1060, 1362`) | `32` (`68`: 1, `413`: 1, `630`: 25, `1039`: 5) | `1362` coords & `PR #12` / `CHG-B6-02` `V2.1` metadata polish |
+| **1** | **Siravid Thongsook** (`@siravidthongsook`) | `17` | `17 / 17` | `5` cams (`119, 120, 127, 224, 225`) | `0` | Complete (`225` visual sweep verified clean `607/607`) |
+| **2** | **Alangkorn Thongkhong** (`@kkooAAA`) | `16` | `16 / 16` | `5` cams (`938, 939, 1112, 1804, 1815`) | `18` (`1815`) | `28` identical Drive duplicate files in `136`/`176` noted for Drive `V2.0` sync |
+| **3** | **Nontapat Auetrongjit** (`@nontaphatfirm`) | `17` | `17 / 17` | `11` cams (`11, 75, 82, 88, 194, 206, 277, 432, 599, 603, 604`) | `6` (`206`) | Also cross-checked Batch 1 `211` |
+| **4** | **Sira Tongsima** (`@theme222`) | `17` | `17 / 17` | `12` cams (`26, 32, 36, 158, 251, 256, 500, 529, 572, 595, 1188, 1195`) | `100` (`32, 158, 500, 529, 595, 1076`) | Resolved `CHG-B4-02` (`V2.0`): kept `500` (`-78` corrupt -> `522` clean) & `1188` (`607/607`) |
+| **5** | **Pranithi Tungmunkij** (`@Pranithi-New`) | `17` | `17 / 17` | `15` cams (`18, 70, 150, 230, 233, 301, 332, 363, 370, 371, 546, 915, 1063, 1361, 1368`) | `25` (`169`: 20, `332`: 5) | `370/371` low contrast & `546/1368` glare verified healthy |
+| **6** | **Chawin Sinman** (`@moaqilo`) | `16` | `16 / 16` | `8` cams (`68, 414, 556, 576, 630, 1039, 1060, 1362`) | `32` (`68`: 1, `413`: 1, `630`: 25, `1039`: 5) | `1362` coords & `PR #12` / `CHG-B6-02` `V2.1` metadata polish |
 | **Total** | **All 6 Members** | **`100`** | **`100 / 100`** | **`56+`** (`100 / 100` audited) | **`181`** | **`Inbound: 23` · `Outbound: 18` · `None: 59` (`V2.1` Final Lock)** |
 
 ---
 
-## Batch 1 -- ปลื้ม (@siravidthongsook): Ratchadaphisek Corridor (17 Cameras)
+## Batch 1 -- Siravid Thongsook (@siravidthongsook): Ratchadaphisek Corridor (17 Cameras)
 *Focus: Bidirectional footbridge pairs `126/127` (Soi Ratchada 30), `224/225` (Criminal Court), and Sutthisan / Lat Phrao / Thiam Ruam Mit intersections.*
 
 | Verified | `cam_id` | `location_en` | `location_detail_en` | `location_th` | `district` | `corridor` | `pair_id` | `direction` |
@@ -44,7 +44,7 @@
 
 ---
 
-## Batch 2 -- กร (@kkooAAA): Phahon Yothin - Lat Phrao & East Bangkok Corridors (16 Cameras)
+## Batch 2 -- Alangkorn Thongkhong (@kkooAAA): Phahon Yothin - Lat Phrao & East Bangkok Corridors (16 Cameras)
 *Focus: Bidirectional footbridge pairs `136/137` (Big C Lat Phrao), `176/177` (Chatuchak Park), `178/179` (Phyathai 2 Hospital), and Ramkhamhaeng / On Nut cameras.*
 
 | Verified | `cam_id` | `location_en` | `location_detail_en` | `location_th` | `district` | `corridor` | `pair_id` | `direction` |
@@ -73,7 +73,7 @@
 
 ---
 
-## Batch 3 -- เฟิร์ม (@nontaphatfirm): Sathon - Naradhiwas - Rama 3 & Pathum Wan Corridors (17 Cameras)
+## Batch 3 -- Nontapat Auetrongjit (@nontaphatfirm): Sathon - Naradhiwas - Rama 3 & Pathum Wan Corridors (17 Cameras)
 *Focus: Silom / Sathon / Naradhiwas CBD cameras and Sam Yan / Henri Dunant / Lang Suan intersections.*
 
 | Verified | `cam_id` | `location_en` | `location_detail_en` | `location_th` | `district` | `corridor` | `pair_id` | `direction` |
@@ -98,7 +98,7 @@
 
 ---
 
-## Batch 4 -- สอง (@theme222): Phetchaburi & Thon Buri - Charoen Nakhon - Borommaratchachonnani Corridors (17 Cameras)
+## Batch 4 -- Sira Tongsima (@theme222): Phetchaburi & Thon Buri - Charoen Nakhon - Borommaratchachonnani Corridors (17 Cameras)
 *Focus: Bidirectional footbridge pair `1078/1132` (Wat Suwan on Charoen Nakhon), Bukkhalo pair `26/1195`, and Phutthamonthon Sai 2 `529`.*
 
 | Verified | `cam_id` | `location_en` | `location_detail_en` | `location_th` | `district` | `corridor` | `pair_id` | `direction` |
@@ -123,7 +123,7 @@
 
 ---
 
-## Batch 5 -- นิว (@Pranithi-New): Dusit - Rama 5 - Samsen Corridor (17 Cameras)
+## Batch 5 -- Pranithi Tungmunkij (@Pranithi-New): Dusit - Rama 5 - Samsen Corridor (17 Cameras)
 *Focus: Bank of Thailand pair `70/1361`, Chitralada Palace pair `233/1063`, Saphan Daeng `18/1028`, Thewet `370/371`, and Panichayakarn `546/1368`.*
 
 | Verified | `cam_id` | `location_en` | `location_detail_en` | `location_th` | `district` | `corridor` | `pair_id` | `direction` |
@@ -148,7 +148,7 @@
 
 ---
 
-## Batch 6 -- โม่ (@moaqilo): Historic Old Town - Phra Nakhon - Pom Prap Sattru Phai Corridor (16 Cameras)
+## Batch 6 -- Chawin Sinman (@moaqilo): Historic Old Town - Phra Nakhon - Pom Prap Sattru Phai Corridor (16 Cameras)
 *Focus: Phra Athit pair `411/412`, Sao Chingcha `395` (`348x261` resolution), Bang Lamphu, Worachak, and Klang Hospital.*
 
 | Verified | `cam_id` | `location_en` | `location_detail_en` | `location_th` | `district` | `corridor` | `pair_id` | `direction` |

@@ -96,7 +96,7 @@
 ---
 
 ### Table 3: `data/vehicle_counts.parquet` (and Pilot `data/vehicle_counts_sample.parquet`)
-- **Status:** `Ready` -- Produced by Task `03_cv_yolo_pipeline` (**เฟิร์ม** `[@nontaphatfirm]`, with support from **นิว** `[@Pranithi-New]`)
+- **Status:** `Ready` -- Produced by Task `03_cv_yolo_pipeline` (**Nontapat Auetrongjit** `[@nontaphatfirm]`, with support from **Pranithi Tungmunkij** `[@Pranithi-New]`)
   - **Pilot Fast-Track (`data/vehicle_counts_sample.parquet`):** 5 representative cameras (`26, 136, 137, 150, 546` -- `2,929` rows)
   - **Full Production (`data/vehicle_counts.parquet`):** All `60,029` valid frames across 100 cameras (`V2.1`)
 - **Primary Key:** `(cam_id, timestamp)`
@@ -123,7 +123,7 @@
 ---
 
 ### Table 4: `data/external_weather_poi.parquet`
-- **Status:** `Ready` *(rebuilt on Data `V2.1`)* -- Co-produced by Tasks `01_scraping_apis` & `02_scraping_traffy_playwright` (**ปลื้ม** `[@siravidthongsook]` & **กร** `[@kkooAAA]`, with support from **นิว** `[@Pranithi-New]`)
+- **Status:** `Ready` *(rebuilt on Data `V2.1`)* -- Co-produced by Tasks `01_scraping_apis` & `02_scraping_traffy_playwright` (**Siravid Thongsook** `[@siravidthongsook]` & **Alangkorn Thongkhong** `[@kkooAAA]`, with support from **Pranithi Tungmunkij** `[@Pranithi-New]`)
 - **Granularity:** Hourly records from `2026-08-25 00:00:00` to `2026-08-31 23:00:00` across 100 cameras (`168 hours x 100 cameras = 16,800 rows`)
 - **Primary Key:** `(cam_id, timestamp)` *(where `timestamp` is floored to the hour, e.g., `2026-08-25 07:00:00`)*
 
@@ -160,13 +160,13 @@ All derived Parquet tables below must preserve `cam_id` (`int64`) and timezone-n
 
 | File Path | Owner(s) | Primary Key | Key Columns Required Downstream |
 | :--- | :---: | :--- | :--- |
-| `data/analytics_traffic_metrics.parquet` | **สอง** | `(cam_id, timestamp)` | `pcu_score`, `composite_density`, `congestion_index` (`0-100`), `congestion_index_smooth`, `low_visibility_flag` (`bool`), `visual_rain_flag` (`bool`), `wet_road_flag` (`bool`), `rain_severity_score` (`float64`, `0-100`) |
-| `data/footbridge_tidal_flow.parquet` | **สอง** | `(pair_id, timestamp)` | `pair_id`, `timestamp`, `congestion_inbound`, `congestion_outbound`, `tidal_imbalance`, `pcu_imbalance`, `is_congested_reversible_candidate`, `recommended_direction` |
-| `data/rain_resilience_ranking.parquet` | **สอง** | `cam_id` | `cam_id`, `mu_dry`, `delta_congestion_rain`, `delta_pcu_rain`, `tau_recovery_min`, `delta_ci_p_value`, `delta_ci_q_value`, `censored_event_count`, `traffy_flood_count`, `resilience_rank` |
-| `data/camera_clusters_pca.parquet` | **สอง** | `cam_id` | `cam_id`, `cluster_id` (`0-3`), `archetype_label`, `pca_1`, `pca_2`, `pca_3`, 6 behavioral features |
-| `data/ml_forecast_predictions.parquet` | **สอง, เฟิร์ม** | `(cam_id, timestamp)` | `cam_id`, `timestamp`, `congestion_t0`, `y_true`, `y_pred_lgbm`, `y_pred_ensemble`, `y_pred_naive`, `delta_30m_pred`, `traffic_alert_level` |
-| `data/ml_shap_importance.parquet` | **สอง, เฟิร์ม** | `feature` | `feature`, `mean_abs_shap`, `pct_importance` |
-| `data/ml_future_planner_oof.parquet` | **สอง, เฟิร์ม** | `(cam_id, timestamp)` | `cam_id`, `timestamp`, `oof_pred_ci`, `oof_pred_p80`, `oof_pred_dry_ci`, `oof_pred_dry_p80` |
+| `data/analytics_traffic_metrics.parquet` | **Sira Tongsima** | `(cam_id, timestamp)` | `pcu_score`, `composite_density`, `congestion_index` (`0-100`), `congestion_index_smooth`, `low_visibility_flag` (`bool`), `visual_rain_flag` (`bool`), `wet_road_flag` (`bool`), `rain_severity_score` (`float64`, `0-100`) |
+| `data/footbridge_tidal_flow.parquet` | **Sira Tongsima** | `(pair_id, timestamp)` | `pair_id`, `timestamp`, `congestion_inbound`, `congestion_outbound`, `tidal_imbalance`, `pcu_imbalance`, `is_congested_reversible_candidate`, `recommended_direction` |
+| `data/rain_resilience_ranking.parquet` | **Sira Tongsima** | `cam_id` | `cam_id`, `mu_dry`, `delta_congestion_rain`, `delta_pcu_rain`, `tau_recovery_min`, `delta_ci_p_value`, `delta_ci_q_value`, `censored_event_count`, `traffy_flood_count`, `resilience_rank` |
+| `data/camera_clusters_pca.parquet` | **Sira Tongsima** | `cam_id` | `cam_id`, `cluster_id` (`0-3`), `archetype_label`, `pca_1`, `pca_2`, `pca_3`, 6 behavioral features |
+| `data/ml_forecast_predictions.parquet` | **Sira Tongsima, Nontapat Auetrongjit** | `(cam_id, timestamp)` | `cam_id`, `timestamp`, `congestion_t0`, `y_true`, `y_pred_lgbm`, `y_pred_ensemble`, `y_pred_naive`, `delta_30m_pred`, `traffic_alert_level` |
+| `data/ml_shap_importance.parquet` | **Sira Tongsima, Nontapat Auetrongjit** | `feature` | `feature`, `mean_abs_shap`, `pct_importance` |
+| `data/ml_future_planner_oof.parquet` | **Sira Tongsima, Nontapat Auetrongjit** | `(cam_id, timestamp)` | `cam_id`, `timestamp`, `oof_pred_ci`, `oof_pred_p80`, `oof_pred_dry_ci`, `oof_pred_dry_p80` |
 
 > [!NOTE]
 > **Option A Rain Strategy (Analytics Truth vs. Real-Time ML):** `visual_rain_flag`, `wet_road_flag`, and `rain_severity_score` in `analytics_traffic_metrics.parquet` are derived from `699 / 699` human-verified camera-day intervals (`range_labels.json`) for retrospective Module `04` rain resilience analysis and are intentionally **excluded** from Module `05` forecasting features and Module `06` real-time What-If simulation, which rely strictly on real-time API precipitation (`rain_mm`) and live camera optical telemetry (`brightness_mean`, `contrast_std`, `glare_ratio`).

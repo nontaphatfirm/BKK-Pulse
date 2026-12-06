@@ -1,6 +1,6 @@
 # Task 06: Interactive BI Dashboard & Urban Intelligence Command Center (`GOAL.md`)
 
-> **Assigned Owner:** โม่ ([@moaqilo](https://github.com/moaqilo)) *(Flex Support: นิว [@Pranithi-New](https://github.com/Pranithi-New))*  
+> **Assigned Owner:** Chawin Sinman ([@moaqilo](https://github.com/moaqilo)) *(Flex Support: Pranithi Tungmunkij [@Pranithi-New](https://github.com/Pranithi-New))*  
 > **Role:** Business Intelligence Dashboard (Streamlit) & Data Storytelling  
 > **Source Directory:** [`src/`](src/README.md)  
 > **Ready Inputs on `main` (`V2.1` / `V2.2`):**  

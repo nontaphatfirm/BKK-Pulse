@@ -1,6 +1,6 @@
 # Task 03 Technical Architecture & Methodology (`PIPELINE_ARCHITECTURE.md`)
 
-> **Module:** [`03_cv_yolo_pipeline/`](GOAL.md) | **Owner:** เฟิร์ม ([@nontaphatfirm](https://github.com/nontaphatfirm))  
+> **Module:** [`03_cv_yolo_pipeline/`](GOAL.md) | **Owner:** Nontapat Auetrongjit ([@nontaphatfirm](https://github.com/nontaphatfirm))  
 > **Scope:** Full Computer Vision & Spatio-Temporal Feature Extraction across `60,029` valid `V2.1` BMA CCTV frames (`100` cameras)  
 > **Primary Implementation:** [`src/robust_detector.py`](src/robust_detector.py), [`src/run_batch_cv_pipeline.py`](src/run_batch_cv_pipeline.py), [`src/generate_initial_rois.py`](src/generate_initial_rois.py), [`src/edit_camera_rois.py`](src/edit_camera_rois.py), [`Colab_A100_Batch_Detection.ipynb`](Colab_A100_Batch_Detection.ipynb)
 

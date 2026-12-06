@@ -53,12 +53,12 @@ flowchart LR
 
 | Member | GitHub | Primary Modules & Responsibilities | Phase 0 Audit Batch |
 | :--- | :--- | :--- | :--- |
-| **ปลื้ม** | [@siravidthongsook](https://github.com/siravidthongsook) | `01_scraping_apis`, `02_scraping_traffy_playwright` *(Weather, POIs, Air Quality & Traffy Fondue)* | [Batch 1 -- Ratchadaphisek (17)](00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) |
-| **กร** | [@kkooAAA](https://github.com/kkooAAA) | `01_scraping_apis`, `02_scraping_traffy_playwright` *(Weather, POIs, Air Quality & Traffy Fondue)* | [Batch 2 -- Phahon/Lat Phrao/East (16)](00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) |
-| **เฟิร์ม** | [@nontaphatfirm](https://github.com/nontaphatfirm) | `03_cv_yolo_pipeline`, `05_ds_ml_forecasting` *(YOLO + Median BG + ROI, LightGBM Forecasting)* | [Batch 3 -- Sathon/Pathum Wan (17)](00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) |
-| **สอง** | [@theme222](https://github.com/theme222) | `04_ds_traffic_analytics`, `05_ds_ml_forecasting` *(PCU/P99 V2.2, Tidal, Human Rain GT, K-Means, LightGBM)* | [Batch 4 -- Phetchaburi/Thon Buri (17)](00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) |
-| **โม่** | [@moaqilo](https://github.com/moaqilo) | `06_bi_dashboard` *(4-Tab Streamlit BI Command Center & Storytelling)* | [Batch 6 -- Historic Old Town (16)](00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) |
-| **นิว** | [@Pranithi-New](https://github.com/Pranithi-New) | Cross-Module Support *(เติมเต็มส่วนอื่นๆ และสามารถ join เข้าช่วยได้ทุกโมดูล)* | [Batch 5 -- Dusit/Rama 5/Samsen (17)](00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) |
+| **Siravid Thongsook** | [@siravidthongsook](https://github.com/siravidthongsook) | `01_scraping_apis`, `02_scraping_traffy_playwright` *(Weather, POIs, Air Quality & Traffy Fondue)* | [Batch 1 -- Ratchadaphisek (17)](00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) |
+| **Alangkorn Thongkhong** | [@kkooAAA](https://github.com/kkooAAA) | `01_scraping_apis`, `02_scraping_traffy_playwright` *(Weather, POIs, Air Quality & Traffy Fondue)* | [Batch 2 -- Phahon/Lat Phrao/East (16)](00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) |
+| **Nontapat Auetrongjit** | [@nontaphatfirm](https://github.com/nontaphatfirm) | `03_cv_yolo_pipeline`, `05_ds_ml_forecasting` *(YOLO + Median BG + ROI, LightGBM Forecasting)* | [Batch 3 -- Sathon/Pathum Wan (17)](00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) |
+| **Sira Tongsima** | [@theme222](https://github.com/theme222) | `04_ds_traffic_analytics`, `05_ds_ml_forecasting` *(PCU/P99 V2.2, Tidal, Human Rain GT, K-Means, LightGBM)* | [Batch 4 -- Phetchaburi/Thon Buri (17)](00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) |
+| **Chawin Sinman** | [@moaqilo](https://github.com/moaqilo) | `06_bi_dashboard` *(4-Tab Streamlit BI Command Center & Storytelling)* | [Batch 6 -- Historic Old Town (16)](00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) |
+| **Pranithi Tungmunkij** | [@Pranithi-New](https://github.com/Pranithi-New) | Cross-Module Support *(เติมเต็มส่วนอื่นๆ และสามารถ join เข้าช่วยได้ทุกโมดูล)* | [Batch 5 -- Dusit/Rama 5/Samsen (17)](00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) |
 
 ### Task Directories (`00_` through `06_`)
 
@@ -67,12 +67,12 @@ This repository is organized into **seven self-contained task directories (`00_`
 | Module | Owner(s) | Core Scope & Deliverables | Specification | Code / Entrypoint | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`00_data_cleaning_and_qa/`** | All 6 *(Phase 0)* | 5-Stage Image Quality Gate + Peer QA (`61,319` -> `60,029` valid) & 100-cam metadata | [`GOAL.md`](00_data_cleaning_and_qa/GOAL.md) / [`Checklist`](00_data_cleaning_and_qa/CAMERA_AUDIT_CHECKLIST.md) | [`clean_dataset_v1.py`](00_data_cleaning_and_qa/src/clean_dataset_v1.py) | `V2.1 Locked (100/100 QA)` |
-| **`01_scraping_apis/`** | **ปลื้ม**, **กร** *(+ นิว support)* | **3 Simple APIs:** Open-Meteo Weather, OSM Overpass POIs (500m), Open-Meteo Air Quality | [`GOAL.md`](01_scraping_apis/GOAL.md) | [`fetch_weather_air_poi.py`](01_scraping_apis/src/fetch_weather_air_poi.py) | `Complete (16,800 rows)` |
-| **`02_scraping_traffy_playwright/`** | **ปลื้ม**, **กร** *(+ นิว support)* | **Interactive Playwright:** BMA Traffy Fondue flood/traffic monsoon hotspots & spatial matching | [`GOAL.md`](02_scraping_traffy_playwright/GOAL.md) | [`fetch_traffy_geojson.py`](02_scraping_traffy_playwright/src/fetch_traffy_geojson.py) | `Complete (70,886 matched)` |
-| **`03_cv_yolo_pipeline/`** | **เฟิร์ม** *(+ นิว support)* | Batched multi-expert YOLO (`day/night`), Median BG, Static/ROI Filter (`60,029` frames) | [`GOAL.md`](03_cv_yolo_pipeline/GOAL.md) | [`run_batch_cv_pipeline.py`](03_cv_yolo_pipeline/src/run_batch_cv_pipeline.py) | `Complete (60,029 rows)` |
-| **`04_ds_traffic_analytics/`** | **สอง** *(+ นิว support)* | PCU (`truck=1.5`), Perspective-Debiased `P99` Congestion Index (`V2.2`), Corridor Space-Time, Congested Tidal Flow, Human Rain GT & KM Recovery, `StandardScaler` K-Means | [`GOAL.md`](04_ds_traffic_analytics/GOAL.md) | [`run_traffic_analytics.py`](04_ds_traffic_analytics/src/run_traffic_analytics.py) | `Complete (60,029 rows, CI V2.2)` |
-| **`05_ds_ml_forecasting/`** | **สอง**, **เฟิร์ม** *(+ นิว support)* | Option A Real-Time `t + 30m` LightGBM/Ensemble (`57` CV-pruned features), Future Planner (`29` features) + P80 Risk & TreeSHAP | [`GOAL.md`](05_ds_ml_forecasting/GOAL.md) | [`train_lgbm_forecaster.py`](05_ds_ml_forecasting/src/train_lgbm_forecaster.py) | `Complete (R²=0.6709 / MAE=8.59)` |
-| **`06_bi_dashboard/`** | **โม่** *(+ นิว support)* | 4-Group / 9-Page Bilingual Streamlit Command Center (Traffic Map & Trip Planner, Corridors/Tidal/Archetypes, Weather What-If & ML, CCTV Health) | [`GOAL.md`](06_bi_dashboard/GOAL.md) | [`app.py`](06_bi_dashboard/src/app.py) | `Complete (4-Group / 9-Page Bilingual App)` |
+| **`01_scraping_apis/`** | **Siravid Thongsook**, **Alangkorn Thongkhong** *(+ Pranithi Tungmunkij support)* | **3 Simple APIs:** Open-Meteo Weather, OSM Overpass POIs (500m), Open-Meteo Air Quality | [`GOAL.md`](01_scraping_apis/GOAL.md) | [`fetch_weather_air_poi.py`](01_scraping_apis/src/fetch_weather_air_poi.py) | `Complete (16,800 rows)` |
+| **`02_scraping_traffy_playwright/`** | **Siravid Thongsook**, **Alangkorn Thongkhong** *(+ Pranithi Tungmunkij support)* | **Interactive Playwright:** BMA Traffy Fondue flood/traffic monsoon hotspots & spatial matching | [`GOAL.md`](02_scraping_traffy_playwright/GOAL.md) | [`fetch_traffy_geojson.py`](02_scraping_traffy_playwright/src/fetch_traffy_geojson.py) | `Complete (70,886 matched)` |
+| **`03_cv_yolo_pipeline/`** | **Nontapat Auetrongjit** *(+ Pranithi Tungmunkij support)* | Batched multi-expert YOLO (`day/night`), Median BG, Static/ROI Filter (`60,029` frames) | [`GOAL.md`](03_cv_yolo_pipeline/GOAL.md) | [`run_batch_cv_pipeline.py`](03_cv_yolo_pipeline/src/run_batch_cv_pipeline.py) | `Complete (60,029 rows)` |
+| **`04_ds_traffic_analytics/`** | **Sira Tongsima** *(+ Pranithi Tungmunkij support)* | PCU (`truck=1.5`), Perspective-Debiased `P99` Congestion Index (`V2.2`), Corridor Space-Time, Congested Tidal Flow, Human Rain GT & KM Recovery, `StandardScaler` K-Means | [`GOAL.md`](04_ds_traffic_analytics/GOAL.md) | [`run_traffic_analytics.py`](04_ds_traffic_analytics/src/run_traffic_analytics.py) | `Complete (60,029 rows, CI V2.2)` |
+| **`05_ds_ml_forecasting/`** | **Sira Tongsima**, **Nontapat Auetrongjit** *(+ Pranithi Tungmunkij support)* | Option A Real-Time `t + 30m` LightGBM/Ensemble (`57` CV-pruned features), Future Planner (`29` features) + P80 Risk & TreeSHAP | [`GOAL.md`](05_ds_ml_forecasting/GOAL.md) | [`train_lgbm_forecaster.py`](05_ds_ml_forecasting/src/train_lgbm_forecaster.py) | `Complete (R²=0.6709 / MAE=8.59)` |
+| **`06_bi_dashboard/`** | **Chawin Sinman** *(+ Pranithi Tungmunkij support)* | 4-Group / 9-Page Bilingual Streamlit Command Center (Traffic Map & Trip Planner, Corridors/Tidal/Archetypes, Weather What-If & ML, CCTV Health) | [`GOAL.md`](06_bi_dashboard/GOAL.md) | [`app.py`](06_bi_dashboard/src/app.py) | `Complete (4-Group / 9-Page Bilingual App)` |
 
 ---
 
@@ -111,13 +111,13 @@ Data_Science_Project/
 │       ├── README.md                      # Usage guide for data cleaning scripts
 │       └── clean_dataset_v1.py            # Production script generating Dataset_Clean_V1/
 │
-├── 01_scraping_apis/                      # [Task 01 - ปลื้ม, กร] Weather, OSM POI & Air Quality APIs
+├── 01_scraping_apis/                      # [Task 01 - Siravid Thongsook, Alangkorn Thongkhong] Weather, OSM POI & Air Quality APIs
 │   ├── GOAL.md                            # Task 01 technical spec & completed DoD checklist
 │   └── src/
 │       ├── README.md                      # Module architecture & CLI run commands
 │       ├── fetch_weather_air_poi.py       # Batched Open-Meteo weather/AQ + POI table builder
 │       └── fetch_pois_overpass.py         # Single-bbox Overpass QL query + 150m cross-type dedupe
-├── 02_scraping_traffy_playwright/         # [Task 02 - ปลื้ม, กร] Interactive Traffy Fondue Scraping
+├── 02_scraping_traffy_playwright/         # [Task 02 - Siravid Thongsook, Alangkorn Thongkhong] Interactive Traffy Fondue Scraping
 │   ├── GOAL.md                            # Task 02 course specification & completed DoD checklist
 │   ├── README.md                          # Production schema, completeness gate & V2.1 snapshot
 │   ├── artifacts/                         # Playwright step screenshots, XHR logs & tag audit CSVs
@@ -128,7 +128,7 @@ Data_Science_Project/
 │       ├── scrape_traffy_playwright.py    # Interactive Playwright XHR & screenshot capture
 │       ├── audit_categories.py            # Cache type-label audit CSV generator
 │       └── category_map.json              # Explicit 98-tag flood / traffic / other map
-├── 03_cv_yolo_pipeline/                   # [Task 03 - เฟิร์ม] Computer Vision & Feature Pipeline
+├── 03_cv_yolo_pipeline/                   # [Task 03 - Nontapat Auetrongjit] Computer Vision & Feature Pipeline
 │   ├── GOAL.md                            # Task 03 technical spec, pipeline rules & completed DoD checklist
 │   ├── PIPELINE_ARCHITECTURE.md           # Full 8-stage CV architecture, formulas, ROI/BG prep & results
 │   ├── Colab_A100_Batch_Detection.ipynb   # Resumable Google Colab A100/L4/T4 execution notebook
@@ -142,17 +142,17 @@ Data_Science_Project/
 │       ├── evaluate_edge_cases.py         # 100-camera stratified edge-case benchmark (203 frames)
 │       ├── prepare_gt_audit.py            # 40-frame stratified manual GT audit template & scorer
 │       └── predict_yolo26x.py             # Single-image CLI/GUI detector (ensemble/SAHI/NMS)
-├── 04_ds_traffic_analytics/               # [Task 04 - สอง] Spatio-Temporal Analytics, CV Rain & Clustering
+├── 04_ds_traffic_analytics/               # [Task 04 - Sira Tongsima] Spatio-Temporal Analytics, CV Rain & Clustering
 │   ├── GOAL.md                            # Task 04 analytics spec & completed DoD checklist
 │   ├── rain_label_tool/                   # 699/699 camera-day human rain & wet-road labeling tool + GT JSON
 │   └── src/                               # PCU/P99 CI, corridor/tidal flow, KM recovery & K-Means scripts
-├── 05_ds_ml_forecasting/                  # [Task 05 - สอง, เฟิร์ม] Short-Term Traffic Forecasting (ML)
+├── 05_ds_ml_forecasting/                  # [Task 05 - Sira Tongsima, Nontapat Auetrongjit] Short-Term Traffic Forecasting (ML)
 │   ├── GOAL.md                            # Task 05 ML spec, Option A rules & completed DoD checklist
 │   └── src/                               # Lag builder, LightGBM/Ensemble, Future Planner & TreeSHAP
-├── 06_bi_dashboard/                       # [Task 06 - โม่] Interactive Streamlit BI Dashboard
+├── 06_bi_dashboard/                       # [Task 06 - Chawin Sinman] Interactive Streamlit BI Dashboard
 │   ├── GOAL.md                            # Task 06 dashboard spec & completed DoD checklist
 │   └── src/                               # 4-group / 9-page bilingual Streamlit app + cloud `requirements.txt`
-│   # Note: นิว (@Pranithi-New) supports & joins across modules as needed
+│   # Note: Pranithi Tungmunkij (@Pranithi-New) supports & joins across modules as needed
 │
 ├── data/                                  # Canonical Parquet tables, ROIs, corridor geometry & 200 median BGs
 ├── docs/                                  # Standalone HTML project handbook & presentation storyboard

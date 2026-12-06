@@ -1,6 +1,6 @@
 # Task 01: Multi-Source Urban Context Acquisition via Simple APIs (`GOAL.md`)
 
-> **Assigned Owners:** ปลื้ม ([@siravidthongsook](https://github.com/siravidthongsook)) & กร ([@kkooAAA](https://github.com/kkooAAA)) *(Optional Flex Support: นิว [@Pranithi-New](https://github.com/Pranithi-New))*  
+> **Assigned Owners:** Siravid Thongsook ([@siravidthongsook](https://github.com/siravidthongsook)) & Alangkorn Thongkhong ([@kkooAAA](https://github.com/kkooAAA)) *(Optional Flex Support: Pranithi Tungmunkij [@Pranithi-New](https://github.com/Pranithi-New))*  
 > **Role:** Web Scraping & Spatial API Engineering  
 > **Source Directory:** [`src/`](src/README.md)  
 > **Input Table:** [`Dataset_Clean_V1/cctv_info_cleaned.parquet`](../Dataset_Clean_V1/cctv_info_cleaned.parquet) (`cam_id`, `lat`, `lon`, `district`, `corridor`)  
@@ -93,4 +93,4 @@ Granularity: `168 hours (2026-08-25 00:00 to 2026-08-31 23:00) x 100 cameras = 1
 - [x] Implement weather ingestion script and cache raw API responses.
 - [x] Implement single-bbox Overpass QL ingestion script and Haversine 500m spatial join.
 - [x] Implement air quality ingestion script (`PM2.5`, `NO2`, `CO`).
-- [x] Export `data/weather_air_poi.parquet` (16,800 rows, zero `NaN` values) and coordinate between Task 01 & Task 02 (**ปลื้ม** & **กร**) to produce `data/external_weather_poi.parquet`.
+- [x] Export `data/weather_air_poi.parquet` (16,800 rows, zero `NaN` values) and coordinate between Task 01 & Task 02 (**Siravid Thongsook** & **Alangkorn Thongkhong**) to produce `data/external_weather_poi.parquet`.
