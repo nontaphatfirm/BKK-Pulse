@@ -100,36 +100,39 @@ header[data-testid="stHeader"] button, header[data-testid="stHeader"] a, [data-t
 [data-stale="true"] {opacity: 1 !important; transition: none !important;}
 [data-testid="stImage"] img {animation: bkkFadeIn .35s ease backwards;}
 html {scroll-behavior: smooth;}
-/* Segmented controls everywhere: a soft track with a thumb that slides between options (see _SEGMENT_JS) */
+/* Segmented controls everywhere (language switch, Original/Detected, filters): styled exactly like the four
+   main tabs above: glass capsule track, a soft white pill that slides to the active option (see _SEGMENT_JS),
+   white semibold label on the active option, muted labels elsewhere. */
 [data-testid="stButtonGroup"] > div {
-  position: relative; background: rgba(255,255,255,.06); border-radius: 999px; padding: 3px; gap: 2px;
-  width: fit-content; max-width: 100%;
+  position: relative; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.08);
+  border-radius: 999px; padding: 5px; gap: 2px; width: fit-content; max-width: 100%;
+  backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
 }
 [data-testid="stButtonGroup"] button {
   position: relative; z-index: 1; border: none !important; background: transparent !important;
-  border-radius: 999px !important; min-height: 2.1rem !important; padding: .25rem 1rem !important;
-  cursor: pointer; transition: color .25s ease;
+  border-radius: 999px !important; min-height: 2.1rem !important; padding: .25rem 1.1rem !important;
+  cursor: pointer; transition: background .2s ease, color .2s ease;
 }
+[data-testid="stButtonGroup"] button:not([data-testid$="Active"]):hover {background: rgba(255,255,255,.06) !important;}
 /* Extend each option's hit area over the track padding and the gap, so the whole pill is clickable */
 [data-testid="stButtonGroup"] button {overflow: visible !important;}
-[data-testid="stButtonGroup"] button::after {content: ""; position: absolute; inset: -4px -2px; border-radius: 999px;}
-[data-testid="stButtonGroup"] button p {color: rgba(245,245,247,.68); transition: color .25s ease;}
-[data-testid="stButtonGroup"] button:not([data-testid$="Active"]):hover p {color: #F5F5F7;}
-[data-testid="stButtonGroup"] button p {font-weight: 500;}
-[data-testid="stButtonGroup"] button[data-testid$="Active"] p {color: #E8C9A6;}
-.bkk-seg-thumb {
+[data-testid="stButtonGroup"] button::after {content: ""; position: absolute; inset: -5px -2px; border-radius: 999px;}
+[data-testid="stButtonGroup"] button p {color: rgba(245,245,247,.62); font-weight: 500; transition: color .2s ease;}
+[data-testid="stButtonGroup"] button [data-testid="stIconMaterial"] {color: rgba(245,245,247,.5);}
+[data-testid="stButtonGroup"] button[data-testid$="Active"] p {color: #F5F5F7; font-weight: 600;}
+[data-testid="stButtonGroup"] button[data-testid$="Active"] [data-testid="stIconMaterial"] {color: #D4A574;}
+.bkk-seg-thumb {display: none !important;}
+.bkk-seg-pill {
   position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none; border-radius: 999px; opacity: 0;
-  background: rgba(212,165,116,.22); box-shadow: inset 0 0 0 1px rgba(212,165,116,.5);
-  transition: transform .38s cubic-bezier(.22,.9,.24,1), width .38s cubic-bezier(.22,.9,.24,1), opacity .2s ease;
+  background: rgba(255,255,255,.14); box-shadow: 0 1px 8px rgba(0,0,0,.25);
+  transition: transform .45s cubic-bezier(.22,.9,.24,1), width .45s cubic-bezier(.22,.9,.24,1),
+              height .45s cubic-bezier(.22,.9,.24,1), opacity .2s ease;
 }
 .st-key-campick [data-testid="stButtonGroup"] > div {width: 100%; display: flex;}
 .st-key-campick [data-testid="stButtonGroup"] button {flex: 1 1 0;}
-/* Language switch: full-size buttons (whole pill is clickable) with a sand thumb */
+/* Language switch: same capsule, buttons a little wider so EN / ไทย sit evenly */
 .st-key-langsw {align-items: flex-end;}
-.st-key-langsw [data-testid="stButtonGroup"] > div {border: 1px solid rgba(255,255,255,.1);}
-.st-key-langsw [data-testid="stButtonGroup"] button {min-width: 3.6rem; min-height: 2.2rem !important; padding: 0 1rem !important;}
-.st-key-langsw .bkk-seg-thumb {background: #D4A574; box-shadow: 0 2px 8px rgba(0,0,0,.3);}
-.st-key-langsw [data-testid="stButtonGroup"] button[aria-checked="true"] p {color: #1C1C1E;}
+.st-key-langsw [data-testid="stButtonGroup"] button {min-width: 3.6rem; padding: 0 1rem !important;}
 /* Interactive affordance: every dropdown, popover button, toggle group and expander reacts on hover */
 [data-baseweb="select"] > div {transition: background .18s ease, border-color .18s ease, box-shadow .18s ease; cursor: pointer;}
 [data-baseweb="select"] > div:hover {
@@ -238,11 +241,9 @@ html {scroll-behavior: smooth;}
 .st-key-imgwrap [data-testid="stLayoutWrapper"], .st-key-imgwrap [data-testid="stElementContainer"] {animation: none !important;}
 .st-key-imgwrap [data-testid="stImage"] img {aspect-ratio: 11 / 9; object-fit: cover; width: 100%;}
 .st-key-imgtoggle {position: absolute !important; top: .55rem; right: .55rem; z-index: 5; width: auto !important;}
-.st-key-imgtoggle [data-testid="stButtonGroup"] > div {background: rgba(20,20,22,.6); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);}
+.st-key-imgtoggle [data-testid="stButtonGroup"] > div {background: rgba(20,20,22,.6); border-color: rgba(255,255,255,.1);}
 .st-key-imgtoggle [data-testid="stButtonGroup"] button {min-height: 1.8rem !important; padding: 0 .8rem !important;}
-.st-key-imgtoggle [data-testid="stButtonGroup"] button p {font-size: .8rem !important; color: rgba(255,255,255,.85);}
-.st-key-imgtoggle .bkk-seg-thumb {background: rgba(245,245,247,.94); box-shadow: none;}
-.st-key-imgtoggle [data-testid="stButtonGroup"] button[data-testid$="Active"] p {color: #1C1C1E;}
+.st-key-imgtoggle [data-testid="stButtonGroup"] button p {font-size: .8rem !important;}
 /* Large equal tiles inside the AI / Traffy cards */
 .bkk-stats-lg {gap: .75rem; margin: .7rem 0 .8rem;}
 .bkk-stats-lg .bkk-stat {padding: .95rem 1.1rem 1rem; min-height: 7.4rem; display: flex; flex-direction: column;}
@@ -367,7 +368,6 @@ body.bkk-fs-lock {overflow: hidden;}
 .st-key-acc-filters [data-baseweb="select"] > div,
 .st-key-acc-filters [data-testid="stPopover"] button {background: #3A3A3D; border: none;}
 .st-key-wi-filters {padding: .6rem 1.1rem .75rem !important; margin-bottom: 1.1rem;}
-.st-key-wi-filters [data-testid="stButtonGroup"] > div {background: rgba(255,255,255,.08);}
 .st-key-wi-filters [data-testid="stButtonGroup"] > div {flex-wrap: nowrap; width: max-content;}
 /* Time slider fills the row but never gets too short to drag; keep its thumb clear of the edges */
 .st-key-wi-filters .st-key-t3_sim_hr {min-width: 200px; padding: 0 .5rem;}
@@ -534,33 +534,77 @@ def _sub_nav(pages: list[st.Page], current: st.Page) -> None:
 _SEGMENT_JS = """
 <script>
 (function () {
-  if (window.__bkkSeg) return; window.__bkkSeg = true;
-  const ACTIVE = 'button[aria-checked="true"], button[data-selected="true"]';
-  function place(group, animate) {
-    const row = group.querySelector(':scope > div'); if (!row) return;
-    let thumb = row.querySelector(':scope > .bkk-seg-thumb');
-    if (!thumb) {
-      thumb = document.createElement('span'); thumb.className = 'bkk-seg-thumb'; row.prepend(thumb); animate = false;
-      new ResizeObserver(() => place(group, true)).observe(row);
+  // Versioned guard: Streamlit reruns without reloading the browser tab, so an older copy of this script can
+  // still be running. A newer version stops it and clears its thumbs instead of being skipped.
+  const V = 3;
+  if (window.__bkkSegV === V) return;
+  if (window.__bkkSegObs) window.__bkkSegObs.disconnect();
+  document.querySelectorAll('.bkk-seg-pill').forEach((t) => t.remove());
+  document.querySelectorAll('[data-testid="stButtonGroup"]').forEach((g) => { delete g.__bkkSegKey; });
+  window.__bkkSegV = V; window.__bkkSeg = true;
+  // Streamlit marks the selected option with data-testid="stBaseButton-segmented_controlActive".
+  const ACTIVE = 'button[data-testid$="Active"], button[aria-checked="true"]';
+  // Last thumb box per control, so a control Streamlit re-mounts on rerun still slides from where it was.
+  const memo = new Map();
+  function gid(group) {
+    let el = group, k = '';
+    while (el && el !== document.body) {
+      const c = Array.from(el.classList || []).find((x) => x.startsWith('st-key-'));
+      if (c) { k = c; break; }
+      el = el.parentElement;
     }
+    const lbl = group.querySelector('[data-testid="stWidgetLabel"]');
+    return location.pathname + '|' + (k || (lbl ? lbl.textContent : ''));
+  }
+  function box(active) {
+    return {x: active.offsetLeft, y: active.offsetTop, w: active.offsetWidth, h: active.offsetHeight};
+  }
+  function set(thumb, b) {
+    thumb.style.width = b.w + 'px'; thumb.style.height = b.h + 'px';
+    thumb.style.transform = 'translate(' + b.x + 'px,' + b.y + 'px)';
+  }
+  function place(group, animate) {
+    const row = group.querySelector(':scope > div[data-baseweb="button-group"], :scope > div'); if (!row) return;
+    const id = gid(group);
+    let thumb = row.querySelector(':scope > .bkk-seg-pill');
     const active = row.querySelector(ACTIVE);
+    if (!thumb) {
+      thumb = document.createElement('span'); thumb.className = 'bkk-seg-pill'; row.prepend(thumb);
+      // Re-fit (without animating) only when the track really changes size: the observer also fires once on
+      // attach, and snapping then would cancel the slide below.
+      let size = row.offsetWidth + 'x' + row.offsetHeight;
+      new ResizeObserver(() => {
+        const now = row.offsetWidth + 'x' + row.offsetHeight; if (now === size) return; size = now;
+        const a = row.querySelector(ACTIVE); if (!a) return;
+        thumb.style.transition = 'none'; set(thumb, box(a)); void thumb.offsetWidth; thumb.style.transition = '';
+        memo.set(gid(group), box(a));
+      }).observe(row);
+      // Fresh element: start from the remembered spot (if any) so the move below animates.
+      const prev = memo.get(id);
+      thumb.style.transition = 'none';
+      if (prev && active) { set(thumb, prev); thumb.style.opacity = '1'; animate = true; } else animate = false;
+      void thumb.offsetWidth; thumb.style.transition = '';
+    }
     if (!active) { thumb.style.opacity = '0'; return; }
+    const b = box(active);
     if (!animate) thumb.style.transition = 'none';
-    thumb.style.width = active.offsetWidth + 'px'; thumb.style.height = active.offsetHeight + 'px';
-    thumb.style.transform = 'translate(' + active.offsetLeft + 'px,' + active.offsetTop + 'px)';
-    thumb.style.opacity = '1';
+    set(thumb, b); thumb.style.opacity = '1';
     if (!animate) { void thumb.offsetWidth; thumb.style.transition = ''; }
+    memo.set(id, b);
   }
   function scan() {
     document.querySelectorAll('[data-testid="stButtonGroup"]').forEach(function (g) {
       const a = g.querySelector(ACTIVE); const key = a ? a.textContent : '';
-      if (g.__bkkKey !== key) { place(g, g.__bkkKey !== undefined); g.__bkkKey = key; }
+      const row = g.querySelector(':scope > div[data-baseweb="button-group"], :scope > div');
+      const fresh = !row || !row.querySelector(':scope > .bkk-seg-pill');
+      if (fresh || g.__bkkSegKey !== key) { place(g, !fresh); g.__bkkSegKey = key; }
     });
   }
   let queued = false;
-  new MutationObserver(function () {
+  window.__bkkSegObs = new MutationObserver(function () {
     if (queued) return; queued = true; requestAnimationFrame(function () { queued = false; scan(); });
-  }).observe(document.body, {subtree: true, childList: true, attributes: true, attributeFilter: ['data-testid', 'aria-checked', 'data-selected']});
+  });
+  window.__bkkSegObs.observe(document.body, {subtree: true, childList: true, attributes: true, attributeFilter: ['data-testid', 'aria-checked', 'data-selected']});
   scan();
 })();
 </script>
